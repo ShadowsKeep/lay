@@ -1,0 +1,7 @@
+{
+  "build": {
+    "production": {
+      "env": { "EXPO_PUBLIC_API": "https://api.example.com" }
+    }
+  }
+}

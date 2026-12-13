@@ -1,0 +1,14 @@
+{
+  "name": "http-fixture",
+  "private": true,
+  "dependencies": {
+    "@sentry/node": "^9.0.0",
+    "axios": "^1.7.0",
+    "got": "^14.0.0",
+    "ky": "^1.7.0",
+    "ofetch": "^1.4.0",
+    "openai": "^5.0.0",
+    "resend": "^4.0.0",
+    "stripe": "^18.0.0"
+  }
+}

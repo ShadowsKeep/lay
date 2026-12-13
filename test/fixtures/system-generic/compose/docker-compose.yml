@@ -1,0 +1,40 @@
+name: demo
+x-env: &env
+  DATABASE_URL: postgres://app:secret@db:5432/app
+  REDIS_URL: ${REDIS_URL:-redis://cache-host:6379}
+
+services:
+  api:
+    build: ./services/api
+    environment:
+      <<: *env
+      SELF_URL: http://api:3000
+      PUBLIC_URL: https://example.com
+    ports:
+      - "3000:3000"
+    depends_on:
+      - db
+      - cache
+      - ghost
+
+  worker:
+    image: demo-worker:latest
+    environment:
+      - API_URL=http://api:3000
+      - DB_HOST=db
+      - DB_PORT=5432
+      - MODE=cache
+    command: ["node", "worker.js", "--broker", "amqp://guest:guest@mq:5672"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+
+  cache:
+    image: docker.io/library/redis:7
+    hostname: cache-host
+
+  mq:
+    image: rabbitmq:3-management

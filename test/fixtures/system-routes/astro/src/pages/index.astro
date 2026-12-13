@@ -1,0 +1,30 @@
+---
+import Base from '~/layouts/Base.astro';
+import Card from '../components/Card.astro';
+import Counter from '~/components/Counter';
+import { getCollection, getEntry } from 'astro:content';
+
+const posts = await getCollection('blog');
+const ghost = await getCollection('nope');
+const about = '/about';
+if (!posts.length) return Astro.redirect('/about');
+---
+<Base>
+  <a href="/about">About</a>
+  <a href={about}>About again</a>
+  <!-- <a href="/commented-out">no</a> -->
+  <ul>{posts.map((p) => <li><a href={`/blog/${p.id}`}>{p.id}'s post</a></li>)}</ul>
+  {/* <a href="/also-commented">no</a> */}
+  <a href="https://example.com">External</a>
+  <a href="#top">Anchor</a>
+  <a href="/favicon.svg">Icon</a>
+  <a href="/sitemap-index.xml">Sitemap</a>
+  <a href="/old">Redirected</a>
+  <a href="/missing?x=1">Missing</a>
+  <Card href="/about" />
+  <Card href="/not-a-page" />
+  <Counter client:load />
+  <script>
+    document.body.innerHTML = '<a href="/from-script">x</a>';
+  </script>
+</Base>

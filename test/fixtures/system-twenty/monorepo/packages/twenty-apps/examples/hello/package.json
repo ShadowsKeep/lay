@@ -1,0 +1,6 @@
+{
+  "name": "hello-app",
+  "dependencies": {
+    "twenty-sdk": "2.0.0"
+  }
+}

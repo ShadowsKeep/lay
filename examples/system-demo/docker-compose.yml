@@ -1,0 +1,18 @@
+services:
+  website:
+    build: ./website
+    ports: ['8080:8080']
+    depends_on: [server]
+    environment:
+      TWENTY_URL: http://server:3000
+  server:
+    image: twentycrm/twenty:latest
+    ports: ['3000:3000']
+    depends_on: [db, redis]
+    environment:
+      PG_DATABASE_URL: postgres://postgres:postgres@db:5432/default
+      REDIS_URL: redis://redis:6379
+  db:
+    image: postgres:16
+  redis:
+    image: redis:7

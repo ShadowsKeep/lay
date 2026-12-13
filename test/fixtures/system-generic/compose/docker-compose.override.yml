@@ -1,0 +1,7 @@
+services:
+  api:
+    ports:
+      - target: 9229
+        published: 9229
+    environment:
+      DEBUG_URL: http://worker:9229

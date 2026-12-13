@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lay</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main>
+    <h1>lay</h1>
+
+    <section id="choose">
+      <button id="pick-folder" class="primary">Open a folder…</button>
+
+      <div id="chosen" hidden>
+        <p class="path" id="chosen-folder"></p>
+        <p class="path muted" id="chosen-config">No settings file.</p>
+        <div class="row">
+          <button id="go" class="primary">Scan and show</button>
+          <button id="pick-config">Add a settings file…</button>
+          <button id="drop-config" hidden>Remove settings file</button>
+        </div>
+      </div>
+
+      <div id="recent-block" hidden>
+        <h2>Recent</h2>
+        <ul id="recent"></ul>
+      </div>
+    </section>
+
+    <section id="scanning" hidden>
+      <p>Scanning <span class="path" id="scanning-folder"></span></p>
+      <p class="muted"><span id="elapsed">0 s</span>. A large folder can take many minutes. A settings file that limits what is scanned is much faster.</p>
+      <pre id="log"></pre>
+      <button id="cancel">Stop</button>
+    </section>
+
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "system-demo",
+  "private": true,
+  "workspaces": ["apps/*", "website"],
+  "devDependencies": {
+    "lay-map": "*"
+  }
+}

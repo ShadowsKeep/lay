@@ -1,0 +1,7 @@
+{
+  "name": "mobile",
+  "private": true,
+  "dependencies": {
+    "expo-router": "4.0.0"
+  }
+}

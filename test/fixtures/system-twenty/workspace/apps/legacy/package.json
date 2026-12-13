@@ -1,0 +1,7 @@
+{
+  "name": "acme-postcards",
+  "version": "0.1.0",
+  "dependencies": {
+    "twenty-sdk": "0.2.4"
+  }
+}

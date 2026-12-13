@@ -1,0 +1,7 @@
+{
+  // comments are allowed
+  "include": ["repo-a", "repo-b"],
+  "packInclude": ["deploy"],
+  "exclude": ["*.gen.ts", "repo-a/src/legacy"],
+  "packs": ["./packs/probe.mjs"]
+}

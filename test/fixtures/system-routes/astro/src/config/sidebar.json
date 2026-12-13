@@ -1,0 +1,6 @@
+{
+  "sidebar": [
+    { "label": "Guide", "link": "/guide/" },
+    { "label": "Broken", "link": "/docs/guide/" }
+  ]
+}

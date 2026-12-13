@@ -1,0 +1,20 @@
+{
+  "name": "twenty-ui",
+  "version": "1.0.0",
+  "description": "Which Twenty UI components each part of the code renders",
+  "detect": { "dependency": ["twenty-ui", "twenty-sdk"] },
+  "nodeStyles": { "component": { "label": "Twenty UI component", "glyph": "ui", "color": "#5e6ad2" } },
+  "nodes": [{ "id": "twenty-ui:library:twenty-ui", "kind": "library", "name": "Twenty UI" }],
+  "rules": [
+    {
+      "jsx": "/^[A-Z]/",
+      "import": ["twenty-ui", "twenty-ui/**"],
+      "node": { "kind": "component", "key": "{tag}", "name": "{tag}", "parent": "twenty-ui:library:twenty-ui" },
+      "link": { "kind": "renders" }
+    },
+    {
+      "import": ["twenty-ui", "twenty-ui/**"],
+      "link": { "kind": "uses", "to": "twenty-ui:library:twenty-ui" }
+    }
+  ]
+}

@@ -1,0 +1,196 @@
+/**
+ * The System model of a running workbench (`lay serve` / `lay watch`): recomputed after every code
+ * model change and after edits to the files only packs read, one scan at a time.
+ */
+import { type FSWatcher, realpathSync, watch as fsWatch } from 'node:fs';
+import * as path from 'node:path';
+import type { Model } from '../model/types.js';
+import { SYSTEM_FILE, saveSystem } from './persist.js';
+import { type ProjectOptions, loadProject, scanSystem } from './project.js';
+import { CONFIG_FILE } from './runtime/config.js';
+import { SKIPPED_CODE_PREFIX } from './runtime/load.js';
+import { createIgnore } from './runtime/util.js';
+import type { SystemModel } from './types.js';
+
+export interface SystemSessionOptions extends ProjectOptions {
+  /** system.json is written here after every scan. */
+  outDir: string;
+  log: (line: string) => void;
+  /** A scan asked for with `announce` produced a different model. */
+  onChange?: (files: string[]) => void;
+}
+
+/** Everything but the two volatile fields: equal fingerprints mean nothing changed. */
+export function systemFingerprint(system: SystemModel): string {
+  return JSON.stringify({ ...system, generatedAt: '', packs: system.packs.map((p) => ({ ...p, ms: 0 })) });
+}
+
+export class SystemSession {
+  private readonly options: SystemSessionOptions;
+  private model?: Model;
+  private current?: SystemModel;
+  private fingerprint = '';
+  private tail: Promise<void> = Promise.resolve();
+  private queued = false;
+  private announce = new Set<string>();
+  private announced = false;
+  private closed = false;
+  private skipped = '';
+
+  constructor(options: SystemSessionOptions) {
+    this.options = options;
+  }
+
+  /**
+   * Scan again from `model` (default: the last one). Calls made while a scan is waiting to start are
+   * folded into it. `announce`: the change is not otherwise reported to the UI, so call onChange.
+   */
+  refresh(model?: Model, announce?: string[]): Promise<void> {
+    if (model) this.model = model;
+    if (announce) {
+      this.announced = true;
+      for (const f of announce) this.announce.add(f);
+    }
+    if (!this.queued) {
+      this.queued = true;
+      // setImmediate: let the caller finish (and push its own update) before the scan blocks the loop
+      this.tail = this.tail.then(() => new Promise<void>((resolve) => setImmediate(resolve))).then(() => this.scan());
+    }
+    return this.tail;
+  }
+
+  private async scan(): Promise<void> {
+    this.queued = false;
+    const announced = this.announced;
+    const files = Array.from(this.announce).sort();
+    this.announced = false;
+    this.announce.clear();
+    if (this.closed || !this.model) return;
+    const { log } = this.options;
+    try {
+      const project = loadProject(this.options);
+      for (const w of project.warnings) log(`warning: ${w}`);
+      // said once, and again when the list of skipped files changes
+      const system = await scanSystem(project, this.model, {
+        onProgress: (m) => {
+          if (m.startsWith(SKIPPED_CODE_PREFIX) && m !== this.skipped) log((this.skipped = m));
+        },
+      });
+      const fingerprint = systemFingerprint(system);
+      const changed = this.current !== undefined && fingerprint !== this.fingerprint;
+      const first = this.current === undefined;
+      this.current = system;
+      this.fingerprint = fingerprint;
+      if (first) log(`system: ${system.nodes.length} nodes · ${system.links.length} links · ${system.issues.length} issues`);
+      for (const p of system.packs) if (p.error && (first || changed)) log(`system pack ${p.name} failed: ${p.error}`);
+      if (this.closed) return;
+      await saveSystem(this.options.outDir, system).catch((err: unknown) => log(`could not save the System model: ${(err as Error).message}`));
+      if (changed && announced) this.options.onChange?.(files);
+    } catch (err) {
+      log(`system scan failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** The latest model, after any scan already asked for. Undefined when no scan has succeeded. */
+  async get(): Promise<SystemModel | undefined> {
+    await this.tail;
+    return this.current;
+  }
+
+  idle(): Promise<void> {
+    return this.tail;
+  }
+
+  close(): Promise<void> {
+    this.closed = true;
+    return this.tail;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// files only packs read
+// ---------------------------------------------------------------------------------------------
+
+/** Non-source files some pack reads (compose, env examples, manifests, content pages, schemas). */
+const PACK_INPUT = /\.(json|jsonc|ya?ml|toml|astro|mdx?|html|prisma|graphql|gql|sql)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Caddyfile)[^/]*$|^lay-packs\//i;
+const SOURCE = /\.[cm]?[jt]sx?$/i;
+
+export interface InputWatcherOptions {
+  root: string;
+  configPath?: string;
+  outDir: string;
+  debounceMs?: number;
+  /** True when the code analyzer already reacts to this file. */
+  handledByAnalyzer: (abs: string) => boolean;
+  onChange: (files: string[]) => void;
+}
+
+export interface InputWatcher {
+  close(): void;
+}
+
+export function isPackInput(rel: string): boolean {
+  return PACK_INPUT.test(rel) || SOURCE.test(rel);
+}
+
+export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
+  const root = path.resolve(options.root);
+  const ignore = createIgnore(undefined);
+  const own = [SYSTEM_FILE, 'model.ndjson', '.gitignore'].map((f) => path.join(path.resolve(options.outDir), f).toLowerCase());
+  const pending = new Set<string>();
+  let timer: NodeJS.Timeout | undefined;
+  const add = (label: string): void => {
+    pending.add(label);
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      const files = Array.from(pending).sort();
+      pending.clear();
+      options.onChange(files);
+    }, options.debounceMs ?? 250);
+  };
+  const watchers: FSWatcher[] = [];
+  const start = (dir: string, recursive: boolean, listener: (filename: string) => void): void => {
+    try {
+      // Long path only: Node 24 aborts the process on a Windows 8.3 short one. Event names are relative
+      // to the watched directory, so the callers keep resolving them against their own spelling of it.
+      const w = fsWatch(realpathSync.native(dir), { recursive, persistent: false }, (_event, filename) => {
+        if (filename !== null && filename !== undefined) listener(String(filename));
+      });
+      w.on('error', () => undefined);
+      watchers.push(w);
+    } catch {
+      /* watching is best effort */
+    }
+  };
+
+  start(root, true, (filename) => {
+    const abs = path.resolve(root, filename);
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
+    if (!rel || rel.startsWith('..') || ignore.file(rel) || own.includes(abs.toLowerCase())) return;
+    const outRel = path.relative(path.resolve(options.outDir), abs);
+    if (path.resolve(options.outDir) !== root && outRel && !outRel.startsWith('..') && !path.isAbsolute(outRel)) return;
+    if (rel !== CONFIG_FILE && (!isPackInput(rel) || options.handledByAnalyzer(abs))) return;
+    add(rel);
+  });
+
+  // --config may point outside the scan root
+  if (options.configPath) {
+    const file = path.resolve(options.configPath);
+    const rel = path.relative(root, file);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      start(path.dirname(file), false, (filename) => {
+        if (filename === path.basename(file)) add(filename);
+      });
+    }
+  }
+
+  return {
+    close(): void {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      for (const w of watchers) w.close();
+      watchers.length = 0;
+    },
+  };
+}

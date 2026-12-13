@@ -1,0 +1,877 @@
+/**
+ * The lay HTTP server (docs/DESIGN.md "src/server/index.ts" and "HTTP API").
+ *
+ * - JSON API over the current ModelIndex (`getIndex()` is called per request, so swapping the
+ *   served index in watch mode takes effect immediately).
+ * - SSE on /api/events: event "model" with a ModelEvent payload, comment pings every 25 s.
+ * - System layer (src/system/types.ts): GET /api/system and /api/system/node?id=.
+ * - Live traffic (src/live/http.ts), when a handler is given: /api/live/* and /v1/*, answered before
+ *   the Host check below because that handler applies its own (the Android emulator alias and
+ *   "live.allowedHosts" may send traffic).
+ * - Static workbench UI from `uiDir` with SPA fallback to index.html.
+ * - Binds 127.0.0.1 by default; when bound to a loopback address, requests whose Host header is
+ *   not a loopback name are refused (DNS-rebinding protection: the API serves source code).
+ * - /api/source only reads regular files inside `root` (lexical and real-path containment,
+ *   case-insensitive on win32), and never a file that holds secrets (.env, key files).
+ *
+ * Only node built-ins are used.
+ */
+import { createReadStream, promises as fsp, type Stats } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../model/types.js';
+import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS } from '../model/types.js';
+import type { AggregateRequest, ModelDiff, ModelEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
+import type { LiveHandler } from '../live/types.js';
+import { isSecretName } from '../system/runtime/secrets.js';
+import {
+  type ModelIndex,
+  NotFoundError,
+  aggregate,
+  cycles,
+  edgeDetail,
+  entityDetail,
+  findPaths,
+  flow,
+  issues,
+  type IssuesQueryOptions,
+  meta,
+  relationDetail,
+  search,
+  summarize,
+  table,
+  tree,
+} from '../query/index.js';
+import { systemNodeDetail } from '../system/detail.js';
+import type { SystemModel } from '../system/types.js';
+
+export interface ServerOptions {
+  /** Default 4777; if taken, the next 10 ports are tried. 0 = any free port. */
+  port?: number;
+  /** Default 127.0.0.1 (never 0.0.0.0 by default). */
+  host?: string;
+  /** Absolute repo root, used by /api/source (reads must stay inside root). */
+  root: string;
+  /** Built UI directory (dist/ui). */
+  uiDir: string;
+  getIndex: () => ModelIndex;
+  getDiff?: () => ModelDiff | undefined;
+  /** The current System model; may wait for a scan in progress. Absent or undefined => /api/system is 404. */
+  getSystem?: () => SystemModel | undefined | Promise<SystemModel | undefined>;
+  /** The live traffic routes. The caller owns the handler and closes it. */
+  live?: LiveHandler<http.IncomingMessage, http.ServerResponse>;
+  watching?: boolean;
+  /** SSE keep-alive comment interval in ms (default 25000). */
+  pingIntervalMs?: number;
+  /** Where unexpected (500) errors are reported. Default: stderr. */
+  log?: (line: string) => void;
+}
+
+export interface RunningServer {
+  url: string;
+  port: number;
+  notify(event: ModelEvent): void;
+  close(): Promise<void>;
+}
+
+export const DEFAULT_PORT = 4777;
+export const DEFAULT_HOST = '127.0.0.1';
+const PORT_FALLBACKS = 10;
+const DEFAULT_PING_MS = 25_000;
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
+const DEFAULT_SOURCE_CONTEXT = 6;
+const MAX_SOURCE_CONTEXT = 500;
+const IS_WIN = process.platform === 'win32';
+
+const ENTITY_KINDS: readonly EntityKind[] = [...STRUCTURE_KINDS, ...SYMBOL_KINDS, 'external'];
+const TABLE_SORT_KEYS: readonly TableSortKey[] = ['name', 'kind', 'file', 'loc', 'fanIn', 'fanOut', 'exported'];
+const ISSUE_SEVERITIES: readonly IssueSeverity[] = ['error', 'warn', 'info'];
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.cjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.wasm': 'application/wasm',
+};
+
+/** Content type for a static file path (by extension). */
+export function contentTypeFor(file: string): string {
+  return CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+}
+
+const NOT_BUILT_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>lay</title>
+<style>body{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:3rem;color:#ddd;background:#1b1d21}code{color:#9cdcfe}</style>
+</head>
+<body>
+<h1>lay</h1>
+<p><code>UI not built: run npm run build</code></p>
+<p>The JSON API is available under <code>/api/</code> (for example <a href="/api/meta" style="color:#9cdcfe">/api/meta</a>).</p>
+</body>
+</html>
+`;
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------------------------
+
+/** An error with an HTTP status, rendered as `{ "error": message }`. */
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
+}
+
+function badRequest(message: string): HttpError {
+  return new HttpError(400, message);
+}
+
+function isNotFound(err: unknown): boolean {
+  return err instanceof NotFoundError || (err instanceof Error && err.name === 'NotFoundError');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Path helpers
+// ---------------------------------------------------------------------------------------------
+
+function toPosix(p: string): string {
+  return p.replace(/\\/g, '/');
+}
+
+function pathKey(p: string): string {
+  const s = path.resolve(p);
+  return IS_WIN ? s.toLowerCase() : s;
+}
+
+/** True if `child` equals `parent` or lies below it (case-insensitive on win32). */
+export function isInside(parent: string, child: string): boolean {
+  const p = pathKey(parent);
+  const c = pathKey(child);
+  if (c === p) return true;
+  const withSep = p.endsWith(path.sep) ? p : p + path.sep;
+  return c.startsWith(withSep);
+}
+
+/** Absolute in either POSIX or Windows terms (drive letters, UNC, leading slash or backslash). */
+function isAbsoluteLike(p: string): boolean {
+  return p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:/.test(p) || path.isAbsolute(p) || path.win32.isAbsolute(p) || path.posix.isAbsolute(p);
+}
+
+async function statOrUndefined(p: string): Promise<Stats | undefined> {
+  try {
+    return await fsp.stat(p);
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// /api/source
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Read an excerpt of a file inside `root`. 403 for absolute paths and anything that resolves
+ * (lexically or through links) outside root, and for secret files by name; 404 for missing files.
+ */
+export async function readSourceExcerpt(root: string, file: string, line?: number, context?: number): Promise<SourceExcerpt> {
+  if (file.includes('\0')) throw badRequest('invalid file parameter');
+  if (isAbsoluteLike(file)) throw new HttpError(403, 'forbidden: file must be a path relative to the project root');
+  const rootAbs = path.resolve(root);
+  const abs = path.resolve(rootAbs, toPosix(file));
+  if (!isInside(rootAbs, abs) || pathKey(abs) === pathKey(rootAbs)) {
+    throw new HttpError(403, 'forbidden: path escapes the project root');
+  }
+  let realRoot: string;
+  try {
+    realRoot = await fsp.realpath(rootAbs);
+  } catch {
+    throw new HttpError(404, `project root not found: ${toPosix(rootAbs)}`);
+  }
+  const rel = toPosix(path.relative(rootAbs, abs));
+  if (isSecretName(abs)) throw new HttpError(403, `forbidden: ${rel} holds secrets and is never shown`);
+  let realFile: string;
+  try {
+    realFile = await fsp.realpath(abs);
+  } catch {
+    throw new HttpError(404, `file not found: ${rel}`);
+  }
+  if (!isInside(realRoot, realFile)) throw new HttpError(403, 'forbidden: path escapes the project root');
+  // Again on the real file: a link or a Windows short name can point at a secrets file.
+  if (isSecretName(realFile)) throw new HttpError(403, `forbidden: ${rel} holds secrets and is never shown`);
+  const st = await statOrUndefined(realFile);
+  if (!st || !st.isFile()) throw new HttpError(404, `not a file: ${rel}`);
+  if (st.size > MAX_SOURCE_BYTES) throw badRequest(`file too large to preview: ${rel}`);
+
+  let text = await fsp.readFile(realFile, 'utf8');
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const all = text.split(/\r?\n/);
+  if (all.length > 0 && all[all.length - 1] === '' && /\n$/.test(text)) all.pop();
+  if (text === '') all.length = 0;
+  const total = all.length;
+  const ctx = Math.max(0, Math.min(MAX_SOURCE_CONTEXT, context ?? DEFAULT_SOURCE_CONTEXT));
+  const highlight = Math.max(1, Math.min(line ?? 1, Math.max(1, total)));
+  const startLine = Math.max(1, highlight - ctx);
+  const endLine = Math.min(total, highlight + ctx);
+  return {
+    file: rel,
+    absPath: toPosix(abs),
+    startLine,
+    lines: endLine >= startLine ? all.slice(startLine - 1, endLine) : [],
+    highlight,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Query parameter parsing
+// ---------------------------------------------------------------------------------------------
+
+class Params {
+  constructor(private readonly sp: URLSearchParams) {}
+
+  has(name: string): boolean {
+    return this.sp.has(name);
+  }
+
+  /** Value, or undefined when absent/empty. */
+  str(name: string): string | undefined {
+    const v = this.sp.get(name);
+    return v === null || v === '' ? undefined : v;
+  }
+
+  required(name: string): string {
+    const v = this.str(name);
+    if (v === undefined) throw badRequest(`missing required parameter: ${name}`);
+    return v;
+  }
+
+  int(name: string): number | undefined {
+    const v = this.str(name);
+    if (v === undefined) return undefined;
+    if (!/^[+-]?\d+$/.test(v.trim())) throw badRequest(`parameter ${name} must be an integer, got ${JSON.stringify(v)}`);
+    const n = Number(v.trim());
+    if (!Number.isSafeInteger(n)) throw badRequest(`parameter ${name} is out of range`);
+    return n;
+  }
+
+  bool(name: string): boolean | undefined {
+    const raw = this.sp.get(name);
+    if (raw === null) return undefined;
+    const v = raw.trim().toLowerCase();
+    if (v === 'true' || v === '1' || v === 'yes' || v === 'on') return true;
+    if (v === 'false' || v === '0' || v === 'no' || v === 'off' || v === '') return false;
+    throw badRequest(`parameter ${name} must be true or false, got ${JSON.stringify(raw)}`);
+  }
+
+  /** Comma-separated and/or repeated values, trimmed, empties dropped. */
+  list(name: string): string[] {
+    const out: string[] = [];
+    for (const v of this.sp.getAll(name)) {
+      for (const part of v.split(',')) {
+        const t = part.trim();
+        if (t) out.push(t);
+      }
+    }
+    return out;
+  }
+
+  oneOf<T extends string>(name: string, allowed: readonly T[]): T | undefined {
+    const v = this.str(name);
+    if (v === undefined) return undefined;
+    if (!(allowed as readonly string[]).includes(v)) throw badRequest(`parameter ${name} must be one of ${allowed.join(', ')}, got ${JSON.stringify(v)}`);
+    return v as T;
+  }
+
+  /** Comma-joined / repeated values that must all be in `allowed`; undefined when none given. Order follows `allowed`. */
+  listOf<T extends string>(name: string, allowed: readonly T[]): T[] | undefined {
+    const list = this.list(name);
+    if (!list.length) return undefined;
+    for (const v of list) {
+      if (!(allowed as readonly string[]).includes(v)) throw badRequest(`unknown value in ${name}: ${JSON.stringify(v)} (allowed: ${allowed.join(', ')})`);
+    }
+    return allowed.filter((a) => list.includes(a));
+  }
+
+  relationKinds(name: string): RelationKind[] | undefined {
+    const list = this.list(name);
+    return list.length ? validateRelationKinds(list, name) : undefined;
+  }
+
+  entityKinds(name: string): EntityKind[] | undefined {
+    const list = this.list(name);
+    if (!list.length) return undefined;
+    const out = new Set<EntityKind>();
+    for (const k of list) {
+      if (k === 'symbol') SYMBOL_KINDS.forEach((s) => out.add(s));
+      else if (k === 'structure') STRUCTURE_KINDS.forEach((s) => out.add(s));
+      else if ((ENTITY_KINDS as readonly string[]).includes(k)) out.add(k as EntityKind);
+      else throw badRequest(`unknown entity kind in ${name}: ${JSON.stringify(k)}`);
+    }
+    return ENTITY_KINDS.filter((k) => out.has(k));
+  }
+}
+
+function validateRelationKinds(list: readonly string[], name: string): RelationKind[] {
+  for (const k of list) {
+    if (!(RELATION_KINDS as readonly string[]).includes(k)) throw badRequest(`unknown relation kind in ${name}: ${JSON.stringify(k)}`);
+  }
+  return [...new Set(list)] as RelationKind[];
+}
+
+function stringArray(v: unknown, name: string): string[] {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw badRequest(`${name} must be an array of strings`);
+  return v as string[];
+}
+
+/** Validate a POST /api/aggregate body. */
+export function parseAggregateRequest(body: unknown): AggregateRequest {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw badRequest('body must be a JSON object (AggregateRequest)');
+  const b = body as Record<string, unknown>;
+  const req: AggregateRequest = { expanded: b.expanded === undefined || b.expanded === null ? [] : stringArray(b.expanded, 'expanded') };
+  if (b.root !== undefined && b.root !== null && b.root !== '') {
+    if (typeof b.root !== 'string') throw badRequest('root must be a string');
+    req.root = b.root;
+  }
+  if (b.kinds !== undefined && b.kinds !== null) {
+    const kinds = stringArray(b.kinds, 'kinds');
+    if (kinds.length) req.kinds = validateRelationKinds(kinds, 'kinds');
+  }
+  for (const key of ['externals', 'hideTests'] as const) {
+    const v = b[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'boolean') throw badRequest(`${key} must be a boolean`);
+    req[key] = v;
+  }
+  return req;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Host check
+// ---------------------------------------------------------------------------------------------
+
+function isLoopbackName(h: string): boolean {
+  return h === 'localhost' || h === '::1' || h === '[::1]' || /^127(\.\d{1,3}){3}$/.test(h) || h.endsWith('.localhost');
+}
+
+function hostnameOf(hostHeader: string): string {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith('[')) {
+    const end = h.indexOf(']');
+    return end >= 0 ? h.slice(0, end + 1) : h;
+  }
+  const colon = h.lastIndexOf(':');
+  return colon >= 0 ? h.slice(0, colon) : h;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Response helpers
+// ---------------------------------------------------------------------------------------------
+
+/** The workbench loads everything from this server; the policy blocks any outside request a pack could cause. */
+const BASE_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+} as const;
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown, head = false, extra?: Record<string, string>): void {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    ...BASE_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(Buffer.byteLength(text)),
+    'Cache-Control': 'no-store',
+    ...extra,
+  });
+  res.end(head ? undefined : text);
+}
+
+function sendError(res: http.ServerResponse, status: number, message: string, extra?: Record<string, string>): void {
+  sendJson(res, status, { error: message }, false, extra);
+}
+
+function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    req.on('data', (chunk: Buffer) => {
+      if (done) return;
+      size += chunk.length;
+      if (size > limit) {
+        done = true;
+        reject(new HttpError(413, `request body too large (max ${limit} bytes)`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------------------------
+
+interface RouteContext {
+  ix: () => ModelIndex;
+  params: Params;
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+}
+
+type RouteHandler = (ctx: RouteContext) => unknown | Promise<unknown>;
+
+interface Route {
+  method: 'GET' | 'POST';
+  handler: RouteHandler;
+  /** The handler writes the response itself (SSE). */
+  raw?: boolean;
+}
+
+function listenOnce(server: http.Server, port: number, host: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onError = (err: Error): void => {
+      server.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = (): void => {
+      server.off('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+}
+
+function urlHost(host: string): string {
+  if (host === '0.0.0.0' || host === '') return '127.0.0.1';
+  if (host === '::') return '[::1]';
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+}
+
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const host = options.host ?? DEFAULT_HOST;
+  const requestedPort = options.port ?? DEFAULT_PORT;
+  if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65535) throw new Error(`invalid port: ${requestedPort}`);
+  const root = path.resolve(options.root);
+  const uiDir = path.resolve(options.uiDir);
+  const pingMs = options.pingIntervalMs ?? DEFAULT_PING_MS;
+  const log = options.log ?? ((line: string) => process.stderr.write(line.endsWith('\n') ? line : line + '\n'));
+  const checkHost = isLoopbackName(host.toLowerCase());
+  const allowedHost = host.toLowerCase();
+
+  let revision = 0;
+  let closing: Promise<void> | undefined;
+  const clients = new Set<http.ServerResponse>();
+
+  const currentSystem = async (): Promise<SystemModel> => {
+    const system = await options.getSystem?.();
+    if (!system) throw new HttpError(404, options.getSystem ? 'no System model: the System scan failed (see the server log)' : 'this server has no System model');
+    return system;
+  };
+
+  const routes: Record<string, Route> = {
+    '/api/meta': {
+      method: 'GET',
+      handler: ({ ix }) => meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.() }),
+    },
+    '/api/tree': { method: 'GET', handler: ({ ix, params }) => tree(ix(), params.str('id')) },
+    '/api/entity': { method: 'GET', handler: ({ ix, params }) => entityDetail(ix(), params.required('id')) },
+    '/api/relation': { method: 'GET', handler: ({ ix, params }) => relationDetail(ix(), params.required('id')) },
+    '/api/search': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const opts: { kinds?: EntityKind[]; limit?: number } = {};
+        const kinds = params.entityKinds('kinds');
+        const limit = params.int('limit');
+        if (kinds) opts.kinds = kinds;
+        if (limit !== undefined) opts.limit = limit;
+        return search(ix(), params.str('q') ?? '', opts);
+      },
+    },
+    '/api/aggregate': {
+      method: 'POST',
+      handler: async ({ ix, req }) => {
+        const text = await readBody(req, MAX_BODY_BYTES);
+        let body: unknown = {};
+        if (text.trim() !== '') {
+          try {
+            body = JSON.parse(text);
+          } catch {
+            throw badRequest('body is not valid JSON');
+          }
+        }
+        return aggregate(ix(), parseAggregateRequest(body));
+      },
+    },
+    '/api/edge': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const from = params.required('from');
+        const to = params.required('to');
+        const req: Omit<AggregateRequest, 'expanded' | 'root'> & { expanded?: EntityId[]; root?: EntityId } = {};
+        const kinds = params.relationKinds('kinds');
+        const externals = params.bool('externals');
+        const hideTests = params.bool('hideTests');
+        if (kinds) req.kinds = kinds;
+        if (externals !== undefined) req.externals = externals;
+        if (hideTests !== undefined) req.hideTests = hideTests;
+        // Optional exact mode (same frontier as the aggregate request that drew the edge).
+        if (params.has('expanded')) req.expanded = params.list('expanded');
+        const root = params.str('root');
+        if (root !== undefined) req.root = root;
+        return edgeDetail(ix(), from, to, req);
+      },
+    },
+    '/api/flow': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const opts: { id: EntityId; direction: 'out' | 'in'; kinds?: RelationKind[]; depth?: number } = {
+          id: params.required('id'),
+          direction: params.oneOf('direction', ['out', 'in'] as const) ?? 'out',
+        };
+        const kinds = params.relationKinds('kinds');
+        const depth = params.int('depth');
+        if (kinds) opts.kinds = kinds;
+        if (depth !== undefined) opts.depth = depth;
+        return flow(ix(), opts);
+      },
+    },
+    '/api/path': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const from = params.required('from');
+        const to = params.required('to');
+        const opts: { kinds?: RelationKind[]; max?: number } = {};
+        const kinds = params.relationKinds('kinds');
+        const max = params.int('max');
+        if (kinds) opts.kinds = kinds;
+        if (max !== undefined) opts.max = max;
+        return findPaths(ix(), from, to, opts);
+      },
+    },
+    '/api/summary': { method: 'GET', handler: ({ ix, params }) => summarize(ix(), params.required('id')) },
+    '/api/table': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const opts: Parameters<typeof table>[1] = {};
+        const kind = params.oneOf('kind', [...ENTITY_KINDS, 'symbol', 'structure'] as const);
+        const parent = params.str('parent');
+        const sort = params.oneOf('sort', TABLE_SORT_KEYS);
+        const dir = params.oneOf('dir', ['asc', 'desc'] as const);
+        const limit = params.int('limit');
+        const offset = params.int('offset');
+        const q = params.str('q');
+        if (kind) opts.kind = kind;
+        if (parent) opts.parent = parent;
+        if (sort) opts.sort = sort;
+        if (dir) opts.dir = dir;
+        if (limit !== undefined) opts.limit = limit;
+        if (offset !== undefined) opts.offset = offset;
+        if (q !== undefined) opts.q = q;
+        return table(ix(), opts);
+      },
+    },
+    '/api/cycles': { method: 'GET', handler: ({ ix }) => cycles(ix()) },
+    '/api/issues': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const opts: IssuesQueryOptions = {};
+        const severity = params.listOf<IssueSeverity>('severity', ISSUE_SEVERITIES);
+        const kind = params.listOf<IssueKind>('kind', ISSUE_KINDS);
+        const scope = params.str('scope');
+        const q = params.str('q');
+        const limit = params.int('limit');
+        const offset = params.int('offset');
+        if (limit !== undefined && limit < 0) throw badRequest('parameter limit must be >= 0');
+        if (offset !== undefined && offset < 0) throw badRequest('parameter offset must be >= 0');
+        if (severity) opts.severity = severity;
+        if (kind) opts.kind = kind;
+        if (scope !== undefined) opts.scope = scope;
+        if (q !== undefined) opts.q = q;
+        if (limit !== undefined) opts.limit = limit;
+        if (offset !== undefined) opts.offset = offset;
+        return issues(ix(), opts);
+      },
+    },
+    '/api/source': {
+      method: 'GET',
+      handler: ({ params }) => {
+        const line = params.int('line');
+        if (line !== undefined && line < 1) throw badRequest('parameter line must be >= 1');
+        const context = params.int('context');
+        if (context !== undefined && context < 0) throw badRequest('parameter context must be >= 0');
+        return readSourceExcerpt(root, params.required('file'), line, context);
+      },
+    },
+    '/api/diff': {
+      method: 'GET',
+      handler: () => {
+        const d = options.getDiff?.();
+        if (!d) throw new HttpError(404, 'no diff loaded (start with: lay serve --diff <git-ref>)');
+        return d;
+      },
+    },
+    '/api/system': { method: 'GET', handler: () => currentSystem() },
+    '/api/system/node': {
+      method: 'GET',
+      handler: async ({ params }) => {
+        const id = params.required('id');
+        const detail = systemNodeDetail(await currentSystem(), id);
+        if (!detail) throw new HttpError(404, `no such System node: ${id}`);
+        return detail;
+      },
+    },
+    '/api/events': { method: 'GET', raw: true, handler: ({ req, res }) => openEvents(req, res) },
+  };
+
+  function openEvents(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (closing) {
+      sendError(res, 503, 'server is shutting down');
+      return;
+    }
+    res.writeHead(200, {
+      ...BASE_HEADERS,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    req.socket.setNoDelay(true);
+    req.socket.setKeepAlive(true);
+    res.write(`retry: 3000\n: connected r${revision}\n\n`);
+    clients.add(res);
+    const drop = (): void => {
+      clients.delete(res);
+    };
+    req.on('close', drop);
+    res.on('close', drop);
+    res.on('error', drop);
+  }
+
+  function broadcast(chunk: string): void {
+    for (const c of clients) {
+      if (c.writableEnded || c.destroyed) {
+        clients.delete(c);
+        continue;
+      }
+      try {
+        c.write(chunk);
+      } catch {
+        clients.delete(c);
+      }
+    }
+  }
+
+  async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const method = (req.method ?? 'GET').toUpperCase();
+    const route = Object.prototype.hasOwnProperty.call(routes, url.pathname) ? routes[url.pathname] : undefined;
+    if (!route) {
+      sendError(res, 404, `unknown endpoint: ${url.pathname}`);
+      return;
+    }
+    const head = method === 'HEAD' && route.method === 'GET' && !route.raw;
+    if (method !== route.method && !head) {
+      sendError(res, 405, `method ${method} not allowed on ${url.pathname} (use ${route.method})`, { Allow: route.method });
+      return;
+    }
+    const ctx: RouteContext = { ix: options.getIndex, params: new Params(url.searchParams), req, res };
+    if (route.raw) {
+      await route.handler(ctx);
+      return;
+    }
+    const result = await route.handler(ctx);
+    sendJson(res, 200, result, head);
+  }
+
+  async function handleStatic(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const method = (req.method ?? 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendError(res, 405, `method ${method} not allowed`, { Allow: 'GET, HEAD' });
+      return;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(url.pathname);
+    } catch {
+      throw badRequest('malformed URL path');
+    }
+    if (decoded.includes('\0')) throw badRequest('malformed URL path');
+    const indexFile = path.join(uiDir, 'index.html');
+    const indexStat = await statOrUndefined(indexFile);
+    if (!indexStat || !indexStat.isFile()) {
+      const body = method === 'HEAD' ? undefined : NOT_BUILT_HTML;
+      res.writeHead(200, {
+        ...BASE_HEADERS,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': String(Buffer.byteLength(NOT_BUILT_HTML)),
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+      return;
+    }
+    const rel = toPosix(decoded).replace(/^\/+/, '');
+    if (rel !== '' && !rel.endsWith('/')) {
+      const abs = path.resolve(uiDir, rel);
+      if (isInside(uiDir, abs) && pathKey(abs) !== pathKey(uiDir)) {
+        const st = await statOrUndefined(abs);
+        if (st && st.isFile()) {
+          await sendFile(res, abs, st, method === 'HEAD', /^assets\//.test(rel) ? 'public, max-age=31536000, immutable' : 'no-cache');
+          return;
+        }
+      }
+    }
+    // SPA fallback: unknown non-/api paths serve index.html.
+    await sendFile(res, indexFile, indexStat, method === 'HEAD', 'no-cache');
+  }
+
+  async function sendFile(res: http.ServerResponse, file: string, st: Stats, head: boolean, cacheControl: string): Promise<void> {
+    res.writeHead(200, {
+      ...BASE_HEADERS,
+      'Content-Type': contentTypeFor(file),
+      'Content-Length': String(st.size),
+      'Cache-Control': cacheControl,
+      'Last-Modified': st.mtime.toUTCString(),
+    });
+    if (head) {
+      res.end();
+      return;
+    }
+    try {
+      await pipeline(createReadStream(file), res);
+    } catch {
+      res.destroy();
+    }
+  }
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const rawUrl = req.url ?? '/';
+    let url: URL;
+    try {
+      url = rawUrl.startsWith('/') ? new URL(`http://localhost${rawUrl}`) : new URL(rawUrl);
+    } catch {
+      sendError(res, 400, 'malformed request URL');
+      return;
+    }
+    // Before the Host check: the live handler does its own, and answers false for every other path.
+    if (options.live && (await options.live.handle(req, res))) return;
+    if (checkHost && req.headers.host) {
+      const name = hostnameOf(req.headers.host);
+      if (!isLoopbackName(name) && name !== allowedHost) {
+        sendError(res, 403, `forbidden host: ${name} (lay only answers to localhost)`);
+        return;
+      }
+    }
+    try {
+      if (url.pathname === '/api' || url.pathname.startsWith('/api/')) await handleApi(req, res, url);
+      else await handleStatic(req, res, url);
+    } catch (err) {
+      if (err instanceof HttpError) sendError(res, err.status, err.message);
+      else if (isNotFound(err)) sendError(res, 404, (err as Error).message);
+      else {
+        const message = err instanceof Error ? err.message : String(err);
+        log(`lay server: ${req.method} ${url.pathname} failed: ${err instanceof Error && err.stack ? err.stack : message}`);
+        sendError(res, 500, message || 'internal error');
+      }
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    void handle(req, res);
+  });
+  server.on('clientError', (_err, socket) => {
+    if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    else socket.destroy();
+  });
+
+  // Listen, falling back to the next ports when the requested one is taken.
+  const attempts = requestedPort === 0 ? 1 : Math.min(PORT_FALLBACKS + 1, 65536 - requestedPort);
+  let lastErr: unknown;
+  let listening = false;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await listenOnce(server, requestedPort + i, host);
+      listening = true;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err;
+    }
+  }
+  if (!listening) {
+    const last = requestedPort + attempts - 1;
+    const e = new Error(`could not listen on ${host}: ports ${requestedPort}-${last} are in use`);
+    (e as Error & { cause?: unknown }).cause = lastErr;
+    throw e;
+  }
+  const port = (server.address() as AddressInfo).port;
+
+  const pingTimer = setInterval(() => broadcast(': ping\n\n'), Math.max(10, pingMs));
+  pingTimer.unref();
+
+  return {
+    url: `http://${urlHost(host)}:${port}`,
+    port,
+    notify(event: ModelEvent): void {
+      if (typeof event.revision === 'number' && Number.isFinite(event.revision)) revision = event.revision;
+      broadcast(`event: model\ndata: ${JSON.stringify(event)}\n\n`);
+    },
+    close(): Promise<void> {
+      if (closing) return closing;
+      closing = new Promise<void>((resolve) => {
+        clearInterval(pingTimer);
+        for (const c of clients) {
+          try {
+            c.end();
+          } catch {
+            /* ignore */
+          }
+        }
+        clients.clear();
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+      return closing;
+    },
+  };
+}

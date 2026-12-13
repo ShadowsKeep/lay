@@ -1,0 +1,12 @@
+{
+  "name": "broken-app",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "left-pad-x": "1.0.0"
+  },
+  "devDependencies": {
+    "@types/fake-typed": "1.0.0"
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.lay/
+
+# desktop build output
+desktop/out/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/
+desktop/src-tauri/gen/
+desktop/icon.png
+
+# local only: notes, scan reports and editor settings of whoever works here
+reports/
+.claude/
+docs/RESUME.md

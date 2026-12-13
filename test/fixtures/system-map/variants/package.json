@@ -1,0 +1,6 @@
+{
+  "name": "variants",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "lay-map": "0.1.0" }
+}

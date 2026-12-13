@@ -1,0 +1,6 @@
+{
+  "name": "plain-app",
+  "dependencies": {
+    "vite": "8.0.0"
+  }
+}

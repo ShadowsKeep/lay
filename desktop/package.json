@@ -1,0 +1,15 @@
+{
+  "name": "lay-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "icons": "node scripts/make-icon.mjs && tauri icon icon.png",
+    "test": "node scripts/stage.mjs && cargo test --manifest-path src-tauri/Cargo.toml",
+    "build": "node scripts/stage.mjs && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

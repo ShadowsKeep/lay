@@ -1,0 +1,7 @@
+203.0.113.9 - SECRET_USER [12/Dec/2026:12:05:33 +0200] "GET /wp-json/wp/v2/users/42?password=SECRET_PASSWORD HTTP/1.1" 200 512 "https://ref.example.com/?q=SECRET_REFERRER" "Mozilla/5.0 (Windows NT 10.0) Chrome/130"
+203.0.113.9 - - [12/Dec/2026:05:10:00 -0500] "POST /wp-cron.php?doing_wp_cron=SECRET_CRON HTTP/1.1" 500 - "-" "curl/8.5.0"
+203.0.113.9 - - [12/Dec/2026:10:11:00 +0000] "GET http://shop.example.com/cart HTTP/1.0" 304 0
+203.0.113.9 - - [12/Dec/2026:10:12:00 +0000] "CONNECT secret-proxy.example.com:443 HTTP/1.1" 200 0 "-" "-"
+203.0.113.9 - - [12/Dec/2026:10:13:00 +0000] "OPTIONS * HTTP/1.1" 200 0 "-" "-"
+203.0.113.9 - - [12/Dec/2026:10:14:00 +0000] "\x16\x03\x01SECRET_TLS" 400 157 "-" "-"
+2026/12/12 10:15:00 [error] 7#7: *1 upstream timed out, client: 203.0.113.9, request: "GET /SECRET_ERRORLOG HTTP/1.1"

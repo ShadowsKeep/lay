@@ -1,0 +1,7 @@
+---
+import { getEntry } from 'astro:content';
+
+const post = await getEntry('blog', Astro.params.slug);
+const meta = await getEntry({ collection: 'blog', id: 'first' });
+---
+<article>{post.id}</article>

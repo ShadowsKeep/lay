@@ -1,0 +1,7 @@
+{
+  "name": "acme-processes",
+  "version": "1.0.0",
+  "dependencies": {
+    "twenty-sdk": "0.3.1"
+  }
+}

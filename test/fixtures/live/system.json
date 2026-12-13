@@ -1,0 +1,581 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-12T09:00:00.000Z",
+  "root": "/fixture",
+  "rootName": "shop",
+  "packs": [],
+  "nodes": [
+    {
+      "id": "compose:system:.",
+      "kind": "system",
+      "name": "shop",
+      "pack": "compose",
+      "file": "docker-compose.yml"
+    },
+    {
+      "id": "compose:service:web",
+      "kind": "service",
+      "name": "web",
+      "pack": "compose",
+      "parent": "compose:system:.",
+      "file": "docker-compose.yml",
+      "entity": "package:apps/web",
+      "attrs": {
+        "ports": [
+          "3000:3000"
+        ]
+      }
+    },
+    {
+      "id": "compose:service:api",
+      "kind": "service",
+      "name": "api",
+      "pack": "compose",
+      "parent": "compose:system:.",
+      "file": "docker-compose.yml",
+      "entity": "package:apps/api",
+      "attrs": {
+        "ports": [
+          "4000:4000"
+        ]
+      }
+    },
+    {
+      "id": "compose:datastore:db",
+      "kind": "datastore",
+      "name": "db",
+      "pack": "compose",
+      "parent": "compose:system:.",
+      "file": "docker-compose.yml",
+      "attrs": {
+        "ports": [
+          "5432:5432"
+        ]
+      }
+    },
+    {
+      "id": "code:app:packages/twenty-server",
+      "kind": "app",
+      "name": "twenty-server",
+      "pack": "code",
+      "file": "packages/twenty-server/package.json"
+    },
+    {
+      "id": "code:app:apps/crm",
+      "kind": "app",
+      "name": "crm-app",
+      "pack": "twenty",
+      "file": "apps/crm/package.json"
+    },
+    {
+      "id": "code:app:apps/mobile",
+      "kind": "app",
+      "name": "mobile",
+      "pack": "code",
+      "file": "apps/mobile/package.json"
+    },
+    {
+      "id": "http:endpoint:api:POST /orders",
+      "kind": "endpoint",
+      "name": "POST /orders",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/routes.ts",
+      "line": 5,
+      "attrs": {
+        "method": "POST",
+        "path": "/orders"
+      }
+    },
+    {
+      "id": "http:endpoint:api:GET /orders/:id",
+      "kind": "endpoint",
+      "name": "GET /orders/:id",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/routes.ts",
+      "line": 5,
+      "attrs": {
+        "method": "GET",
+        "path": "/orders/:id"
+      }
+    },
+    {
+      "id": "http:endpoint:api:GET /orders/new",
+      "kind": "endpoint",
+      "name": "GET /orders/new",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/routes.ts",
+      "line": 5,
+      "attrs": {
+        "method": "GET",
+        "path": "/orders/new"
+      }
+    },
+    {
+      "id": "http:endpoint:api:POST /webhooks/stripe",
+      "kind": "endpoint",
+      "name": "POST /webhooks/stripe",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/hooks.ts",
+      "line": 5,
+      "attrs": {
+        "method": "POST",
+        "path": "/webhooks/stripe"
+      }
+    },
+    {
+      "id": "http:endpoint:api:GET /dup/:a",
+      "kind": "endpoint",
+      "name": "GET /dup/:a",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/a.ts",
+      "line": 5,
+      "attrs": {
+        "method": "GET",
+        "path": "/dup/:a"
+      }
+    },
+    {
+      "id": "http:endpoint:api:GET /dup/:b",
+      "kind": "endpoint",
+      "name": "GET /dup/:b",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/b.ts",
+      "line": 5,
+      "attrs": {
+        "method": "GET",
+        "path": "/dup/:b"
+      }
+    },
+    {
+      "id": "http:endpoint:api:POST /users/password",
+      "kind": "endpoint",
+      "name": "POST /users/password",
+      "pack": "http",
+      "parent": "compose:service:api",
+      "file": "apps/api/src/auth.ts",
+      "line": 5,
+      "attrs": {
+        "method": "POST",
+        "path": "/users/password"
+      }
+    },
+    {
+      "id": "http:endpoint:web:GET /api/health",
+      "kind": "endpoint",
+      "name": "GET /api/health",
+      "pack": "http",
+      "parent": "compose:service:web",
+      "file": "apps/web/src/health.ts",
+      "line": 5,
+      "attrs": {
+        "method": "GET",
+        "path": "/api/health"
+      }
+    },
+    {
+      "id": "twenty:endpoint:crm:POST /orders-sync",
+      "kind": "endpoint",
+      "name": "POST /orders-sync",
+      "pack": "twenty",
+      "parent": "code:app:apps/crm",
+      "file": "apps/crm/src/sync.ts",
+      "line": 5,
+      "attrs": {
+        "method": "POST",
+        "path": "/orders-sync"
+      }
+    },
+    {
+      "id": "twenty:function:sync-orders",
+      "kind": "function",
+      "name": "sync-orders",
+      "pack": "twenty",
+      "parent": "code:app:apps/crm",
+      "file": "apps/crm/src/sync.ts",
+      "attrs": {
+        "universalIdentifier": "aaaaaaaa-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "id": "twenty:function:on-person",
+      "kind": "function",
+      "name": "on-person",
+      "pack": "twenty",
+      "parent": "code:app:apps/crm",
+      "file": "apps/crm/src/person.ts"
+    },
+    {
+      "id": "twenty:scheduler:sync",
+      "kind": "scheduler",
+      "name": "every 5 minutes",
+      "pack": "twenty",
+      "parent": "code:app:apps/crm",
+      "file": "apps/crm/src/sync.ts"
+    },
+    {
+      "id": "twenty:object:person",
+      "kind": "object",
+      "name": "person",
+      "pack": "twenty",
+      "file": "apps/crm/src/objects.ts"
+    },
+    {
+      "id": "expo:screen:apps/mobile:/",
+      "kind": "screen",
+      "name": "/",
+      "pack": "expo",
+      "file": "apps/mobile/app/index.tsx",
+      "attrs": {
+        "route": "/"
+      }
+    },
+    {
+      "id": "expo:screen:apps/mobile:/orders/[id]",
+      "kind": "screen",
+      "name": "/orders/[id]",
+      "pack": "expo",
+      "file": "apps/mobile/app/orders/[id].tsx",
+      "attrs": {
+        "route": "/orders/[id]"
+      }
+    },
+    {
+      "id": "external:stripe",
+      "kind": "external",
+      "name": "Stripe",
+      "pack": "http",
+      "attrs": {
+        "host": [
+          "api.stripe.com",
+          "*.stripe.com"
+        ]
+      }
+    },
+    {
+      "id": "external:shippo",
+      "kind": "external",
+      "name": "Shippo",
+      "pack": "http",
+      "attrs": {
+        "host": "api.goshippo.com"
+      }
+    },
+    {
+      "id": "external:cdn-a",
+      "kind": "external",
+      "name": "CDN A",
+      "pack": "http",
+      "attrs": {
+        "host": "*.cdn.example.com"
+      }
+    },
+    {
+      "id": "external:cdn-b",
+      "kind": "external",
+      "name": "CDN B",
+      "pack": "http",
+      "attrs": {
+        "host": "*.cdn.example.com"
+      }
+    },
+    {
+      "id": "map:file:lay.ts",
+      "kind": "config",
+      "name": "lay.ts",
+      "pack": "map",
+      "file": "lay.ts",
+      "line": 1,
+      "attrs": {
+        "liveFlows": [
+          "{\"name\":\"checkout\",\"file\":\"lay.ts\",\"line\":8,\"steps\":[\"compose:service:web\",\"compose:service:api\",\"external:stripe\"]}"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "http|compose:service:web|http:endpoint:api:POST /orders",
+      "kind": "http",
+      "from": "compose:service:web",
+      "to": "http:endpoint:api:POST /orders",
+      "pack": "http",
+      "evidence": [
+        {
+          "file": "apps/web/src/checkout.ts",
+          "line": 10,
+          "col": 3,
+          "endLine": 10,
+          "endCol": 40,
+          "text": "fetch('/orders')"
+        },
+        {
+          "file": "lay.ts",
+          "line": 3,
+          "col": 3,
+          "endLine": 3,
+          "endCol": 40,
+          "text": "link('web', 'POST /orders')"
+        }
+      ],
+      "confidence": "declared",
+      "attrs": {
+        "intended": true,
+        "status": "confirmed",
+        "live": true,
+        "liveWithin": "1h"
+      }
+    },
+    {
+      "id": "http|compose:service:web|http:endpoint:api:GET /orders/:id",
+      "kind": "http",
+      "from": "compose:service:web",
+      "to": "http:endpoint:api:GET /orders/:id",
+      "pack": "http",
+      "evidence": [
+        {
+          "file": "apps/web/src/order.ts",
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 40,
+          "text": "fetch('/orders/' + id)"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "http|compose:service:api|external:stripe",
+      "kind": "http",
+      "from": "compose:service:api",
+      "to": "external:stripe",
+      "pack": "http",
+      "evidence": [
+        {
+          "file": "apps/api/src/pay.ts",
+          "line": 4,
+          "col": 3,
+          "endLine": 4,
+          "endCol": 40,
+          "text": "stripe.charges.create()"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "http|compose:service:api|external:shippo",
+      "kind": "http",
+      "from": "compose:service:api",
+      "to": "external:shippo",
+      "pack": "http",
+      "evidence": [
+        {
+          "file": "apps/api/src/ship.ts",
+          "line": 9,
+          "col": 3,
+          "endLine": 9,
+          "endCol": 40,
+          "text": "fetch(SHIPPO)"
+        },
+        {
+          "file": "lay.ts",
+          "line": 4,
+          "col": 3,
+          "endLine": 4,
+          "endCol": 40,
+          "text": "link('api', 'Shippo')"
+        }
+      ],
+      "confidence": "declared",
+      "attrs": {
+        "intended": true,
+        "status": "confirmed",
+        "live": true
+      }
+    },
+    {
+      "id": "webhook|external:stripe|http:endpoint:api:POST /webhooks/stripe",
+      "kind": "webhook",
+      "from": "external:stripe",
+      "to": "http:endpoint:api:POST /webhooks/stripe",
+      "pack": "http",
+      "evidence": [
+        {
+          "file": "apps/api/src/hooks.ts",
+          "line": 3,
+          "col": 3,
+          "endLine": 3,
+          "endCol": 40,
+          "text": "stripe.webhooks.constructEvent()"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "triggers|twenty:endpoint:crm:POST /orders-sync|twenty:function:sync-orders",
+      "kind": "triggers",
+      "from": "twenty:endpoint:crm:POST /orders-sync",
+      "to": "twenty:function:sync-orders",
+      "pack": "twenty",
+      "evidence": [
+        {
+          "file": "apps/crm/src/sync.ts",
+          "line": 12,
+          "col": 3,
+          "endLine": 12,
+          "endCol": 40,
+          "text": "httpRouteTriggerSettings"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "triggers|twenty:scheduler:sync|twenty:function:sync-orders",
+      "kind": "triggers",
+      "from": "twenty:scheduler:sync",
+      "to": "twenty:function:sync-orders",
+      "pack": "twenty",
+      "evidence": [
+        {
+          "file": "apps/crm/src/sync.ts",
+          "line": 14,
+          "col": 3,
+          "endLine": 14,
+          "endCol": 40,
+          "text": "cronTriggerSettings"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "triggers|twenty:object:person|twenty:function:on-person",
+      "kind": "triggers",
+      "from": "twenty:object:person",
+      "to": "twenty:function:on-person",
+      "pack": "twenty",
+      "evidence": [
+        {
+          "file": "apps/crm/src/person.ts",
+          "line": 6,
+          "col": 3,
+          "endLine": 6,
+          "endCol": 40,
+          "text": "databaseEventTriggerSettings"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "writes|twenty:function:sync-orders|twenty:object:person",
+      "kind": "writes",
+      "from": "twenty:function:sync-orders",
+      "to": "twenty:object:person",
+      "pack": "twenty",
+      "evidence": [
+        {
+          "file": "apps/crm/src/sync.ts",
+          "line": 30,
+          "col": 3,
+          "endLine": 30,
+          "endCol": 40,
+          "text": "createPerson"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "connects|compose:service:api|compose:datastore:db",
+      "kind": "connects",
+      "from": "compose:service:api",
+      "to": "compose:datastore:db",
+      "pack": "compose",
+      "evidence": [
+        {
+          "file": "docker-compose.yml",
+          "line": 12,
+          "col": 3,
+          "endLine": 12,
+          "endCol": 40,
+          "text": "DATABASE_URL"
+        }
+      ],
+      "confidence": "declared",
+      "attrs": {
+        "protocol": "postgres"
+      }
+    },
+    {
+      "id": "connects|compose:service:web|compose:service:api",
+      "kind": "connects",
+      "from": "compose:service:web",
+      "to": "compose:service:api",
+      "pack": "compose",
+      "evidence": [
+        {
+          "file": "docker-compose.yml",
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 40,
+          "text": "API_URL"
+        }
+      ],
+      "confidence": "declared",
+      "attrs": {
+        "protocol": "http"
+      }
+    },
+    {
+      "id": "navigates|expo:screen:apps/mobile:/|expo:screen:apps/mobile:/orders/[id]",
+      "kind": "navigates",
+      "from": "expo:screen:apps/mobile:/",
+      "to": "expo:screen:apps/mobile:/orders/[id]",
+      "pack": "expo",
+      "evidence": [
+        {
+          "file": "apps/mobile/app/index.tsx",
+          "line": 8,
+          "col": 3,
+          "endLine": 8,
+          "endCol": 40,
+          "text": "router.push('/orders/1')"
+        }
+      ],
+      "confidence": "declared"
+    },
+    {
+      "id": "reaches|compose:service:web|external:stripe",
+      "kind": "reaches",
+      "from": "compose:service:web",
+      "to": "external:stripe",
+      "pack": "map",
+      "evidence": [
+        {
+          "file": "lay.ts",
+          "line": 5,
+          "col": 3,
+          "endLine": 5,
+          "endCol": 40,
+          "text": "link('web', 'Stripe')"
+        }
+      ],
+      "confidence": "declared",
+      "attrs": {
+        "intended": true,
+        "status": "confirmed",
+        "live": true,
+        "anyKind": true
+      }
+    }
+  ],
+  "issues": [],
+  "styles": {
+    "nodes": {},
+    "links": {}
+  }
+}

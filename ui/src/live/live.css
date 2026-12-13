@@ -1,0 +1,483 @@
+/* Live traffic overlay. Every rule is scoped under a .live-* class; colours are the workbench variables. */
+
+/* ------------------------------------------------------------ toolbar and common bits */
+.live-toolbar,
+.live-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-s, 11.5px);
+  min-width: 0;
+}
+.live-toolbar {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line, #252b32);
+  background: var(--bg-1, #13161a);
+}
+.live-head {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+}
+.live-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.live-seg {
+  display: inline-flex;
+  border: 1px solid var(--line-2, #323a43);
+}
+.live-seg-b {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-right: 1px solid var(--line-2, #323a43);
+  background: none;
+  color: var(--fg-2, #6c7580);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.live-seg-b:last-child {
+  border-right: 0;
+}
+.live-seg-b.live-on {
+  background: var(--bg-3, #1f242a);
+  color: var(--strong, #e8ecf0);
+}
+.live-dim {
+  color: var(--fg-2, #6c7580);
+}
+.live-error {
+  color: var(--sev-error, #dc6f6f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.live-status,
+.live-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.live-sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-3, #4d555e);
+}
+.live-status-live .live-dot,
+.live-dot-running {
+  background: var(--ok, #7fb685);
+}
+.live-status-polling .live-dot,
+.live-status-connecting .live-dot,
+.live-status-reconnecting .live-dot {
+  background: var(--warn, #c9a964);
+}
+.live-status-unavailable .live-dot,
+.live-dot-error {
+  background: var(--sev-error, #dc6f6f);
+}
+.live-dot-idle {
+  background: var(--fg-2, #6c7580);
+}
+.live-dot-unavailable {
+  background: transparent;
+  border: 1px solid var(--fg-2, #6c7580);
+}
+.live-chip {
+  display: inline-block;
+  padding: 0 5px;
+  margin-right: 4px;
+  border: 1px solid var(--line-2, #323a43);
+  font-size: var(--fs-xs, 10.5px);
+  color: var(--fg-1, #9ba4ae);
+  white-space: nowrap;
+}
+.live-chip-observed {
+  border-color: var(--ok, #7fb685);
+  color: var(--ok, #7fb685);
+}
+.live-chip-error {
+  border-color: var(--sev-error, #dc6f6f);
+  color: var(--sev-error, #dc6f6f);
+}
+.live-chip-live-only {
+  border-color: var(--mutual, #d08158);
+  color: var(--mutual, #d08158);
+}
+.live-empty {
+  padding: 8px;
+  color: var(--fg-2, #6c7580);
+  font-size: var(--fs-s, 11.5px);
+}
+.live-sub {
+  margin: 6px 0 2px;
+  color: var(--fg-2, #6c7580);
+  font-size: var(--fs-xs, 10.5px);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.live-note {
+  margin: 2px 0;
+  font-size: var(--fs-s, 11.5px);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ feed */
+.live-feed {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 160px;
+  min-width: 0;
+}
+.live-filter {
+  flex: 1 1 80px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line-2, #323a43);
+  background: var(--bg, #0e1013);
+  color: inherit;
+}
+.live-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+}
+.live-spacer {
+  position: relative;
+  overflow: hidden;
+}
+.live-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+/* two lines, exactly ROW_HEIGHT (34px, LiveFeed.tsx): the virtual list depends on it */
+.live-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'time what status'
+    'kind svc ms';
+  align-content: center;
+  column-gap: 8px;
+  height: 34px;
+  line-height: 15px;
+  padding: 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--fs-s, 11.5px);
+}
+.live-row:hover {
+  background: var(--bg-2, #181c21);
+}
+.live-c-time {
+  grid-area: time;
+}
+.live-c-kind {
+  grid-area: kind;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-c-svc {
+  grid-area: svc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-c-what {
+  grid-area: what;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--strong, #e8ecf0);
+}
+.live-c-status {
+  grid-area: status;
+  text-align: right;
+}
+.live-c-ms {
+  grid-area: ms;
+  text-align: right;
+}
+.live-c-time,
+.live-c-kind,
+.live-c-status,
+.live-c-ms {
+  font-variant-numeric: tabular-nums;
+}
+.live-c-time,
+.live-c-kind,
+.live-c-svc,
+.live-c-ms {
+  color: var(--fg-2, #6c7580);
+}
+.live-times {
+  color: var(--fg-1, #9ba4ae);
+  font-weight: normal;
+}
+.live-tone-ok {
+  color: var(--ok, #7fb685);
+}
+.live-tone-warn {
+  color: var(--warn, #c9a964);
+}
+.live-tone-err {
+  color: var(--sev-error, #dc6f6f);
+}
+.live-unmatched {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line, #252b32);
+  font-size: var(--fs-s, 11.5px);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ detail */
+.live-detail {
+  padding: 4px 8px 8px;
+  min-width: 0;
+}
+.live-link + .live-link {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line, #252b32);
+}
+.live-link-h {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  overflow-wrap: anywhere;
+}
+.live-ref {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--strong, #e8ecf0);
+  cursor: pointer;
+  text-align: left;
+}
+.live-ref:disabled {
+  cursor: default;
+}
+.live-stats {
+  margin: 4px 0;
+  border-collapse: collapse;
+  font-size: var(--fs-s, 11.5px);
+}
+.live-stats th {
+  padding: 0 10px 0 0;
+  color: var(--fg-2, #6c7580);
+  font-weight: normal;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.live-stats td {
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.live-hist-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs, 10.5px);
+}
+.live-hist-k {
+  flex: 0 0 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-hist-track {
+  flex: 1 1 auto;
+  height: 7px;
+  background: var(--bg-2, #181c21);
+}
+.live-hist-bar {
+  display: block;
+  height: 100%;
+}
+.live-bar-ok {
+  background: var(--ok, #7fb685);
+}
+.live-bar-warn {
+  background: var(--warn, #c9a964);
+}
+.live-bar-err {
+  background: var(--sev-error, #dc6f6f);
+}
+.live-hist-n {
+  flex: 0 0 auto;
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.live-samples {
+  margin: 4px -8px 0;
+}
+.live-samples .live-sub {
+  padding: 0 8px;
+}
+
+/* ------------------------------------------------------------ tests */
+.live-tests {
+  min-width: 0;
+}
+.live-file .live-sub {
+  padding: 0 8px;
+}
+.live-assert {
+  display: flex;
+  gap: 8px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line, #252b32);
+  font-size: var(--fs-s, 11.5px);
+}
+.live-clickable {
+  cursor: pointer;
+}
+.live-clickable:hover {
+  background: var(--bg-2, #181c21);
+}
+.live-glyph {
+  flex: 0 0 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.live-assert-b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-assert-label {
+  color: var(--strong, #e8ecf0);
+}
+.live-assert-msg {
+  color: var(--fg-1, #9ba4ae);
+}
+.live-head .live-result-pass,
+.live-result-pass .live-glyph,
+.live-note.live-result-pass {
+  color: var(--ok, #7fb685);
+}
+.live-head .live-result-fail,
+.live-result-fail .live-glyph,
+.live-note.live-result-fail {
+  color: var(--sev-error, #dc6f6f);
+}
+.live-head .live-result-unobservable,
+.live-result-unobservable .live-glyph,
+.live-note.live-result-unobservable {
+  color: var(--warn, #c9a964);
+}
+.live-head .live-result-skip,
+.live-result-skip .live-glyph,
+.live-note.live-result-skip {
+  color: var(--fg-2, #6c7580);
+}
+
+/* ------------------------------------------------------------ canvas: edges
+   The canvas sets stroke / fill inline, so recolouring needs !important. Width comes from
+   liveStrokeWidth(); "observed" keeps the link kind's own colour. */
+.live-edge-error .se-line {
+  stroke: var(--sev-error, #dc6f6f) !important;
+}
+.live-edge-error:not(.se-intended) .se-head {
+  fill: var(--sev-error, #dc6f6f) !important;
+}
+.live-edge-silent .se-line {
+  stroke: var(--fg-3, #4d555e) !important;
+  stroke-dasharray: 2 4 !important;
+}
+.live-edge-silent:not(.se-intended) .se-head {
+  fill: var(--fg-3, #4d555e) !important;
+}
+/* inferred / shared attribution: the traffic is real, which link made it is less certain */
+.live-basis-derived .se-line {
+  stroke-dasharray: 10 3 !important;
+}
+.live-basis-shared .se-line {
+  stroke-dasharray: 3 2 !important;
+}
+.live-edge-live-only .se-line {
+  stroke: var(--mutual, #d08158) !important;
+  stroke-dasharray: 9 3 2 3 !important;
+}
+.live-edge-live-only .se-head {
+  fill: var(--mutual, #d08158) !important;
+}
+.live-edge-unknown {
+  opacity: 0.55;
+}
+.live-edge-unknown.se-sel,
+.live-edge-unknown.se-nb,
+.live-edge-unknown:hover {
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------ canvas: nodes */
+.live-node.live-node-live-only:not(.sn-sel) .sn-box,
+.live-node.live-node-live-only:not(.sn-sel) .sn-head {
+  stroke: var(--mutual, #d08158);
+  stroke-dasharray: 4 3;
+}
+.live-badge rect {
+  fill: var(--bg-3, #1f242a);
+  stroke: var(--ok, #7fb685);
+  stroke-width: 1;
+}
+.live-badge text {
+  font-size: 9px;
+  fill: var(--strong, #e8ecf0);
+  font-variant-numeric: tabular-nums;
+}
+.live-badge-error rect {
+  fill: var(--sev-error, #dc6f6f);
+  stroke: var(--sev-error, #dc6f6f);
+}
+.live-badge-error text {
+  fill: var(--sev-on, #0e1013);
+  font-weight: 700;
+}
+.live-badge-silent rect {
+  stroke: var(--fg-3, #4d555e);
+  stroke-dasharray: 2 2;
+}
+.live-badge-silent text {
+  fill: var(--fg-2, #6c7580);
+}
+.live-badge-live-only rect {
+  stroke: var(--mutual, #d08158);
+}
+
+/* ------------------------------------------------------------ side panel */
+.live-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+.live-panel > .live-feed {
+  flex: 1 1 auto;
+  height: auto;
+}
+.live-panel > .live-tests {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}

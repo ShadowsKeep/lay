@@ -1,0 +1,1 @@
+{ "name": "env-fixture-app", "private": true, "dependencies": { "twenty-sdk": "1.0.0" } }

@@ -1,0 +1,5 @@
+{
+  "name": "acme-twenty",
+  "private": true,
+  "workspaces": ["apps/*"]
+}

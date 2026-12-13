@@ -1,0 +1,1 @@
+{ "name": "@fx/api", "dependencies": { "@supabase/supabase-js": "^2.0.0", "@aws-sdk/client-s3": "^3.0.0" } }

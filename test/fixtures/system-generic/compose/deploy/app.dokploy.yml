@@ -1,0 +1,8 @@
+services:
+  web:
+    image: nginx:alpine
+    environment:
+      UPSTREAM: api-internal:3000
+      DATABASE_URL: postgres://u:p@external.example.com:5432/x
+  api-internal:
+    image: demo-api

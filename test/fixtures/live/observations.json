@@ -1,0 +1,98 @@
+{
+  "v": 1,
+  "events": [
+    {
+      "ts": "2026-12-12T11:50:00.000Z",
+      "source": {
+        "collector": "node",
+        "service": "web",
+        "runtime": "server"
+      },
+      "kind": "http-out",
+      "method": "POST",
+      "scheme": "http",
+      "host": "api",
+      "port": 4000,
+      "path": "/orders",
+      "status": 201,
+      "durationMs": 40,
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "ts": "2026-12-12T11:50:00.000Z",
+      "source": {
+        "collector": "node",
+        "service": "api",
+        "runtime": "server"
+      },
+      "kind": "http-in",
+      "method": "POST",
+      "host": "api",
+      "port": 4000,
+      "path": "/orders",
+      "status": 201,
+      "durationMs": 38,
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "ts": "2026-12-12T11:50:01.000Z",
+      "source": {
+        "collector": "node",
+        "service": "api",
+        "runtime": "server"
+      },
+      "kind": "http-out",
+      "method": "POST",
+      "scheme": "https",
+      "host": "api.stripe.com",
+      "path": "/v1/charges",
+      "status": 200,
+      "durationMs": 300,
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "ts": "2026-12-12T11:51:00.000Z",
+      "source": {
+        "collector": "node",
+        "service": "web",
+        "runtime": "server"
+      },
+      "kind": "http-out",
+      "method": "GET",
+      "scheme": "http",
+      "host": "api",
+      "port": 4000,
+      "path": "/orders/:id",
+      "status": 200,
+      "durationMs": 12
+    },
+    {
+      "ts": "2026-12-12T11:52:00.000Z",
+      "source": {
+        "collector": "node",
+        "service": "api",
+        "runtime": "server"
+      },
+      "kind": "http-in",
+      "method": "POST",
+      "port": 4000,
+      "path": "/webhooks/stripe",
+      "status": 200,
+      "durationMs": 8,
+      "attrs": {
+        "caller": "stripe"
+      }
+    },
+    {
+      "ts": "2026-12-12T11:53:00.000Z",
+      "source": {
+        "collector": "node",
+        "service": "api",
+        "runtime": "server"
+      },
+      "kind": "connect",
+      "host": "db",
+      "port": 5432
+    }
+  ]
+}

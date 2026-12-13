@@ -1,0 +1,9 @@
+{
+  "name": "astro-fixture",
+  "private": true,
+  "dependencies": {
+    "astro": "^5.0.0",
+    "@astrojs/starlight": "^0.37.0",
+    "@astrojs/sitemap": "^3.0.0"
+  }
+}

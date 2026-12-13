@@ -1,0 +1,4 @@
+{
+  "globalEnv": ["TELEMETRY_*", "!SKIPPED"],
+  "tasks": { "build": { "env": ["BUILD_ID"] } }
+}

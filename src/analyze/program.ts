@@ -1,0 +1,613 @@
+/**
+ * tsconfig / workspace discovery and Program building.
+ *
+ * - Root tsconfig (or an explicit one) plus its project references, each as its own Program
+ *   (references are NOT passed to createProgram, so cross-project imports resolve to sources).
+ * - tsconfig.json of workspace packages (package.json workspaces / pnpm-workspace.yaml) not already used.
+ * - No tsconfig at all: one inferred Program over every source file under root.
+ * All Programs share one SourceFile cache so overlapping programs parse each file once and
+ * incremental updates can reuse unchanged SourceFile objects.
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import ts from 'typescript';
+import { type Scope, literalPrefix, scopeGlob } from './scope.js';
+import {
+  absPosix,
+  hasSourceExtension,
+  isDeclarationFile,
+  isIgnoredDirRel,
+  isIgnoredRel,
+  pathKey,
+  relativeTo,
+  toPosix,
+} from './util.js';
+
+export interface ProgramSpec {
+  /** Stable key: config rel path, or "(inferred)". */
+  key: string;
+  kind: 'tsconfig' | 'inferred';
+  /** Absolute POSIX path of the tsconfig (tsconfig specs only). */
+  configPath?: string;
+  /** Root-relative POSIX path of the tsconfig (tsconfig specs only). */
+  configRel?: string;
+  rootNames: string[];
+  options: ts.CompilerOptions;
+  /** Problems parsing the config (messages without absolute paths). */
+  errors: string[];
+  /** The config's own `allowJs` / `checkJs` before forcing (JS files are only typechecked when the project asks for it). */
+  originalAllowJs: boolean;
+  checkJs: boolean;
+}
+
+export interface Discovery {
+  specs: ProgramSpec[];
+  /** Root-relative dirs of workspace packages (sorted). */
+  packageDirs: string[];
+  /** Scoped scans only: include entries that match nothing. */
+  warnings?: string[];
+}
+
+/** Options forced on every Program. */
+export function forceOptions(options: ts.CompilerOptions): ts.CompilerOptions {
+  const out: ts.CompilerOptions = {
+    ...options,
+    noEmit: true,
+    skipLibCheck: true,
+    allowJs: true,
+    ignoreDeprecations: '6.0',
+    composite: false,
+    declaration: false,
+    declarationMap: false,
+    emitDeclarationOnly: false,
+    incremental: false,
+    sourceMap: false,
+    inlineSourceMap: false,
+    noEmitOnError: false,
+    // a debugging option of the project's that prints every module lookup to stdout, into --json output
+    traceResolution: false,
+  };
+  delete out.tsBuildInfoFile;
+  delete out.build;
+  // Deterministic union/intersection ordering independent of check order (TS 6 option, not in the d.ts).
+  (out as Record<string, unknown>).stableTypeOrdering = true;
+  return out;
+}
+
+export function inferredOptions(): ts.CompilerOptions {
+  return forceOptions({
+    allowJs: true,
+    checkJs: false,
+    jsx: ts.JsxEmit.Preserve,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    target: ts.ScriptTarget.ESNext,
+    resolveJsonModule: true,
+    esModuleInterop: true,
+    allowSyntheticDefaultImports: true,
+  });
+}
+
+function stripAbs(message: string, rootAbs: string): string {
+  // Never leak absolute paths into diagnostics.
+  const r = rootAbs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return message.replace(new RegExp(r + '/?', 'gi'), '').replace(/\r?\n/g, ' ');
+}
+
+function flatten(d: ts.Diagnostic): string {
+  return ts.flattenDiagnosticMessageText(d.messageText, ' ');
+}
+
+/** Parse a tsconfig into a ProgramSpec (forced options applied). */
+export function parseTsconfig(configAbs: string, rootAbs: string): { spec: ProgramSpec; references: string[] } | undefined {
+  const errors: string[] = [];
+  const host: ts.ParseConfigFileHost = {
+    useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+    readDirectory: ts.sys.readDirectory,
+    fileExists: ts.sys.fileExists,
+    readFile: ts.sys.readFile,
+    getCurrentDirectory: () => rootAbs,
+    onUnRecoverableConfigFileDiagnostic: (d) => errors.push(stripAbs(flatten(d), rootAbs)),
+  };
+  let parsed: ts.ParsedCommandLine | undefined;
+  try {
+    parsed = ts.getParsedCommandLineOfConfigFile(configAbs, undefined, host);
+  } catch (e) {
+    errors.push(String((e as Error)?.message ?? e));
+  }
+  const configRel = relativeTo(rootAbs, configAbs) ?? path.basename(configAbs);
+  if (!parsed) {
+    return {
+      spec: {
+        key: configRel,
+        kind: 'tsconfig',
+        configPath: configAbs,
+        configRel,
+        rootNames: [],
+        options: inferredOptions(),
+        errors,
+        originalAllowJs: true,
+        checkJs: false,
+      },
+      references: [],
+    };
+  }
+  for (const d of parsed.errors) {
+    // "No inputs were found" etc. are informative only.
+    errors.push(stripAbs(flatten(d), rootAbs));
+  }
+  const references: string[] = [];
+  for (const ref of parsed.projectReferences ?? []) {
+    references.push(absPosix(ts.resolveProjectReferencePath(ref)));
+  }
+  return {
+    spec: {
+      key: configRel,
+      kind: 'tsconfig',
+      configPath: configAbs,
+      configRel,
+      rootNames: parsed.fileNames.map(toPosix),
+      options: forceOptions(parsed.options),
+      errors,
+      originalAllowJs: !!parsed.options.allowJs,
+      checkJs: !!parsed.options.checkJs,
+    },
+    references,
+  };
+}
+
+function readJson(file: string): any {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Minimal parse of the `packages:` list in pnpm-workspace.yaml. */
+export function parsePnpmWorkspacePackages(text: string): string[] {
+  const out: string[] = [];
+  const lines = text.split(/\r?\n/);
+  let inPackages = false;
+  for (const line of lines) {
+    if (/^packages\s*:/.test(line)) {
+      inPackages = true;
+      const inline = /^packages\s*:\s*\[(.*)\]/.exec(line);
+      if (inline) {
+        for (const part of inline[1].split(',')) {
+          const v = part.trim().replace(/^['"]|['"]$/g, '');
+          if (v) out.push(v);
+        }
+        inPackages = false;
+      }
+      continue;
+    }
+    if (!inPackages) continue;
+    if (/^\S/.test(line)) {
+      inPackages = false;
+      continue;
+    }
+    const m = /^\s*-\s*(.+?)\s*$/.exec(line.replace(/\s#.*$/, ''));
+    if (m) {
+      const v = m[1].replace(/^['"]|['"]$/g, '');
+      if (v) out.push(v);
+    }
+  }
+  return out;
+}
+
+function globSegmentRegex(seg: string): RegExp {
+  const re = seg.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+  return new RegExp('^' + re + '$', 'i');
+}
+
+function listDirs(abs: string): string[] {
+  try {
+    return fs
+      .readdirSync(abs, { withFileTypes: true })
+      .filter((d) => d.isDirectory() || d.isSymbolicLink())
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Expand workspace globs to root-relative dirs containing a package.json. */
+export function expandWorkspaceGlobs(rootAbs: string, patterns: string[], excludes: string[]): string[] {
+  const include = new Set<string>();
+  const exclude = new Set<string>();
+  for (const raw of patterns) {
+    const neg = raw.startsWith('!');
+    let pat = toPosix(neg ? raw.slice(1) : raw).replace(/^\.\//, '');
+    if (pat.endsWith('/')) pat = pat.slice(0, -1);
+    if (!pat) continue;
+    const segs = pat.split('/');
+    const found: string[] = [];
+    const walk = (relDir: string, i: number, depth: number) => {
+      if (depth > 8) return;
+      if (i === segs.length) {
+        if (relDir && fs.existsSync(path.join(rootAbs, relDir, 'package.json'))) found.push(relDir);
+        return;
+      }
+      const seg = segs[i];
+      const absDir = relDir ? path.join(rootAbs, relDir) : rootAbs;
+      if (seg === '**') {
+        walk(relDir, i + 1, depth);
+        for (const name of listDirs(absDir)) {
+          const child = relDir ? `${relDir}/${name}` : name;
+          if (name.startsWith('.') || isIgnoredDirRel(child, excludes)) continue;
+          walk(child, i, depth + 1);
+        }
+        return;
+      }
+      if (seg.includes('*') || seg.includes('?')) {
+        const re = globSegmentRegex(seg);
+        for (const name of listDirs(absDir)) {
+          const child = relDir ? `${relDir}/${name}` : name;
+          if (name.startsWith('.') || isIgnoredDirRel(child, excludes)) continue;
+          if (re.test(name)) walk(child, i + 1, depth + 1);
+        }
+        return;
+      }
+      const child = relDir ? `${relDir}/${seg}` : seg;
+      if (fs.existsSync(path.join(rootAbs, child))) walk(child, i + 1, depth + 1);
+    };
+    walk('', 0, 0);
+    for (const f of found) (neg ? exclude : include).add(f);
+  }
+  return Array.from(include)
+    .filter((d) => !exclude.has(d) && !isIgnoredDirRel(d, excludes))
+    .sort();
+}
+
+export function discoverWorkspacePackages(rootAbs: string, excludes: string[]): string[] {
+  const patterns: string[] = [];
+  const pkg = readJson(path.join(rootAbs, 'package.json'));
+  if (pkg) {
+    const ws = pkg.workspaces;
+    if (Array.isArray(ws)) patterns.push(...ws.filter((x: unknown) => typeof x === 'string'));
+    else if (ws && Array.isArray(ws.packages)) patterns.push(...ws.packages.filter((x: unknown) => typeof x === 'string'));
+  }
+  const pnpm = path.join(rootAbs, 'pnpm-workspace.yaml');
+  if (fs.existsSync(pnpm)) {
+    try {
+      patterns.push(...parsePnpmWorkspacePackages(fs.readFileSync(pnpm, 'utf8')));
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!patterns.length) return [];
+  return expandWorkspaceGlobs(rootAbs, patterns, excludes);
+}
+
+/** Every source file under root (ignored dirs skipped), sorted, absolute POSIX. */
+export function walkSourceFiles(rootAbs: string, excludes: string[], start = ''): string[] {
+  const out: string[] = [];
+  const walk = (relDir: string) => {
+    const absDir = relDir ? `${rootAbs}/${relDir}` : rootAbs;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const rel = relDir ? `${relDir}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (isIgnoredDirRel(rel, excludes)) continue;
+        walk(rel);
+      } else if (e.isFile()) {
+        if (!hasSourceExtension(e.name)) continue;
+        if (isIgnoredRel(rel, excludes)) continue;
+        out.push(`${rootAbs}/${rel}`);
+      }
+    }
+  };
+  if (start === '' || !isIgnoredDirRel(start, excludes)) walk(start);
+  return out;
+}
+
+function isDirectory(abs: string): boolean {
+  try {
+    return fs.statSync(abs).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+const GLOB = /[*?{[]/;
+
+/**
+ * The directories an include list names, deepest first (so a nested project owns its files before an
+ * enclosing one). Globs match directories ("apps/*"); a file or file glob yields its literal folder.
+ */
+export function expandIncludeDirs(rootAbs: string, scope: Scope, excludes: string[], warnings?: string[]): string[] {
+  const out = new Set<string>();
+  const abs = (rel: string) => (rel ? `${rootAbs}/${rel}` : rootAbs);
+  for (const pattern of scope.patterns) {
+    if (!GLOB.test(pattern) || isDirectory(abs(pattern))) {
+      if (isDirectory(abs(pattern))) out.add(pattern);
+      else if (fs.existsSync(abs(pattern))) out.add(pattern.includes('/') ? pattern.slice(0, pattern.lastIndexOf('/')) : '');
+      else warnings?.push(`include "${pattern}" matches nothing`);
+      continue;
+    }
+    const re = scopeGlob(pattern);
+    const prefix = literalPrefix(pattern);
+    let matched = false;
+    const walk = (relDir: string, depth: number) => {
+      if (depth > 10) return;
+      for (const name of listDirs(abs(relDir))) {
+        const child = relDir ? `${relDir}/${name}` : name;
+        if (isIgnoredDirRel(child, excludes)) continue;
+        if (re.test(child)) {
+          out.add(child);
+          matched = true;
+        } else if (scope.dir(child)) walk(child, depth + 1);
+      }
+    };
+    walk(prefix, 0);
+    if (matched) continue;
+    if (isDirectory(abs(prefix))) out.add(prefix);
+    else warnings?.push(`include "${pattern}" matches nothing`);
+  }
+  const depth = (d: string) => (d === '' ? 0 : d.split('/').length);
+  return Array.from(out).sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Packages of a scoped scan: each included dir that has a package.json, plus its workspace packages. */
+export function scopedPackageDirs(rootAbs: string, dirs: string[], excludes: string[]): string[] {
+  const out = new Set<string>();
+  for (const dir of dirs) {
+    const abs = dir ? `${rootAbs}/${dir}` : rootAbs;
+    if (dir && fs.existsSync(`${abs}/package.json`)) out.add(dir);
+    for (const ws of discoverWorkspacePackages(abs, [])) {
+      const full = dir ? `${dir}/${ws}` : ws;
+      if (!isIgnoredDirRel(full, excludes)) out.add(full);
+    }
+  }
+  return Array.from(out).sort();
+}
+
+/**
+ * Multi-root discovery for "include": every included directory is its own project (tsconfig,
+ * references, workspaces). A plain sub folder without a tsconfig belongs to the nearest tsconfig
+ * above it (so include: ["src"] keeps the project's path aliases). Folders no tsconfig covers get
+ * their own inferred program, so two repos never share module resolution settings.
+ */
+function discoverScoped(rootAbs: string, explicitTsconfig: string | undefined, excludes: string[], scope: Scope): Discovery {
+  const warnings: string[] = [];
+  const dirs = expandIncludeDirs(rootAbs, scope, excludes, warnings);
+  const specs: ProgramSpec[] = [];
+  const added = new Map<string, ProgramSpec[]>();
+  const inScope = (abs: string): boolean => {
+    const rel = relativeTo(rootAbs, abs);
+    return rel !== undefined && scope.file(rel) && !isIgnoredRel(rel, excludes);
+  };
+  /** Specs a config contributes (itself and its references), each added once. */
+  const addConfig = (configAbs: string): ProgramSpec[] => {
+    const k = pathKey(configAbs);
+    const hit = added.get(k);
+    if (hit) return hit;
+    const own: ProgramSpec[] = [];
+    added.set(k, own);
+    if (!fs.existsSync(configAbs)) return own;
+    const r = parseTsconfig(configAbs, rootAbs);
+    if (!r) return own;
+    // A project with nothing in scope is not built (a monorepo's root config can reference hundreds).
+    // Otherwise keep .d.ts roots from anywhere: they declare globals the included files check against.
+    if (r.spec.rootNames.some(inScope)) {
+      r.spec.rootNames = r.spec.rootNames.filter((f) => inScope(f) || isDeclarationFile(f));
+      specs.push(r.spec);
+      own.push(r.spec);
+    }
+    for (const ref of r.references) {
+      let refAbs = ref;
+      try {
+        if (fs.statSync(refAbs).isDirectory()) refAbs = `${refAbs}/tsconfig.json`;
+      } catch {
+        /* missing */
+      }
+      own.push(...addConfig(absPosix(refAbs)));
+    }
+    return own;
+  };
+  const under = (dir: string, abs: string) => {
+    const rel = relativeTo(rootAbs, abs);
+    return rel !== undefined && inScope(abs) && (dir === '' || pathKey(rel).startsWith(pathKey(dir) + '/'));
+  };
+  const at = (dir: string, name: string) => (dir ? `${rootAbs}/${dir}/${name}` : `${rootAbs}/${name}`);
+
+  const explicit = explicitTsconfig
+    ? addConfig(absPosix(path.isAbsolute(explicitTsconfig) ? explicitTsconfig : path.join(rootAbs, explicitTsconfig)))
+    : undefined;
+  const needsInferred: string[] = [];
+  for (const dir of dirs) {
+    let projectSpecs: ProgramSpec[] | undefined = explicit;
+    let ownConfig = false;
+    if (fs.existsSync(at(dir, 'tsconfig.json'))) {
+      addConfig(at(dir, 'tsconfig.json'));
+      ownConfig = true;
+    } else if (!explicit) {
+      for (let up = dir; up !== ''; ) {
+        up = up.includes('/') ? up.slice(0, up.lastIndexOf('/')) : '';
+        if (fs.existsSync(at(up, 'tsconfig.json'))) {
+          projectSpecs = addConfig(at(up, 'tsconfig.json'));
+          break;
+        }
+      }
+    }
+    for (const ws of discoverWorkspacePackages(dir ? `${rootAbs}/${dir}` : rootAbs, [])) {
+      const full = dir ? `${dir}/${ws}` : ws;
+      if (!isIgnoredDirRel(full, excludes) && fs.existsSync(at(full, 'tsconfig.json'))) addConfig(at(full, 'tsconfig.json'));
+    }
+    const coveredByProject = !!projectSpecs?.some((s) => s.rootNames.some((f) => under(dir, f)));
+    if (!ownConfig && !coveredByProject && !explicit) needsInferred.push(dir);
+  }
+
+  const covered = new Set<string>();
+  for (const s of specs) for (const f of s.rootNames) covered.add(pathKey(f));
+  const inferred = (dir: string, files: string[]): ProgramSpec => ({
+    key: `(inferred) ${dir || '.'}`,
+    kind: 'inferred',
+    rootNames: files,
+    options: inferredOptions(),
+    errors: [],
+    originalAllowJs: true,
+    checkJs: false,
+  });
+  for (const dir of needsInferred) {
+    const files = walkSourceFiles(rootAbs, excludes, dir).filter((f) => inScope(f) && !covered.has(pathKey(f)));
+    if (!files.length) continue;
+    for (const f of files) covered.add(pathKey(f));
+    specs.push(inferred(dir, files));
+  }
+  if (!specs.length) specs.push(inferred('', []));
+  return { specs, packageDirs: scopedPackageDirs(rootAbs, dirs, excludes), warnings };
+}
+
+export function discoverPrograms(rootAbs: string, explicitTsconfig: string | undefined, excludes: string[], scope?: Scope): Discovery {
+  if (scope) return discoverScoped(rootAbs, explicitTsconfig, excludes, scope);
+  const specs: ProgramSpec[] = [];
+  const used = new Set<string>();
+  const addConfig = (configAbs: string) => {
+    const k = pathKey(configAbs);
+    if (used.has(k)) return;
+    used.add(k);
+    if (!fs.existsSync(configAbs)) return;
+    const r = parseTsconfig(configAbs, rootAbs);
+    if (!r) return;
+    specs.push(r.spec);
+    for (const ref of r.references) {
+      let refAbs = ref;
+      try {
+        if (fs.statSync(refAbs).isDirectory()) refAbs = `${refAbs}/tsconfig.json`;
+      } catch {
+        /* missing */
+      }
+      addConfig(absPosix(refAbs));
+    }
+  };
+
+  let rootConfig: string | undefined;
+  if (explicitTsconfig) {
+    rootConfig = absPosix(path.isAbsolute(explicitTsconfig) ? explicitTsconfig : path.join(rootAbs, explicitTsconfig));
+  } else if (fs.existsSync(path.join(rootAbs, 'tsconfig.json'))) {
+    rootConfig = `${rootAbs}/tsconfig.json`;
+  }
+  if (rootConfig) addConfig(rootConfig);
+
+  const packageDirs = discoverWorkspacePackages(rootAbs, excludes);
+  for (const dir of packageDirs) {
+    const cfg = `${rootAbs}/${dir}/tsconfig.json`;
+    if (fs.existsSync(cfg)) addConfig(cfg);
+  }
+
+  if (!rootConfig) {
+    // No root tsconfig: infer a program over every source file not covered by a package program.
+    const covered = new Set<string>();
+    for (const s of specs) for (const f of s.rootNames) covered.add(pathKey(f));
+    const files = walkSourceFiles(rootAbs, excludes).filter((f) => !covered.has(pathKey(f)));
+    if (files.length || !specs.length) {
+      specs.push({
+        key: '(inferred)',
+        kind: 'inferred',
+        rootNames: files,
+        options: inferredOptions(),
+        errors: [],
+        originalAllowJs: true,
+        checkJs: false,
+      });
+    }
+  }
+  return { specs, packageDirs };
+}
+
+/** Shared SourceFile cache keyed by canonical path + parse settings. */
+export class SourceFileCache {
+  private readonly files = new Map<string, ts.SourceFile>();
+  private readonly byPath = new Map<string, Set<string>>();
+
+  get(fileName: string, settingsKey: string, create: () => ts.SourceFile | undefined): ts.SourceFile | undefined {
+    const pk = pathKey(fileName);
+    const key = `${pk}|${settingsKey}`;
+    const hit = this.files.get(key);
+    if (hit) return hit;
+    const sf = create();
+    if (sf) {
+      this.files.set(key, sf);
+      let set = this.byPath.get(pk);
+      if (!set) this.byPath.set(pk, (set = new Set()));
+      set.add(key);
+    }
+    return sf;
+  }
+
+  invalidate(absPath: string): void {
+    const pk = pathKey(absPath);
+    const set = this.byPath.get(pk);
+    if (!set) return;
+    for (const k of set) this.files.delete(k);
+    this.byPath.delete(pk);
+  }
+
+  clear(): void {
+    this.files.clear();
+    this.byPath.clear();
+  }
+}
+
+function settingsKeyOf(languageVersionOrOptions: ts.ScriptTarget | ts.CreateSourceFileOptions, options: ts.CompilerOptions): string {
+  if (typeof languageVersionOrOptions === 'number') return `${languageVersionOrOptions}|-|${options.moduleDetection ?? '-'}|${options.jsx ?? '-'}`;
+  const o = languageVersionOrOptions;
+  return `${o.languageVersion}|${o.impliedNodeFormat ?? '-'}|${options.moduleDetection ?? '-'}|${options.jsx ?? '-'}|${o.jsDocParsingMode ?? '-'}`;
+}
+
+export function createHost(options: ts.CompilerOptions, cache: SourceFileCache): ts.CompilerHost {
+  const host = ts.createCompilerHost(options, true);
+  const original = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    if (shouldCreateNewSourceFile) cache.invalidate(fileName);
+    return cache.get(fileName, settingsKeyOf(languageVersionOrOptions, options), () =>
+      original(fileName, languageVersionOrOptions, onError, false),
+    );
+  };
+  // Never write anything.
+  host.writeFile = () => {};
+  // stdout belongs to lay's own output
+  host.trace = () => {};
+  return host;
+}
+
+export interface BuiltProgram {
+  spec: ProgramSpec;
+  program: ts.Program;
+}
+
+export function buildPrograms(specs: ProgramSpec[], cache: SourceFileCache, old?: BuiltProgram[]): BuiltProgram[] {
+  const oldByKey = new Map<string, ts.Program>();
+  for (const b of old ?? []) oldByKey.set(b.spec.key, b.program);
+  const out: BuiltProgram[] = [];
+  for (const spec of specs) {
+    const host = createHost(spec.options, cache);
+    const program = ts.createProgram({
+      rootNames: spec.rootNames,
+      options: spec.options,
+      host,
+      oldProgram: oldByKey.get(spec.key),
+    });
+    out.push({ spec, program });
+  }
+  return out;
+}
+
+/** True if a program SourceFile may become a model file (path filters applied by the caller). */
+export function isCandidateSourceFile(program: ts.Program, sf: ts.SourceFile): boolean {
+  if (program.isSourceFileDefaultLibrary(sf)) return false;
+  const fn = toPosix(sf.fileName);
+  if (fn.includes('/node_modules/')) return false;
+  if (!hasSourceExtension(fn)) return false;
+  if (isDeclarationFile(fn) && program.isSourceFileFromExternalLibrary(sf)) return false;
+  return true;
+}

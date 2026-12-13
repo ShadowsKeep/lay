@@ -1,0 +1,41 @@
+{
+  "name": "lay-map",
+  "version": "0.1.0",
+  "description": "Declare how your system is meant to connect. lay reads these maps statically and checks them against the code like an end-to-end test.",
+  "type": "module",
+  "sideEffects": [
+    "./runtime/register.cjs",
+    "./runtime/register.mjs"
+  ],
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./register": {
+      "require": "./runtime/register.cjs",
+      "import": "./runtime/register.mjs",
+      "default": "./runtime/register.cjs"
+    },
+    "./web": {
+      "types": "./runtime/web.d.ts",
+      "default": "./runtime/web.mjs"
+    },
+    "./vite": {
+      "types": "./runtime/vite.d.ts",
+      "default": "./runtime/vite.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "runtime",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

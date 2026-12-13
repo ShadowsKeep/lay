@@ -1,0 +1,13 @@
+services:
+  twenty-server:
+    image: twentycrm/twenty:v1.0
+    ports:
+      - "3000:3000"
+    environment:
+      PG_DATABASE_URL: postgres://postgres:postgres@twenty-postgres:5432/default
+  twenty-worker:
+    image: twentycrm/twenty:v1.0
+    depends_on:
+      - twenty-server
+  twenty-postgres:
+    image: postgres:16

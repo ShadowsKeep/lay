@@ -1,0 +1,10 @@
+services:
+  api:
+    image: node:22
+    environment:
+      - DATABASE_URL=postgres://db/app
+      - REDIS_URL=${REDIS_URL}
+  worker:
+    image: node:22
+    environment:
+      QUEUE_NAME: jobs

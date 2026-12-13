@@ -1,0 +1,20 @@
+{
+  "name": "supabase",
+  "detect": { "dependency": "@supabase/supabase-js" },
+  "nodeStyles": { "table": { "label": "table", "glyph": "tbl", "color": "#3ecf8e" } },
+  "nodes": [{ "id": "supabase:system:db", "kind": "datastore", "name": "Supabase" }],
+  "rules": [
+    {
+      "call": "*.from",
+      "arg": 0,
+      "node": { "kind": "table", "key": "{arg0}", "name": "{arg0}", "parent": "supabase:system:db" },
+      "link": { "kind": "reads" }
+    },
+    {
+      "call": ["*.insert", "*.update", "*.upsert", "*.delete"],
+      "chainArg": { "call": "*.from", "arg": 0 },
+      "node": { "kind": "table", "key": "{arg0}" },
+      "link": { "kind": "writes" }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{"ClientAddr":"203.0.113.9:51234","ClientHost":"203.0.113.9","ClientUsername":"SECRET_USER","DownstreamStatus":200,"OriginStatus":200,"Duration":15234567,"RequestAddr":"crm.example.com","RequestHost":"crm.example.com","RequestMethod":"GET","RequestPath":"/rest/people/8f14e45f-ceea-467e-bd5d-2bfc9b0a1a11?token=SECRET_TOKEN","RequestScheme":"https","RouterName":"crm@docker","ServiceName":"crm-server@docker","ServiceURL":"http://10.0.0.5:3000","StartUTC":"2026-12-12T10:00:00.123456789Z","level":"info","msg":"","request_User-Agent":"Stripe/1.0 (+https://stripe.com/docs/webhooks)","request_Authorization":"Bearer SECRET_BEARER","time":"2026-12-12T10:00:00Z"}
+{"DownstreamStatus":502,"Duration":2000000,"RequestHost":"crm.example.com:443","RequestMethod":"POST","RequestPath":"/webhooks/stripe","RequestScheme":"https","ServiceName":"crm-server@docker","time":"2026-12-12T10:05:00+00:00","request_Cookie":"SECRET_COOKIE"}
+{"DownstreamStatus":200,"Duration":1000,"RequestHost":"traefik.example.com","RequestMethod":"GET","RequestPath":"/dashboard/","ServiceName":"dashboard@internal","StartUTC":"2026-12-12T10:06:00Z"}
+{"DownstreamStatus":404,"Duration":1000,"RequestHost":"203.0.113.200","RequestMethod":"GET","RequestPath":"/.env","StartUTC":"2026-12-12T10:07:00Z"}
+{"level":"error","msg":"SECRET_ERROR_LINE","time":"2026-12-12T10:08:00Z"}
+not json SECRET_GARBAGE
