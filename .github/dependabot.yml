@@ -5,6 +5,10 @@ updates:
     schedule: { interval: monthly }
     groups:
       npm: { patterns: ['*'] }
+    ignore:
+      # lay is built on the compiler API: a new major needs a deliberate port
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
   - package-ecosystem: cargo
     directory: '/desktop/src-tauri'
     schedule: { interval: monthly }

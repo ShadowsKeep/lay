@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   build:
-    # Private repositories pay a multiple for macOS and Windows minutes: skip plain pushes there.
-    if: github.event_name != 'push' || github.ref_type == 'tag' || !github.event.repository.private
+    # Private repositories pay a multiple for macOS and Windows minutes: run there only by hand or on a tag.
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || !github.event.repository.private
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

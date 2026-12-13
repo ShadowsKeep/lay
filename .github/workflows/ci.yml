@@ -21,9 +21,9 @@ jobs:
     steps:
       - id: set
         # While the repository is private, macOS and Windows minutes are billed at a multiple,
-        # so a plain push runs Linux only. Pull requests, manual runs and public pushes run all three.
+        # so only a manual run uses them until it is public (update PRs would otherwise burn the quota).
         env:
-          LINUX_ONLY: ${{ github.event_name == 'push' && github.event.repository.private }}
+          LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.event.repository.private }}
         run: |
           if [ "$LINUX_ONLY" = "true" ]; then
             echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
