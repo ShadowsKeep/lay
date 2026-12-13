@@ -1,0 +1,19 @@
+name: Bug report
+description: Something lay does wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not paste secrets, keys or private code. Shorten it to a small example.
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got.
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: lay version, operating system and Node version
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: Smallest example that shows it

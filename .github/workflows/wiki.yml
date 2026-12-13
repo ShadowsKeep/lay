@@ -1,0 +1,36 @@
+name: Publish wiki
+
+# The pages in docs/wiki are the source; this copies them to the repository wiki.
+# A wiki needs a public repository (on the free plan) and one first page made by hand in the web UI.
+on:
+  push:
+    branches: [main]
+    paths: ['docs/wiki/**', '.github/workflows/wiki.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Copy the pages to the wiki
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          wiki="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          git clone --depth 1 "$wiki" /tmp/wiki || {
+            echo "::error::The wiki does not exist yet. Open the Wiki tab, create any first page, then run this again."
+            exit 1
+          }
+          cp docs/wiki/*.md /tmp/wiki/
+          cd /tmp/wiki
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Update from docs/wiki"
+          git push
