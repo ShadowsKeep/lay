@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/ShadowsKeep/lay/actions/workflows/ci.yml/badge.svg)](https://github.com/ShadowsKeep/lay/actions/workflows/ci.yml)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-support_lay-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/fxshadowking)
 
 ![The System view of the example project: services, apps, functions and the links between them](docs/images/system-map.jpg)
 
@@ -83,6 +84,10 @@ imported kit stays switched off until you trust it by its hash. See [docs/PACKS.
 - [docs/PACKS.md](docs/PACKS.md): writing and sharing packs
 - [docs/SAFETY.md](docs/SAFETY.md): what lay reads, writes and runs
 - [docs/DESIGN.md](docs/DESIGN.md): how it is built
+
+## Support lay
+
+lay is free. If it saves you time, you can [buy me a coffee](https://buymeacoffee.com/fxshadowking).
 
 ## Contributing
 
