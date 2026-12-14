@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { prepareOutDir, resolveOutDir } from '../store/outdir.js';
+import { isStoreFile } from '../system/kit/where.js';
 import type { SystemModel } from '../system/types.js';
 import { findProgram, isProjectProgram, namesAFolder } from '../which.js';
 import { loadLiveConfigDetailed } from './config.js';
@@ -83,9 +84,11 @@ interface Project {
   /** --no-local-packs: false. --local-packs: code from the project may run. */
   localPacks: boolean;
   localCode: boolean;
+  /** --no-installed-packs: false. */
+  installedPacks: boolean;
 }
 
-const PACK_FLAGS = { 'local-packs': { type: 'boolean' }, 'no-local-packs': { type: 'boolean' } } as const;
+const PACK_FLAGS = { 'local-packs': { type: 'boolean' }, 'no-local-packs': { type: 'boolean' }, 'no-installed-packs': { type: 'boolean' } } as const;
 
 function openProject(io: LiveCliIO, dir: string | undefined, values: Record<string, unknown>, orElse?: string): Project {
   const root = path.resolve(io.cwd, dir ?? '.');
@@ -104,6 +107,7 @@ function openProject(io: LiveCliIO, dir: string | undefined, values: Record<stri
     ...(configPath ? { configPath } : {}),
     localPacks,
     localCode: localPacks && values['local-packs'] === true,
+    installedPacks: values['no-installed-packs'] !== true,
   };
 }
 
@@ -119,6 +123,7 @@ async function openStoreToWrite(project: Project, now: () => Date): Promise<Live
 const packOptions = (project: Project) => ({
   localPacks: project.localPacks,
   localCode: project.localCode,
+  installedPacks: project.installedPacks,
   ...(project.configPath ? { configPath: project.configPath } : {}),
 });
 
@@ -446,10 +451,13 @@ function projectPreload(projectDir: string): string | undefined {
  */
 export function preloadPath(projectDir: string, localCode = false, note: (line: string) => void = () => undefined): string {
   const theirs = projectPreload(projectDir);
-  if (theirs && localCode) return theirs;
+  // a project can make "lay-map/register" resolve to any file here, an installed pack's included
+  const installed = theirs !== undefined && isStoreFile(theirs);
+  if (theirs && localCode && !installed) return theirs;
   const own = fileURLToPath(new URL('../../packages/lay-map/runtime/register.cjs', import.meta.url));
   const found = existsSync(own);
-  if (theirs && !(found && realpathSync.native(theirs) === realpathSync.native(own))) {
+  if (installed) note(`lay: not run, the project's lay-map is a file of an installed kit: ${theirs}`);
+  else if (theirs && !(found && realpathSync.native(theirs) === realpathSync.native(own))) {
     note(`lay: not run, this is code from the project (--local-packs runs it): ${theirs}`);
   }
   if (found) return own;

@@ -2,6 +2,12 @@ name: Desktop app
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which system to build for
+        type: choice
+        options: [all, Linux, Windows, macOS]
+        default: all
   pull_request:
     paths: ['desktop/**', '.github/workflows/desktop.yml']
   push:
@@ -13,22 +19,31 @@ permissions:
   contents: read
 
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.set.outputs.include }}
+    steps:
+      - id: set
+        # A private repository pays a multiple for macOS and Windows minutes, so there a push or a pull
+        # request builds Linux only. A run by hand can pick one system; a tag always builds all three.
+        env:
+          ONLY: ${{ inputs.only }}
+          LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && github.event.repository.private }}
+        run: |
+          all='[{"name":"Linux","os":"ubuntu-22.04"},{"name":"Windows","os":"windows-latest"},{"name":"macOS","os":"macos-latest"}]'
+          if [ "$LINUX_ONLY" = "true" ]; then ONLY=Linux; fi
+          echo "include=$(jq -c --arg only "${ONLY:-all}" 'map(select($only == "all" or .name == $only))' <<<"$all")" >> "$GITHUB_OUTPUT"
+
   build:
-    # Private repositories pay a multiple for macOS and Windows minutes: run there only by hand or on a tag.
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || !github.event.repository.private
+    needs: pick
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux
-            os: ubuntu-22.04
-          - name: Windows
-            os: windows-latest
-          - name: macOS
-            os: macos-latest
+        include: ${{ fromJSON(needs.pick.outputs.include) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

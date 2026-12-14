@@ -11,8 +11,9 @@ The contract is `src/system/types.ts`. This page explains how to use it.
 | Source | Location | Replaces |
 | --- | --- | --- |
 | builtin | `src/system/packs/<name>/index.ts` (found by folder, no registry) | |
-| local module | `<root>/lay-packs/*.mjs` or `*.js`, default export is a pack. Runs only with `--local-packs` | builtin of the same name |
-| declarative | `<root>/lay-packs/*.json` | builtin of the same name |
+| installed | the [kits](#kits) in `~/.lay/packs` (`LAY_HOME`). Rules are on; code runs only after `lay kit trust` | nothing: it may not take a builtin's name |
+| local module | `<root>/lay-packs/*.mjs` or `*.js`, default export is a pack. Runs only with `--local-packs` | builtin or installed of the same name |
+| declarative | `<root>/lay-packs/*.json` | builtin or installed of the same name |
 | configured | `"packs"` (files or folders; code needs `--local-packs`) and `"declarativePacks"` (inline) in `lay.config.json` | all of the above |
 
 lay's output folder (by default under `~/.lay`) is not a place for packs.
@@ -21,10 +22,86 @@ lay's output folder (by default under `~/.lay`) is not a place for packs.
 none of the code a project brings unless you ask: add `--local-packs` to `lay scan`, `serve`, `watch`,
 `system`, `packs`, `test`, `live`, `live pull` or `ingest` (in code: `runSystem({ ..., localCode: true })`).
 Read the pack first. Without the flag, one line names the files that were not run. JSON packs run no code and
-are always on; `--no-local-packs` (`localPacks: false`) turns those off too.
+are always on; `--no-local-packs` (`localPacks: false`) turns those off too. Installed code is a separate
+permission: `--local-packs` never loads it, also when a project's `"packs"`, live `"sources"`, its
+`lay-map` or a link point at the installed files, and `lay kit trust` never runs a project's code. A
+project's code that you do run can do anything on your machine, that included.
+
+**Slow regexes:** a pack is not sandboxed against time. A `/regex/` pattern in a JSON pack can backtrack
+catastrophically on an ordinary name in your code and make a scan very slow, or seem to hang, without
+running any code. The 200-character limit on a kit's regexes does not prevent this. If a scan stalls after
+you add a pack or a kit, run it again with `--no-installed-packs` or `--no-local-packs` to find out which.
 
 To see what your pack did: `lay packs [dir]` says which packs applied and why, `lay system [dir]` prints
 the model (`--json` for all of it, `--only <pack>` to run one).
+
+## Kits
+
+A **kit** is one file, `<name>.laykit.json`, with 1 to 50 packs and optional settings. It is how you give
+a pack to somebody else.
+
+```sh
+lay kit export --from path/to/project --name my-stack --settings --out my-stack.laykit.json
+lay kit import my-stack.laykit.json --dry-run    # the rules and the code, without installing
+lay kit import my-stack.laykit.json              # --replace overwrites a kit of the same name
+lay kit list
+lay kit show my-stack                            # read the code, copy its sha256
+lay kit trust my-stack/node-cron --sha256 <hex>  # lay kit untrust my-stack/node-cron takes it back
+lay kit remove my-stack
+```
+
+```json
+{
+  "format": "lay-kit-1",
+  "name": "my-stack",
+  "version": "1.0.0",
+  "description": "Supabase and cron jobs",
+  "packs": [
+    { "name": "supabase", "type": "declarative", "definition": { "name": "supabase", "rules": [] } },
+    { "name": "node-cron", "type": "code", "source": "export default { name: 'node-cron', detect: () => true, extract() {} };\n" }
+  ],
+  "settings": { "disable": ["compose"], "packOptions": { "http": { "includeTests": true } } }
+}
+```
+
+**Export.** `--from <dir>` takes that project's packs (`lay-packs/`, `"packs"`, `"declarativePacks"`): all
+of them, or the ones you name. `--settings` adds its `disable` and `packOptions`; read the file before you
+share it, because options are copied as they are. Without `--from`, name installed kits or `<kit>/<pack>`.
+`--name` is needed for more than one pack or with settings. Without `--out` the kit is printed (in Windows
+PowerShell use `--out`: its `>` writes UTF-16, which import refuses). `--out` must be outside the project
+and may only overwrite a kit file.
+
+**Import** also takes a single pack file, such as `examples/packs/twenty-ui.json` or
+`examples/packs/node-cron.mjs`, and installs it as a kit of one.
+
+**What a kit may hold.** Kit and pack names are lower case letters, digits and `-`. A pack may not take a
+builtin's name. A code pack is one `.mjs` or `.js` ES module that imports only Node's own modules and is
+written as `export default { name: '...', ... }` with a literal name. Settings are `disable` (never `map`)
+and `packOptions`. Limits: 2 MiB, 50 packs, 500 rules per pack, 200 characters per regex, 32 levels of
+nesting in a definition or in settings. Unknown keys are refused.
+
+**What installing does.** Every installed kit applies to every scan until you remove it; `detect` keeps a
+pack to the repositories it is about. Kits are read in name order, after the builtins and before the
+project's own packs, which may replace an installed pack. A kit's `disable` adds to the project's, and the
+project's `packOptions` for a pack replaces the kit's whole. `--no-installed-packs` leaves all kits out of
+one run. In code, `runSystem` loads them only with `installedPacks: true`.
+
+**Code in a kit** is stored but not run. `import`, `show`, `list`, `export` and `trust` only read it.
+`lay kit trust` takes the sha256 of the code you read, and a scan hashes the file again and loads those very
+bytes: if the file changed, or the kit was replaced with other code, it is off again. Allowed code has full
+access to your machine; the import check above is about portability and is not a sandbox. Do not let a script
+or an AI assistant run `lay kit trust` for you.
+
+An installed pack is loaded from memory, so it has no file around it: `import.meta.url` is a `data:` URL, and
+relative imports and `createRequire(import.meta.url)` do not work (use `import` or
+`process.getBuiltinModule`). Its `ctx.options()` can come from any installed kit or from the project being
+scanned, so treat them as input you do not control.
+
+If `packs/trust.json` cannot be read, no installed code runs, and `trust`, `untrust`, `import` and `remove`
+change nothing until you delete it.
+
+With `--json`, every `lay kit` command prints one object: `{"ok": true, ...}` (exit 0), or
+`{"ok": false, "error": {"code", "message"}}` (exit 2).
 
 ## Concepts
 

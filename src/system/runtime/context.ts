@@ -580,7 +580,9 @@ export class ContextCore {
   /** A PackContext view for one pack. */
   forPack(packName: string, log: (message: string) => void): PackContext {
     const core = this;
-    const options = (core.config.packOptions?.[packName] ?? {}) as Record<string, unknown>;
+    const all = core.config.packOptions;
+    // own entries only: a pack may be named "constructor"
+    const options = ((all && Object.hasOwn(all, packName) ? all[packName] : undefined) ?? {}) as Record<string, unknown>;
     const ctx: PackContext = {
       root: core.root,
       rootName: core.rootName,

@@ -6,4 +6,6 @@
 - System map: how apps, services, datastores and outside services connect. Framework support comes from packs.
 - `lay.ts` user maps that work like an end-to-end test.
 - Live traffic from your own apps and logs.
-- Desktop app for Windows, Linux and macOS.
+- Kits: export and import packs. Imported code stays off until you trust it by its hash.
+- AI access: `lay mcp` (read-only MCP server) and a skill.
+- Desktop app for Windows, Linux and macOS, with a project list, packs and AI setup.

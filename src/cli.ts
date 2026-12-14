@@ -24,6 +24,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
 import { parseArgs } from 'node:util';
@@ -99,6 +100,8 @@ export interface CliIO {
   uiDir?: string;
   /** Browser opener override for --open. */
   openUrl?: (url: string) => void;
+  /** The input LAY_EXIT_WITH_PARENT=1 watches in serve / watch. Default: process.stdin. */
+  stdin?: Readable;
 }
 
 /** A user-facing error: printed as one line, exit code 1. */
@@ -146,7 +149,7 @@ async function loadAnalyzer(): Promise<AnalyzerModule> {
 // Usage
 // ---------------------------------------------------------------------------------------------
 
-export const USAGE = `lay ${VERSION} - an evidence-backed model of a TypeScript codebase: an evidence-backed model of a TypeScript codebase
+export const USAGE = `lay ${VERSION} - an evidence-backed model of a TypeScript codebase
 
 usage:
   lay scan [dir] [--out <dir>] [--tsconfig <path>] [--exclude <x>]... [--typecheck auto|on|off] [--json]
@@ -187,6 +190,9 @@ ${SYSTEM_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
       broken [--severity error|warn|info] [--kind k,..] [--scope <x>] [--filter text] [--limit N] [--offset N]
                                                broken links (issues) of the saved model, worst first
     <x> is an exact entity id (e.g. sym:src/api.ts#fetchUser) or a name (best search hit is used)
+  lay mcp [--root <dir>] [--config <file>] [--no-local-packs]
+      Model Context Protocol server over stdio for AI tools; read-only but for its scan tool (docs/AI.md)
+  lay projects [--json] <dir>...       what the last saved scan of each folder says; scans nothing
   lay --version | lay help
 
 ${LIVE_USAGE}`;
@@ -195,7 +201,7 @@ ${LIVE_USAGE}`;
 // main
 // ---------------------------------------------------------------------------------------------
 
-/** Run the CLI. Resolves to the process exit code; never calls process.exit. */
+/** Run the CLI. Resolves to the process exit code; calls process.exit only as watchParent says. */
 export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<number> {
   const io: CliIO = { ...defaultIO(), ...ioIn };
   const [cmd, ...rest] = argv;
@@ -235,6 +241,24 @@ export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<n
         return await cmdDiff(rest, io);
       case 'query':
         return await cmdQuery(rest, io);
+      case 'kit': {
+        const { runKitCommand } = await import('./system/kit/cli.js');
+        return await runKitCommand(rest, io);
+      }
+      case 'mcp': {
+        if (wantsHelp(rest)) {
+          io.stdout(USAGE);
+          return 0;
+        }
+        const { runMcp } = await import('./mcp/index.js');
+        return await runMcp({ argv: rest, cwd: io.cwd, env: process.env, input: process.stdin, output: process.stdout, ...(io.signal ? { signal: io.signal } : {}) });
+      }
+      case 'projects': {
+        const { summarizeProject } = await import('./projects.js');
+        const folders = rest.filter((arg) => arg !== '--json');
+        io.stdout(JSON.stringify({ projects: await Promise.all(folders.map(summarizeProject)) }) + '\n');
+        return 0;
+      }
       default:
         throw new CliError(`unknown command: ${cmd} (run "lay help")`);
     }
@@ -277,14 +301,16 @@ function resolveOut(io: CliIO, root: string, out: string | undefined): string {
   return resolveOutDir({ root, out, cwd: io.cwd });
 }
 
-/** What --local-packs and --no-local-packs ask for. */
-function packFlags(values: { 'local-packs'?: boolean; 'no-local-packs'?: boolean }): Pick<ProjectOptions, 'localPacks' | 'localCode'> {
+type PackChoice = Pick<ProjectOptions, 'localPacks' | 'localCode' | 'installedPacks'>;
+
+/** What --local-packs, --no-local-packs and --no-installed-packs ask for. */
+function packFlags(values: { 'local-packs'?: boolean; 'no-local-packs'?: boolean; 'no-installed-packs'?: boolean }): PackChoice {
   const localPacks = !values['no-local-packs'];
-  return { localPacks, localCode: localPacks && !!values['local-packs'] };
+  return { localPacks, localCode: localPacks && !!values['local-packs'], installedPacks: !values['no-installed-packs'] };
 }
 
 /** lay.config.json / --config: include and exclude scope the analyzer, the rest drives the System layer. */
-function openProject(io: CliIO, root: string, config: string | undefined, exclude: string[] | undefined, packs: Pick<ProjectOptions, 'localPacks' | 'localCode'> = {}): Project {
+function openProject(io: CliIO, root: string, config: string | undefined, exclude: string[] | undefined, packs: PackChoice = {}): Project {
   const options: ProjectOptions = { root, ...packs };
   if (config !== undefined) options.configPath = path.resolve(io.cwd, config);
   if (exclude?.length) options.exclude = exclude;
@@ -538,6 +564,7 @@ async function cmdScan(args: string[], io: CliIO): Promise<number> {
       config: { type: 'string' },
       'local-packs': { type: 'boolean' },
       'no-local-packs': { type: 'boolean' },
+      'no-installed-packs': { type: 'boolean' },
     },
   });
   if (positionals.length > 1) throw new CliError(`scan takes at most one directory (got ${positionals.length})`);
@@ -739,12 +766,17 @@ export function watchModel(o: ModelWatcherOptions): ModelWatcher {
   };
 
   if (o.watchFs !== false) {
-    // Event names are relative, so they resolve against `root` as the analyzer spells it.
-    fsWatcher = fsWatch(watchablePath(root), { recursive: true, persistent: true }, (_event, filename) => {
-      if (filename === null || filename === undefined) return;
-      push(path.resolve(root, String(filename)));
-    });
-    fsWatcher.on('error', (err) => o.onError?.(err));
+    try {
+      // Event names are relative, so they resolve against `root` as the analyzer spells it.
+      fsWatcher = fsWatch(watchablePath(root), { recursive: true, persistent: true }, (_event, filename) => {
+        if (filename === null || filename === undefined) return;
+        push(path.resolve(root, String(filename)));
+      });
+      fsWatcher.on('error', (err) => o.onError?.(err));
+    } catch (err) {
+      // e.g. ENOSPC on Linux, where watching a tree takes an inotify watch for each folder and file in it
+      o.onError?.(new Error(`file watching could not start, so restart lay to see changes: ${errorMessage(err)}`));
+    }
   }
 
   return {
@@ -823,6 +855,8 @@ export interface ServeOptions {
   localPacks?: boolean;
   /** --local-packs: also run the code packs the project brings. */
   localCode?: boolean;
+  /** false = leave the installed kits out (--no-installed-packs). */
+  installedPacks?: boolean;
   /** AnalyzeOptions.typecheck passthrough. */
   typecheck?: TypecheckMode;
   /** A live traffic handler the caller owns (`lay live`). Default: one over <outDir>/live, closed on stop. */
@@ -874,6 +908,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
   if (o.exclude?.length) projectOptions.exclude = o.exclude;
   if (o.localPacks !== undefined) projectOptions.localPacks = o.localPacks;
   if (o.localCode !== undefined) projectOptions.localCode = o.localCode;
+  if (o.installedPacks !== undefined) projectOptions.installedPacks = o.installedPacks;
   // whoever called: nothing is written inside the project or through a link
   assertOutDir(o.outDir, o.root);
   await prepareOutDir(o.outDir);
@@ -1247,6 +1282,33 @@ function waitForStop(signal: AbortSignal | undefined, handleSignals: boolean): P
   });
 }
 
+/**
+ * LAY_EXIT_WITH_PARENT=1 (the desktop app sets it and pipes stdin): serve stops when the input ends. The
+ * pipe closes however the parent ends, so a crash or a forced quit leaves no server holding the port.
+ */
+function watchParent(input: Readable) {
+  const gone = new AbortController();
+  let serving = false;
+  let released = false;
+  const end = (): void => {
+    if (released) return;
+    // Still scanning for the first time: there is nothing to save, and the scan can take many minutes.
+    if (!serving && input === process.stdin) process.exit(0);
+    gone.abort();
+  };
+  input.on('end', end).on('close', end).on('error', end).resume();
+  return {
+    signal: gone.signal,
+    serving: (): void => {
+      serving = true;
+    },
+    release: (): void => {
+      released = true;
+      input.destroy(); // an open input would keep the process running
+    },
+  };
+}
+
 async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise<number> {
   if (wantsHelp(args)) {
     io.stdout(USAGE);
@@ -1270,6 +1332,7 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
       config: { type: 'string' },
       'local-packs': { type: 'boolean' },
       'no-local-packs': { type: 'boolean' },
+      'no-installed-packs': { type: 'boolean' },
     },
   });
   if (positionals.length > 1) throw new CliError(`${forceWatch ? 'watch' : 'serve'} takes at most one directory (got ${positionals.length})`);
@@ -1296,15 +1359,22 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
   if (typecheck) serveOpts.typecheck = typecheck;
   if (!existsSync(path.join(serveOpts.uiDir, 'index.html'))) io.stderr(`note: UI not built (${serveOpts.uiDir}); run npm run build\n`);
 
-  const session = await runServe(serveOpts);
-  const m = session.model();
-  io.stdout(`lay ${VERSION} · serving ${m.rootName} at ${session.url}${watch ? ' · watching for changes' : ''}\n`);
-  if (!io.signal) io.stdout('press Ctrl+C to stop\n');
-  if (values.open) (io.openUrl ?? openInBrowser)(session.url);
-  io.onServe?.(session);
-  await waitForStop(io.signal, io.handleSignals ?? !io.signal);
-  await session.stop();
-  return 0;
+  const parent = process.env.LAY_EXIT_WITH_PARENT === '1' ? watchParent(io.stdin ?? process.stdin) : undefined;
+  try {
+    const session = await runServe(serveOpts);
+    parent?.serving();
+    const m = session.model();
+    io.stdout(`lay ${VERSION} · serving ${m.rootName} at ${session.url}${watch ? ' · watching for changes' : ''}\n`);
+    if (!io.signal) io.stdout('press Ctrl+C to stop\n');
+    if (values.open) (io.openUrl ?? openInBrowser)(session.url);
+    io.onServe?.(session);
+    const stop = parent ? AbortSignal.any(io.signal ? [io.signal, parent.signal] : [parent.signal]) : io.signal;
+    await waitForStop(stop, io.handleSignals ?? !io.signal);
+    await session.stop();
+    return 0;
+  } finally {
+    parent?.release();
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1318,7 +1388,7 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
 export function liveDeps(io: CliIO): LiveCliDeps {
   let workbench: Promise<ServeSession> | undefined;
   const scans = new Map<string, Promise<SystemModel>>();
-  const scan = async (root: string, configPath: string | undefined, packs: Pick<ProjectOptions, 'localPacks' | 'localCode'>): Promise<SystemModel> => {
+  const scan = async (root: string, configPath: string | undefined, packs: PackChoice): Promise<SystemModel> => {
     const project = loadProject({ root, ...(configPath ? { configPath } : {}), ...packs });
     for (const w of project.warnings) io.stderr(`lay: warning: ${w}\n`);
     io.stderr(`analyzing ${root}\n`);
@@ -1327,26 +1397,27 @@ export function liveDeps(io: CliIO): LiveCliDeps {
     return scanSystem(project, await analyze(options), { onProgress: (m) => io.stderr(`  ${m}\n`) });
   };
   return {
-    async loadSystem(root, { configPath, localPacks, localCode }) {
+    async loadSystem(root, { configPath, localPacks, localCode, installedPacks }) {
       if (workbench) {
         const system = await (await workbench).system();
         if (!system) throw new CliError('the System scan failed (see the log above)');
         return system;
       }
-      const key = `${root}\0${configPath ?? ''}\0${localPacks}\0${localCode}`;
+      const key = `${root}\0${configPath ?? ''}\0${localPacks}\0${localCode}\0${installedPacks}`;
       let pending = scans.get(key);
       if (!pending) {
-        scans.set(key, (pending = scan(root, configPath, { localPacks, localCode })));
+        scans.set(key, (pending = scan(root, configPath, { localPacks, localCode, installedPacks })));
         pending.catch(() => scans.delete(key));
       }
       return pending;
     },
-    async serveWorkbench({ root, outDir, handler, configPath, localPacks, localCode }) {
+    async serveWorkbench({ root, outDir, handler, configPath, localPacks, localCode, installedPacks }) {
       const uiDir = io.uiDir ?? defaultUiDir();
       if (!existsSync(path.join(uiDir, 'index.html'))) io.stderr(`note: UI not built (${uiDir}); run npm run build\n`);
       const options: ServeOptions = { root, outDir, uiDir, watch: true, live: handler, log: (line) => io.stderr(line + '\n') };
       if (localPacks !== undefined) options.localPacks = localPacks;
       if (localCode !== undefined) options.localCode = localCode;
+      if (installedPacks !== undefined) options.installedPacks = installedPacks;
       if (configPath) options.configPath = configPath;
       workbench = runServe(options);
       const session = await workbench;
@@ -2283,7 +2354,8 @@ function respawnWithHeap(plan: HeapRespawnPlan): Promise<boolean> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(process.execPath, plan.args, { stdio: 'inherit', env: { ...process.env, LAY_NO_RESPAWN: '1' }, windowsHide: false });
+      // an AI tool starts `mcp` in the background: no console window for it
+      child = spawn(process.execPath, plan.args, { stdio: 'inherit', env: { ...process.env, LAY_NO_RESPAWN: '1' }, windowsHide: process.argv[2] === 'mcp' });
     } catch {
       resolve(false);
       return;

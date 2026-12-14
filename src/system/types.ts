@@ -7,8 +7,9 @@
  * system...). Packs read the code substrate (src/model/types.ts Model) plus raw files/ASTs and emit
  * SystemNodes and SystemLinks, each link backed by file:line evidence, exactly like code relations.
  *
- * Packs come from three places:
+ * Packs come from four places:
  *  - builtin:     src/system/packs/<name>/index.ts
+ *  - installed:   the kits in <LAY_HOME or ~/.lay>/packs ("lay kit"); their code runs only after "lay kit trust"
  *  - local:       <root>/lay-packs/*.mjs|*.js (default export = LayPack), or paths listed in lay.config.json "packs";
  *                 code, so it runs only with --local-packs
  *  - declarative: JSON pattern packs (DeclarativePack) in <root>/lay-packs/*.json or lay.config.json "declarativePacks"
@@ -190,8 +191,8 @@ export interface PackRunInfo {
   name: string;
   version?: string;
   description?: string;
-  source: 'builtin' | 'local' | 'declarative';
-  /** Where it was loaded from (relative path for local/declarative). */
+  source: 'builtin' | 'installed' | 'local' | 'declarative';
+  /** Where it was loaded from (relative path for local/declarative, "<kit>/<pack>" for installed). */
   origin?: string;
   applied: boolean;
   /** Why it did or did not apply ("twenty-sdk in packages/twenty-apps/...", "no expo-router dependency"). */
@@ -448,6 +449,11 @@ export interface RunSystemOptions {
    * whatever the project put in it, so only the person running lay may ask for that (--local-packs).
    */
   localCode?: boolean;
+  /**
+   * Also load the kits the person installed (<LAY_HOME>/packs). Default false, so that a scan depends on
+   * the project alone unless the caller asks; the CLI asks (--no-installed-packs says no).
+   */
+  installedPacks?: boolean;
 }
 
 /** src/system/index.ts exports: runSystem(options): Promise<SystemModel>, definePack, builtinPacks(): Promise<LayPack[]>,

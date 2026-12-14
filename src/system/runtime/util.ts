@@ -413,27 +413,18 @@ export function parseJsonLenient(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    // strip comments outside strings, then trailing commas
-    let out = '';
+    // one pass that drops comments and trailing commas outside strings; what a string holds stays as written
+    const out: string[] = [];
+    let comma = -1; // where in `out` a comma is that nothing but space and comments has followed
     let i = 0;
-    let inStr = false;
     while (i < text.length) {
       const c = text[i];
-      if (inStr) {
-        out += c;
-        if (c === '\\') {
-          out += text[i + 1] ?? '';
-          i += 2;
-          continue;
-        }
-        if (c === '"') inStr = false;
-        i++;
-        continue;
-      }
       if (c === '"') {
-        inStr = true;
-        out += c;
-        i++;
+        let end = i + 1;
+        while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+        out.push(text.slice(i, end + 1));
+        comma = -1;
+        i = end + 1;
         continue;
       }
       if (c === '/' && text[i + 1] === '/') {
@@ -444,13 +435,18 @@ export function parseJsonLenient(text: string): unknown {
         i += 2;
         while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
         i += 2;
+        out.push(' ');
         continue;
       }
-      out += c;
+      if (c === ',') comma = out.length;
+      else if (!/\s/.test(c)) {
+        if ((c === '}' || c === ']') && comma >= 0) out[comma] = '';
+        comma = -1;
+      }
+      out.push(c);
       i++;
     }
-    out = out.replace(/,(\s*[}\]])/g, '$1');
-    return JSON.parse(out);
+    return JSON.parse(out.join(''));
   }
 }
 

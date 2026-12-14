@@ -8,7 +8,7 @@ import type { Model } from '../model/types.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
 import { type ProjectOptions, loadProject, scanSystem } from './project.js';
 import { CONFIG_FILE } from './runtime/config.js';
-import { SKIPPED_CODE_PREFIX } from './runtime/load.js';
+import { SKIPPED_CODE_PREFIX, UNTRUSTED_CODE_PREFIX } from './runtime/load.js';
 import { createIgnore } from './runtime/util.js';
 import type { SystemModel } from './types.js';
 
@@ -36,6 +36,7 @@ export class SystemSession {
   private announced = false;
   private closed = false;
   private skipped = '';
+  private untrusted = '';
 
   constructor(options: SystemSessionOptions) {
     this.options = options;
@@ -74,6 +75,7 @@ export class SystemSession {
       const system = await scanSystem(project, this.model, {
         onProgress: (m) => {
           if (m.startsWith(SKIPPED_CODE_PREFIX) && m !== this.skipped) log((this.skipped = m));
+          if (m.startsWith(UNTRUSTED_CODE_PREFIX) && m !== this.untrusted) log((this.untrusted = m));
         },
       });
       const fingerprint = systemFingerprint(system);

@@ -1,6 +1,7 @@
 /** Source registry: builtins and local modules are loaded on demand, so a missing one is just unavailable. */
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isStoreFile } from '../../system/kit/where.js';
 import type { LiveSource } from '../types.js';
 
 export const BUILTIN_SOURCES: readonly string[] = ['ingest', 'otlp', 'logfile', 'proxy', 'twenty'];
@@ -24,6 +25,9 @@ function isSource(value: unknown): value is LiveSource {
 export async function loadSource(name: string, baseDir: string): Promise<LiveSource> {
   const builtin = BUILTIN_SOURCES.includes(name);
   const specifier = builtin ? `./${name}.js` : pathToFileURL(path.resolve(baseDir, name)).href;
+  if (!builtin && isStoreFile(path.resolve(baseDir, name))) {
+    throw new SourceUnavailableError(`source "${name}" is a file of an installed kit, which lay runs only as a pack, after "lay kit trust"`);
+  }
   let mod: Record<string, unknown>;
   try {
     mod = (await import(/* @vite-ignore */ specifier)) as Record<string, unknown>;

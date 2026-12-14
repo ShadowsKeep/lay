@@ -45,6 +45,7 @@ function parseOptions(command: SystemCommand, argv: string[], io: SystemCliIO): 
       json: { type: 'boolean' },
       'local-packs': { type: 'boolean' },
       'no-local-packs': { type: 'boolean' },
+      'no-installed-packs': { type: 'boolean' },
       only: { type: 'string', multiple: true },
     },
   });
@@ -58,6 +59,7 @@ function parseOptions(command: SystemCommand, argv: string[], io: SystemCliIO): 
     ...(values.exclude?.length ? { exclude: values.exclude } : {}),
     localPacks: !values['no-local-packs'],
     localCode: !!values['local-packs'],
+    installedPacks: !values['no-installed-packs'],
   });
   for (const w of project.warnings) io.stderr(`lay: warning: ${w}\n`);
   return {
@@ -200,8 +202,8 @@ async function run(command: SystemCommand, argv: string[], io: SystemCliIO): Pro
 async function runLive(argv: string[], io: SystemCliIO): Promise<number> {
   const { runLiveTest } = await import('../live/cli.js');
   return runLiveTest(argv, io, {
-    loadSystem: async (root, { configPath, localPacks, localCode }) => {
-      const project = loadProject({ root, ...(configPath ? { configPath } : {}), localPacks, localCode });
+    loadSystem: async (root, { configPath, localPacks, localCode, installedPacks }) => {
+      const project = loadProject({ root, ...(configPath ? { configPath } : {}), localPacks, localCode, installedPacks });
       return scanSystem(project, await codeModel(project, io), { onProgress: (m) => io.stderr(`  ${m}\n`) });
     },
   });

@@ -1243,7 +1243,7 @@ export interface LiveCliIO {
 
 export interface LiveCliDeps {
   /** Scan or load the System model (keeps src/live independent of the System runtime). */
-  loadSystem(root: string, options: { configPath?: string; outDir?: string; localPacks?: boolean; localCode?: boolean }): Promise<SystemModel>;
+  loadSystem(root: string, options: { configPath?: string; outDir?: string; localPacks?: boolean; localCode?: boolean; installedPacks?: boolean }): Promise<SystemModel>;
   /** Start the workbench with the live handler mounted. Absent => `lay live` serves only the live API. */
   serveWorkbench?(options: {
     root: string;
@@ -1252,6 +1252,7 @@ export interface LiveCliDeps {
     configPath?: string;
     localPacks?: boolean;
     localCode?: boolean;
+    installedPacks?: boolean;
   }): Promise<{ url: string; close(): Promise<void> }>;
   now?(): Date;
 }

@@ -759,3 +759,13 @@ describe('helpers', () => {
     expect(() => parseAggregateRequest({ root: 5 })).toThrow(/root/);
   });
 });
+
+describe('content security policy', () => {
+  it('lets the page load only its own files, so a hostile map cannot send data out', async () => {
+    const policy = (await get('/')).headers.get('content-security-policy') ?? '';
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("connect-src 'self'");
+    expect(policy).not.toMatch(/https?:|\*/);
+  });
+});

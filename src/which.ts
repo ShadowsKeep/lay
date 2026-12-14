@@ -2,13 +2,16 @@
  * Which program a name means. A name with a folder in it is taken as written; a bare name is looked up
  * on PATH only, never in the current folder (usually the project) or a relative PATH entry.
  */
-import { realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { gitRepoAround, holdsHome, isHomeWorkTree, isSameOrInside } from './store/outdir.js';
 
-function isFile(p: string): boolean {
+/** A file, and outside Windows one that may be run: a PATH lookup passes over the others. */
+function isProgram(p: string): boolean {
   try {
-    return statSync(p).isFile();
+    if (!statSync(p).isFile()) return false;
+    if (process.platform !== 'win32') accessSync(p, constants.X_OK);
+    return true;
   } catch {
     return false;
   }
@@ -39,7 +42,7 @@ export function findProgram(name: string, cwd: string, env: NodeJS.ProcessEnv = 
   for (const dir of dirs) {
     for (const suffix of suffixes) {
       const candidate = path.resolve(dir, name + suffix);
-      if (isFile(candidate)) return candidate;
+      if (isProgram(candidate)) return candidate;
     }
   }
   return undefined;

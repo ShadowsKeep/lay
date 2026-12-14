@@ -6,8 +6,11 @@ updates:
     groups:
       npm: { patterns: ['*'] }
     ignore:
-      # lay is built on the compiler API: a new major needs a deliberate port
+      # lay is built on the compiler API, which TypeScript 7 does not have: moving needs a deliberate port
       - dependency-name: typescript
+        versions: ['>=7']
+      # The types should match the oldest Node lay runs on, not the newest released
+      - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
   - package-ecosystem: cargo
     directory: '/desktop/src-tauri'

@@ -14,7 +14,7 @@ export function systemPath(outDir: string): string {
 }
 
 /** rename() with retries: Windows refuses it while a reader still holds the target open. */
-async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await fsp.rename(from, to);

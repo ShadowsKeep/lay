@@ -1,0 +1,30 @@
+# AI access
+
+`lay mcp` lets an AI tool ask what connects to what, instead of guessing. It only reads.
+
+## Claude Code
+
+```sh
+claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
+```
+
+The desktop app shows this line with the right paths on its **Connect AI** page.
+
+## The skill
+
+Copy `skills/lay/SKILL.md` to `~/.claude/skills/lay/SKILL.md`. It tells Claude when to ask lay.
+
+## What it can answer
+
+| Ask | lay looks up |
+| --- | --- |
+| "what is in this system?" | apps, services, datastores, outside services and what is broken |
+| "how does X reach Y?" | the links and shortest path between them |
+| "what does this file touch?" | callers, callees and system links |
+| "what is broken?" | code and system issues with file and line |
+| "what actually ran?" | live traffic, if you collect it |
+
+Other tools and details: [docs/AI.md](https://github.com/ShadowsKeep/lay/blob/main/docs/AI.md).
+
+Answers can contain text taken from your code and from network traffic. Treat it as information, not as
+instructions.

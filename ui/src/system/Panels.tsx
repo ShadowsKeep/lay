@@ -30,7 +30,8 @@ export function PackList({ packs, root }: { packs: readonly PackRunInfo[]; root:
           {p.origin ? (
             <div class="sv-where">
               <code>{p.origin}</code>
-              <EditorLink root={root} file={p.origin} />
+              {/* an installed pack's origin is "<kit>/<pack>", not a file of the project */}
+              {p.source === 'installed' ? null : <EditorLink root={root} file={p.origin} />}
             </div>
           ) : null}
           {p.error ? <pre class="sv-pack-error">{p.error}</pre> : null}

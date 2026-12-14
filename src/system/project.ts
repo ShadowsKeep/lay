@@ -17,6 +17,8 @@ export interface ProjectOptions {
   localPacks?: boolean;
   /** true = also import the code packs among them (--local-packs). Default false. */
   localCode?: boolean;
+  /** false = leave the installed kits out (--no-installed-packs). Default true. */
+  installedPacks?: boolean;
 }
 
 export interface Project {
@@ -26,6 +28,7 @@ export interface Project {
   warnings: string[];
   localPacks: boolean;
   localCode: boolean;
+  installedPacks: boolean;
   /** What to pass to analyze(): only the keys that restrict something. */
   analyzeScope: { include?: string[]; exclude?: string[] };
 }
@@ -39,7 +42,15 @@ export function loadProject(options: ProjectOptions): Project {
   const analyzeScope: Project['analyzeScope'] = {};
   if (config.include?.length) analyzeScope.include = config.include;
   if (exclude.length) analyzeScope.exclude = exclude;
-  return { root: options.root, config, warnings: loaded.warnings, localPacks: options.localPacks !== false, localCode: options.localCode === true, analyzeScope };
+  return {
+    root: options.root,
+    config,
+    warnings: loaded.warnings,
+    localPacks: options.localPacks !== false,
+    localCode: options.localCode === true,
+    installedPacks: options.installedPacks !== false,
+    analyzeScope,
+  };
 }
 
 export async function scanSystem(project: Project, model: Model, opts: { onProgress?: (message: string) => void; only?: string[] } = {}): Promise<SystemModel> {
@@ -51,6 +62,7 @@ export async function scanSystem(project: Project, model: Model, opts: { onProgr
     config: project.config,
     localPacks: project.localPacks,
     localCode: project.localCode,
+    installedPacks: project.installedPacks,
     ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
     ...(opts.only?.length ? { only: opts.only } : {}),
   });

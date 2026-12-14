@@ -1520,6 +1520,7 @@ name = "lay-desktop"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "libc",
  "serde",
  "serde_json",
  "tauri",

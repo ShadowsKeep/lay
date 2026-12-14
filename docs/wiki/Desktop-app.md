@@ -1,0 +1,28 @@
+# Desktop app
+
+The app shows your maps without a terminal. It needs [Node.js](https://nodejs.org) 22.12 or newer installed.
+
+## Install
+
+Download the file for your system from [Releases](https://github.com/ShadowsKeep/lay/releases):
+
+| System | File |
+| --- | --- |
+| Windows | `.exe` installer |
+| Linux | `.deb` or `.AppImage` |
+| macOS (Intel and Apple Silicon) | `.dmg` |
+
+The installers are not code-signed. Windows: choose "More info", then "Run anyway". macOS: move the app to
+Applications and try to open it, then choose "Open Anyway" in System Settings, Privacy & Security. If macOS
+says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/lay.app`.
+
+If the app does not find Node, set `LAY_NODE` to the full path of `node`.
+
+## Use
+
+1. **Open a folder** (or drop one on the window), then **Scan and show**.
+2. The list remembers your projects, with a small picture of each map and what is broken. Click one to open it.
+3. **Settings** on a row picks a settings file, which can limit what is scanned. **Forget** only removes the row.
+4. **Packs** imports and exports kits: see [Packs and kits](Packs-and-kits).
+5. **Connect AI** shows the line that connects your AI tool: see [AI access](AI-access). On Linux this needs
+   the `.deb`: an AppImage moves each time it runs.

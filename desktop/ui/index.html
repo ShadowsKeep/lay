@@ -7,36 +7,103 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <nav aria-label="Sections">
+    <p class="wordmark">lay</p>
+    <button data-view="projects" aria-current="page">Projects</button>
+    <button data-view="packs">Packs</button>
+    <button data-view="ai">Connect AI</button>
+  </nav>
+
   <main>
-    <h1>lay</h1>
+    <p id="error" role="alert" hidden></p>
 
-    <section id="choose">
-      <button id="pick-folder" class="primary">Open a folder…</button>
+    <section id="view-projects">
+      <header>
+        <h1>Projects</h1>
+        <button id="pick-folder" class="primary">Open a folder…</button>
+      </header>
 
-      <div id="chosen" hidden>
+      <div id="chosen" class="panel" hidden>
         <p class="path" id="chosen-folder"></p>
-        <p class="path muted" id="chosen-config">No settings file.</p>
+        <p class="muted" id="chosen-config"></p>
         <div class="row">
           <button id="go" class="primary">Scan and show</button>
           <button id="pick-config">Add a settings file…</button>
           <button id="drop-config" hidden>Remove settings file</button>
+          <button id="close-chosen" class="quiet">Close</button>
         </div>
       </div>
 
-      <div id="recent-block" hidden>
-        <h2>Recent</h2>
-        <ul id="recent"></ul>
+      <ul id="projects" class="list"></ul>
+      <p id="no-projects" class="muted" hidden>Nothing here yet. Open a folder with TypeScript code to see how it connects. You can also drop a folder on this window.</p>
+    </section>
+
+    <section id="view-packs" hidden>
+      <header>
+        <h1>Packs</h1>
+        <button id="kit-pick" class="primary">Import a kit…</button>
+      </header>
+      <p class="muted">A pack teaches lay a framework or library. A kit is a file of packs you can share.</p>
+
+      <div id="preview" class="panel" hidden>
+        <h2 id="preview-name"></h2>
+        <p class="muted" id="preview-about"></p>
+        <div id="preview-packs"></div>
+        <div class="row">
+          <button id="kit-import" class="primary">Import kit</button>
+          <button id="preview-close" class="quiet">Cancel</button>
+        </div>
       </div>
+
+      <h2>Your kits</h2>
+      <ul id="kits" class="list"></ul>
+      <p id="no-kits" class="muted" hidden>No kits imported.</p>
+
+      <h2>Share packs from a project</h2>
+      <p class="muted">Makes one file from the packs in a project's <code>lay-packs</code> folder and settings file.</p>
+      <div class="row">
+        <label>Project <select id="export-project"></select></label>
+        <label>Kit name <input id="export-name" autocomplete="off" spellcheck="false" placeholder="my-stack"></label>
+        <label class="check"><input type="checkbox" id="export-settings"> include settings</label>
+        <button id="export">Export kit…</button>
+      </div>
+      <p class="muted" id="exported" role="status" hidden></p>
+
+      <h2>Built in</h2>
+      <p class="muted" id="builtin"></p>
+    </section>
+
+    <section id="view-ai" hidden>
+      <header><h1>Connect AI</h1></header>
+      <p>An AI tool can ask lay what connects to what, instead of guessing. It can read your maps. It cannot
+        change your code.</p>
+
+      <h2>Claude Code</h2>
+      <p class="muted">Run this once in a terminal.</p>
+      <div class="code"><pre id="ai-command"></pre><button data-copy="ai-command">Copy</button></div>
+
+      <h2>Other tools</h2>
+      <p class="muted">Add this to the tool's MCP servers.</p>
+      <div class="code"><pre id="ai-json"></pre><button data-copy="ai-json">Copy</button></div>
+
+      <h2>Skill</h2>
+      <p class="muted">Tells Claude when to ask lay. Save it as <code>~/.claude/skills/lay/SKILL.md</code>.</p>
+      <button id="save-skill">Save skill file…</button>
+      <p class="muted" id="skill-saved" role="status" hidden></p>
     </section>
 
     <section id="scanning" hidden>
-      <p>Scanning <span class="path" id="scanning-folder"></span></p>
+      <header><h1>Scanning</h1><button id="cancel">Stop</button></header>
+      <p class="path" id="scanning-folder"></p>
+      <ol id="stages">
+        <li>Finding files</li>
+        <li>Reading code</li>
+        <li>Finding connections</li>
+        <li>Building the map</li>
+      </ol>
       <p class="muted"><span id="elapsed">0 s</span>. A large folder can take many minutes. A settings file that limits what is scanned is much faster.</p>
-      <pre id="log"></pre>
-      <button id="cancel">Stop</button>
+      <details><summary>Details</summary><pre id="log"></pre></details>
     </section>
-
-    <p id="error" role="alert" hidden></p>
   </main>
   <script src="app.js"></script>
 </body>

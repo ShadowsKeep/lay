@@ -50,12 +50,15 @@ Open the address it prints. To try it first, use `examples/system-demo` as the p
 
 Pick a folder and see the map, without a terminal. Installers are attached to
 [Releases](https://github.com/ShadowsKeep/lay/releases); they are not code-signed, so your system warns you
-the first time. It needs Node installed. To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+the first time. On macOS, if it says the app is damaged or cannot be checked, move it to Applications and
+run `xattr -dr com.apple.quarantine /Applications/lay.app`. It needs Node 22.12 or newer installed; if the
+app does not find it, set `LAY_NODE` to the full path of `node`. To build it yourself, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Use it with an AI assistant
 
 ```sh
-claude mcp add --transport stdio --scope user lay -- node /path/to/lay/dist/cli.js mcp
+claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
 ```
 
 The assistant can then ask what connects to what, what a file touches and what is broken. Setup for other

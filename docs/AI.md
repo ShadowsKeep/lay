@@ -1,0 +1,114 @@
+# Use lay with an AI assistant
+
+lay has a read-only MCP server (`mcp`, over stdio) and a skill, so an assistant can ask how your apps and
+code connect instead of guessing.
+
+## Build lay once
+
+Needs Node 22.12 or newer and git.
+
+```sh
+git clone https://github.com/ShadowsKeep/lay.git
+cd lay
+npm ci
+npm run build
+```
+
+Every command below runs that build: `node /path/to/lay/dist/cli.js`. On Windows, write the path with
+forward slashes (`C:/tools/lay/dist/cli.js`).
+
+## Claude Code
+
+```sh
+claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
+claude mcp list
+```
+
+Keep the quotes around `"--"`: PowerShell can swallow a bare one.
+
+`--scope user` makes it available in every project. Claude Code tells the server which project you are in
+(`CLAUDE_PROJECT_DIR`).
+
+To share the setup with a team, put this in the `.mcp.json` of your own project and let each person set
+`LAY_CLI` to their `dist/cli.js`:
+
+```json
+{ "mcpServers": { "lay": { "type": "stdio", "command": "node", "args": ["${LAY_CLI}", "mcp"] } } }
+```
+
+## Other MCP clients
+
+Any client that starts a local stdio server can use it. Most take an entry like this (the file and the key
+names differ between clients):
+
+```json
+{
+  "mcpServers": {
+    "lay": {
+      "command": "node",
+      "args": ["/path/to/lay/dist/cli.js", "mcp", "--root", "/path/to/your/project"]
+    }
+  }
+}
+```
+
+The server serves `--root`, else `CLAUDE_PROJECT_DIR`, else the folder it was started in. Give `--root` when
+your client does not start it in your project.
+
+## The skill
+
+The skill tells the assistant when to use lay and how, with the server or with the CLI alone. For Claude Code,
+copy [skills/lay/SKILL.md](../skills/lay/SKILL.md) to `~/.claude/skills/lay/SKILL.md` (every project) or to
+`.claude/skills/lay/SKILL.md` in one project. Other tools that read `SKILL.md` files have their own folder.
+
+## Tools
+
+| Tool | Answers | Arguments |
+| --- | --- | --- |
+| `projects` | what lay has scanned, and how old each scan is | |
+| `overview` | apps, services, datastores, outside services, links between apps, issue counts, `lay.ts` results | |
+| `search` | the id of a symbol, file, app, function or endpoint | `query`, `in`, `kind`, `limit` |
+| `connections` | how two parts connect, or everything in and out of one | `from`, `to`, `limit`, `offset` |
+| `touches` | what a file or symbol uses and what uses it | `target`, `direction`, `depth`, `limit` |
+| `issues` | broken links and failed `lay.ts` expectations | `severity`, `kind`, `under`, `source`, `limit`, `offset` |
+| `live` | what recorded traffic shows ([LIVE.md](LIVE.md)) | `window`, `view`, `limit` |
+| `scan` | scans again after code changes | `typecheck` |
+
+Every tool but `projects` also takes `project`, an id from `projects`. Without it the current folder is used.
+
+Options of `mcp`:
+
+| Option | Does |
+| --- | --- |
+| `--root <dir>` | the project to serve |
+| `--config <file>` | the config file for that project, as with `scan --config` |
+| `--no-local-packs` | scans without any pack that comes from the project, JSON ones too |
+
+## What it does and does not do
+
+- It reads what lay saved. Only `scan` writes, and only into lay's own output folder. It repeats the excludes
+  and `tsconfig` of the last scan. See [SAFETY.md](SAFETY.md).
+- It never runs your project's code: there is no way to turn on `--local-packs` through it.
+- It opens no network connection.
+- `scan` refuses a drive, your home folder and any folder above it: give `--root` when your client starts
+  the server somewhere like that.
+- A result is at most 24,000 characters. Longer lists are cut and marked `"truncated": true`; where there is
+  a `nextOffset`, asking again with it as `offset` gives the rest.
+- What the assistant reads goes to its model provider: file paths (your folder names included), names,
+  signatures (default values included), issue messages and traffic summaries. Whole files and doc comments
+  are not sent.
+- Names, messages and live traffic values were written by whoever wrote the code or sent the request, and can
+  contain text aimed at an assistant. Results say they are data, and lay removes invisible characters and
+  masks common kinds of credentials and e-mail addresses. That is pattern matching, not a guarantee.
+
+## When something is off
+
+| It says | Do |
+| --- | --- |
+| no saved scan | ask the assistant to call `scan`, or run `scan` on the folder yourself |
+| an old `ageSeconds` | call `scan` |
+| nothing you scanned is listed | if you set `LAY_HOME`, set it for the server too |
+| the client cannot start the server | give the full path to `node` |
+
+Protocol: MCP 2026-07-28, and the `initialize` handshake of 2025-11-25, 2025-06-18, 2025-03-26 and
+2024-11-05. Tools only.

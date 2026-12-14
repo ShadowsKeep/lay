@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { EntityDetail, IssuesResponse, MetaResponse, ModelDiff, ModelEvent, RelationGroup, SearchHit, TableResult } from '../src/model/api.js';
 import type { AnalyzeOptions } from '../src/analyze/index.js';
 import type { Model } from '../src/model/types.js';
@@ -419,6 +420,13 @@ describe('watcher', () => {
     }
   });
 
+  it('reports a folder that cannot be watched instead of throwing', async () => {
+    const errors: unknown[] = [];
+    const w = watchModel({ root: path.join(tmp, 'no such folder'), analyzer: fakeTarget(), onUpdate: () => undefined, onError: (e) => void errors.push(e) });
+    expect(errors.map((e) => (e as Error).message)).toEqual([expect.stringMatching(/^file watching could not start.*ENOENT/)]);
+    await w.close();
+  });
+
   it('isIgnoredWatchPath', () => {
     expect(isIgnoredWatchPath(root, path.join(root, 'src', 'a.ts'))).toBe(false);
     expect(isIgnoredWatchPath(root, path.join(root, 'node_modules', 'a.ts'))).toBe(true);
@@ -462,6 +470,46 @@ describe('serve', () => {
     expect(result?.code).toBe(0);
     expect(result?.out).toMatch(/^lay 0\.1\.0 · serving sample-app at http:\/\/127\.0\.0\.1:\d+\n$/);
     await expect(fetch(session!.url + '/api/meta')).rejects.toThrow();
+  });
+
+  it('LAY_EXIT_WITH_PARENT=1: serve stops when its input ends', async () => {
+    vi.stubEnv('LAY_EXIT_WITH_PARENT', '1');
+    try {
+      const stdin = new PassThrough();
+      let url = '';
+      const r = await run(['serve', '--port', '0'], {
+        stdin,
+        signal: new AbortController().signal, // never aborted: only the input stops it
+        uiDir,
+        onServe: (s) => {
+          url = s.url;
+          stdin.end();
+        },
+      });
+      expect(r.code).toBe(0);
+      await expect(fetch(url + '/api/meta')).rejects.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('without LAY_EXIT_WITH_PARENT an ended input stops nothing', async () => {
+    vi.stubEnv('LAY_EXIT_WITH_PARENT', '');
+    try {
+      const stdin = new PassThrough();
+      stdin.end();
+      const ac = new AbortController();
+      let served: (url: string) => void;
+      const url = new Promise<string>((resolve) => (served = resolve));
+      const done = run(['serve', '--port', '0'], { stdin, signal: ac.signal, uiDir, onServe: (s) => served(s.url) });
+      const at = await url;
+      await sleep(100);
+      expect((await fetch(at + '/api/meta')).ok).toBe(true);
+      ac.abort();
+      expect((await done).code).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('serve --open calls the opener with the URL', async () => {

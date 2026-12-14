@@ -1,17 +1,25 @@
 // lay desktop: a window around `lay serve`.
 //
-// The app ships lay's built files and runs them with the Node already on this PC. The window first shows
+// The app ships lay's built files and runs them with the Node already on this computer. The window first shows
 // the bundled start page (which may call the commands below), then lay's own page on 127.0.0.1. That page
 // is a remote origin to Tauri, so it has no access to any command. lay writes its results to its own
 // folder in the user's home, never into the scanned project.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod screen;
+
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+#[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -19,16 +27,27 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
 use tauri::menu::{Menu, MenuItem, Submenu};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 /// Start node without a console window.
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOG_LINES: usize = 40;
 const RECENT_MAX: usize = 8;
-/// Where Tauri serves the bundled start page on Windows. Not read from the window: asked straight after the
-/// window is made, it still answers about:blank.
+/// The most heap lay asks for, in MB (MAX_HEAP_MB in src/cli.ts).
+const MAX_HEAP_MB: u64 = 16384;
+/// Where Tauri serves the bundled start page. Not read from the window: asked straight after the window is
+/// made, it still answers about:blank.
+#[cfg(windows)]
 const START_PAGE: &str = "http://tauri.localhost/index.html";
+#[cfg(unix)]
+const START_PAGE: &str = "tauri://localhost/index.html";
+/// The name Node's program has on PATH.
+#[cfg(windows)]
+const NODE: &str = "node.exe";
+#[cfg(unix)]
+const NODE: &str = "node";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 struct Project {
@@ -36,17 +55,37 @@ struct Project {
     config: Option<String>,
 }
 
-/// A running `lay serve`. Dropping it closes the job object, which kills node and anything node started.
+/// A running `lay serve`. Dropping it stops node and anything node started: on Windows by closing the job
+/// object, elsewhere by ending node's process group. `child` holds node's input open until then.
 struct Server {
+    #[cfg(windows)]
     _job: win32job::Job,
     child: Child,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        end_group(&mut self.child);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// SIGTERM to node's process group, so that lay can save the traffic it holds, then SIGKILL for what is left.
+#[cfg(unix)]
+fn end_group(child: &mut Child) {
+    let group = child.id() as libc::pid_t;
+    if matches!(child.try_wait(), Ok(None)) {
+        // SAFETY: killpg takes two numbers. The child is not reaped yet, so its id still names its group.
+        unsafe { libc::killpg(group, libc::SIGTERM) };
+        let until = Instant::now() + std::time::Duration::from_millis(1500);
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < until {
+            thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+    // SAFETY: as above; a group's number is not given out again while any process is left in the group.
+    unsafe { libc::killpg(group, libc::SIGKILL) };
 }
 
 #[derive(Default)]
@@ -97,18 +136,25 @@ fn recent(app: AppHandle) -> Vec<Project> {
     read_recent(&app)
 }
 
+/// A file dialog that belongs to the window: the window waits for it, and it cannot hide behind it.
+fn file_dialog(app: &AppHandle) -> FileDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().file();
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}
+
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
     app.state::<Shared>().lock().error = None;
-    let picked = app.dialog().file().set_title("Choose a project folder").blocking_pick_folder()?;
+    let picked = file_dialog(&app).set_title("Choose a project folder").blocking_pick_folder()?;
     picked.into_path().ok().map(|p| plain(&p))
 }
 
 #[tauri::command]
 async fn pick_config(app: AppHandle) -> Option<String> {
-    let picked = app
-        .dialog()
-        .file()
+    let picked = file_dialog(&app)
         .set_title("Choose a lay settings file")
         .add_filter("lay settings (.json)", &["json"])
         .blocking_pick_file()?;
@@ -137,12 +183,12 @@ fn stop(inner: &mut Inner) {
     inner.started = None;
 }
 
-/// The first node.exe on PATH (absolute entries only) that is not inside the project being opened, so
-/// that a project cannot supply the program that reads it.
+/// The first node on PATH (absolute entries only), else in a usual install folder, that is not inside the
+/// project being opened, so that a project cannot supply the program that reads it.
 fn find_node(project: &Path) -> Option<PathBuf> {
     let project = dunce::canonicalize(project).ok()?;
     let usable = |candidate: &Path| {
-        candidate.is_file() && dunce::canonicalize(candidate).map(|real| !real.starts_with(&project)).unwrap_or(false)
+        runnable(candidate) && dunce::canonicalize(candidate).map(|real| !real.starts_with(&project)).unwrap_or(false)
     };
     if let Some(chosen) = std::env::var_os("LAY_NODE").map(PathBuf::from) {
         if chosen.is_absolute() && usable(&chosen) {
@@ -150,14 +196,129 @@ fn find_node(project: &Path) -> Option<PathBuf> {
         }
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let installed = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("nodejs"));
     std::env::split_paths(&path)
-        .chain(installed)
+        .chain(usual_dirs())
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("node.exe"))
+        .map(|dir| dir.join(NODE))
         .find(|candidate| usable(candidate))
 }
 
+#[cfg(windows)]
+fn runnable(file: &Path) -> bool {
+    file.is_file()
+}
+
+#[cfg(unix)]
+fn runnable(file: &Path) -> bool {
+    file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Where node is looked for when PATH has none.
+#[cfg(windows)]
+fn usual_dirs() -> Vec<PathBuf> {
+    std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("nodejs")).into_iter().collect()
+}
+
+/// An app started from Finder or a launcher does not get the PATH of a terminal.
+#[cfg(unix)]
+fn usual_dirs() -> Vec<PathBuf> {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    installer_dirs(set("HOME"), set("NVM_DIR"), set("FNM_DIR"))
+}
+
+/// Where the common ways of installing Node put it on macOS and Linux: Homebrew, the installer from
+/// nodejs.org, Volta, nvm and fnm.
+#[cfg(any(unix, test))]
+fn installer_dirs(home: Option<PathBuf>, nvm: Option<PathBuf>, fnm: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")];
+    if let Some(home) = &home {
+        dirs.push(home.join(".volta/bin"));
+    }
+    if let Some(nvm) = nvm.or_else(|| home.as_ref().map(|home| home.join(".nvm"))) {
+        dirs.extend(newest_first(&nvm.join("versions/node"), "bin"));
+    }
+    // fnm keeps its versions under one of these, depending on the system and on its age
+    let usual = home.iter().flat_map(|home| [".local/share/fnm", "Library/Application Support/fnm", ".fnm"].map(|dir| home.join(dir)));
+    for root in fnm.into_iter().chain(usual) {
+        dirs.push(root.join("aliases/default/bin"));
+        dirs.extend(newest_first(&root.join("node-versions"), "installation/bin"));
+    }
+    dirs
+}
+
+/// `<root>/v<version>/<bin>` for every version there, the newest first.
+#[cfg(any(unix, test))]
+fn newest_first(root: &Path, bin: &str) -> Vec<PathBuf> {
+    let version = |name: &std::ffi::OsStr| -> Option<Vec<u32>> {
+        name.to_str()?.strip_prefix('v')?.split('.').map(|part| part.parse().ok()).collect()
+    };
+    let mut found: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| Some((version(&entry.file_name())?, entry.path().join(bin))))
+        .collect();
+    found.sort_by(|a, b| b.cmp(a));
+    found.into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// The heap to give node, in MB: lay's own rule (heapRespawnPlan in src/cli.ts), applied to the first node.
+/// Without it lay starts a second node for a larger heap and the first only waits. None when NODE_OPTIONS
+/// already sets the heap, or the memory is unknown; lay then does as it does on the command line.
+fn heap_mb(total: Option<u64>, limit: Option<u64>, node_options: &str) -> Option<u64> {
+    if node_options.replace('_', "-").contains("--max-old-space-size") {
+        return None;
+    }
+    let total = total?;
+    let memory = limit.filter(|limit| *limit > 0 && *limit < total).unwrap_or(total);
+    Some((memory * 6 / 10 / (1024 * 1024)).min(MAX_HEAP_MB)).filter(|mb| *mb > 0)
+}
+
+/// This computer's memory in bytes, as Node's os.totalmem() has it.
+#[cfg(windows)]
+fn total_memory() -> Option<u64> {
+    /// MEMORYSTATUSEX
+    #[repr(C)]
+    struct MemoryStatus {
+        length: u32,
+        load: u32,
+        total: u64,
+        rest: [u64; 6],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
+    }
+    let mut status = MemoryStatus { length: std::mem::size_of::<MemoryStatus>() as u32, load: 0, total: 0, rest: [0; 6] };
+    // SAFETY: the struct is laid out as the call expects, with its own size in the first field.
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.total)
+}
+
+#[cfg(unix)]
+fn total_memory() -> Option<u64> {
+    // SAFETY: sysconf only reads a setting; it answers -1 when it cannot.
+    let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
+    u64::try_from(pages).ok()?.checked_mul(u64::try_from(size).ok()?)
+}
+
+/// The memory limit of this process's control group, which Node also reads; "max" means none.
+#[cfg(target_os = "linux")]
+fn memory_limit() -> Option<u64> {
+    let own = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let group = own.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let dir = Path::new("/sys/fs/cgroup").join(group.trim_start_matches('/'));
+    ["memory.max", "memory.high"]
+        .iter()
+        .filter_map(|name| fs::read_to_string(dir.join(name)).ok()?.trim().parse::<u64>().ok())
+        .min()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn memory_limit() -> Option<u64> {
+    None
+}
+
+#[cfg(windows)]
 fn kill_on_close_job(child: &Child) -> Result<win32job::Job, String> {
     let job = win32job::Job::create().map_err(|e| e.to_string())?;
     let mut limits = job.query_extended_limit_info().map_err(|e| e.to_string())?;
@@ -180,16 +341,17 @@ fn ready_url(line: &str) -> Option<Url> {
 /// Every open scans the code as it is now: a map left over from an earlier day would mislead.
 fn start(app: &AppHandle, project: Project) -> Result<(), String> {
     app.state::<Shared>().lock().error = None; // whatever goes wrong below replaces the last message
+    // Full paths only: node runs in another folder than this app, and a bare "-x" would read as an option.
     let folder = PathBuf::from(&project.folder);
-    if !folder.is_dir() {
+    if !folder.is_absolute() || !folder.is_dir() {
         return Err(format!("That folder does not exist: {}", project.folder));
     }
     if let Some(config) = &project.config {
-        if !Path::new(config).is_file() {
+        if !Path::new(config).is_absolute() || !Path::new(config).is_file() {
             return Err(format!("That settings file does not exist: {config}"));
         }
     }
-    let node = find_node(&folder).ok_or("Node.js was not found. Install Node 20 or newer, then open lay again.")?;
+    let node = find_node(&folder).ok_or("Node.js was not found. Install Node 22.12 or newer, then open lay again.")?;
     let lay = app.path().resource_dir().map_err(|e| e.to_string())?.join("lay");
     let lay = dunce::simplified(&lay).to_path_buf();
     let cli = lay.join("dist").join("cli.js");
@@ -205,6 +367,10 @@ fn start(app: &AppHandle, project: Project) -> Result<(), String> {
     inner.project = Some(project.clone());
 
     let mut command = Command::new(&node);
+    let node_options = std::env::var("NODE_OPTIONS").unwrap_or_default();
+    if let Some(mb) = heap_mb(total_memory(), memory_limit(), &node_options) {
+        command.arg(format!("--max-old-space-size={mb}")).env("LAY_NO_RESPAWN", "1");
+    }
     // No --port: lay takes its usual 4777 (or the next free one), which is where live traffic reporters send.
     command.arg(&cli).arg("serve").arg(&folder).arg("--rescan");
     if let Some(config) = &project.config {
@@ -212,11 +378,18 @@ fn start(app: &AppHandle, project: Project) -> Result<(), String> {
     }
     command
         .current_dir(&lay)
-        .stdin(Stdio::null())
+        // Node's input is a pipe that closes when this app ends, however it ends, and lay then stops.
+        .env("LAY_EXIT_WITH_PARENT", "1")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW);
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    // A group of its own, so that a stop reaches whatever node started.
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command.spawn().map_err(|e| format!("Node could not be started: {e}"))?;
+    #[cfg(windows)]
     let job = match kill_on_close_job(&child) {
         Ok(job) => job,
         Err(e) => {
@@ -228,7 +401,11 @@ fn start(app: &AppHandle, project: Project) -> Result<(), String> {
     let stderr = child.stderr.take().ok_or("no output from node")?;
     let generation = inner.generation;
     inner.started = Some(Instant::now());
-    inner.server = Some(Server { _job: job, child });
+    inner.server = Some(Server {
+        #[cfg(windows)]
+        _job: job,
+        child,
+    });
     drop(inner);
 
     remember(app, &project);
@@ -321,8 +498,15 @@ fn recent_file(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Windows takes either slash and ignores case, so both spellings are one folder.
+#[cfg(windows)]
 fn same_folder(a: &str, b: &str) -> bool {
     a.replace('/', "\\").eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
+/// Elsewhere two names that differ in any letter may be two folders.
+#[cfg(unix)]
+fn same_folder(a: &str, b: &str) -> bool {
+    a == b
 }
 
 fn read_recent(app: &AppHandle) -> Vec<Project> {
@@ -359,7 +543,8 @@ fn project_from_args(args: impl Iterator<Item = String>) -> Option<Project> {
 /// Where the window may go: the start page, the lay server this app started, and "open in editor" links.
 fn allowed(url: &Url, port: Option<u16>) -> bool {
     match url.scheme() {
-        "tauri" | "about" | "vscode" => true,
+        "tauri" | "about" => true,
+        "vscode" => editor_link(url),
         "http" | "https" => match url.host_str() {
             Some("tauri.localhost") => true,
             Some("127.0.0.1") => url.scheme() == "http" && port.is_some() && url.port() == port,
@@ -367,6 +552,41 @@ fn allowed(url: &Url, port: Option<u16>) -> bool {
         },
         _ => false,
     }
+}
+
+/// A link that opens a file in the editor. No other vscode: link is passed on: one could drive an extension.
+fn editor_link(url: &Url) -> bool {
+    url.scheme() == "vscode" && url.host_str() == Some("file")
+}
+
+/// WebView2 hands a vscode: link to Windows by itself.
+#[cfg(windows)]
+fn opened_outside(_url: &Url) -> bool {
+    false
+}
+
+/// WKWebView and WebKitGTK do not hand a vscode: link to the system, so it is done here. True: the link is
+/// dealt with and the window stays where it is.
+#[cfg(unix)]
+fn opened_outside(url: &Url) -> bool {
+    if url.scheme() != "vscode" {
+        return false;
+    }
+    if editor_link(url) {
+        let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+        // From "/", so that a relative PATH entry cannot name a program in a project.
+        let started = Command::new(opener)
+            .arg(url.as_str())
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Ok(mut child) = started {
+            thread::spawn(move || child.wait()); // reap it
+        }
+    }
+    true
 }
 
 fn go_to_start_page(app: &AppHandle) {
@@ -408,13 +628,27 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(shared.clone())
-        .invoke_handler(tauri::generate_handler![status, recent, pick_folder, pick_config, open, cancel])
+        .manage(screen::Looked::default())
+        .invoke_handler(tauri::generate_handler![
+            status, recent, pick_folder, pick_config, open, cancel,
+            screen::projects, screen::forget, screen::packs, screen::kit_preview, screen::kit_import, screen::kit_show, screen::kit_trust,
+            screen::kit_untrust, screen::kit_remove, screen::kit_export, screen::ai_setup, screen::save_skill
+        ])
         .setup(|app| {
             let handle = app.handle();
             let open_item = MenuItem::with_id(handle, "open", "Open another project", true, None::<&str>)?;
             let rescan_item = MenuItem::with_id(handle, "rescan", "Scan again", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(handle, &[&Submenu::with_items(handle, "Project", true, &[&open_item, &rescan_item, &quit_item])?])?;
+            let project_menu = Submenu::with_items(handle, "Project", true, &[&open_item, &rescan_item, &quit_item])?;
+            // macOS needs its app and Edit menus, or Cmd+Q, Cmd+C and Cmd+V do nothing.
+            #[cfg(target_os = "macos")]
+            let menu = {
+                let menu = Menu::default(handle)?;
+                menu.insert(&project_menu, 1)?;
+                menu
+            };
+            #[cfg(not(target_os = "macos"))]
+            let menu = Menu::with_items(handle, &[&project_menu])?;
             app.set_menu(menu)?;
             app.on_menu_event(|app, event| menu_event(app, event.id().as_ref()));
 
@@ -422,8 +656,17 @@ fn main() {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("lay")
                 .inner_size(1400.0, 900.0)
-                .on_navigation(move |url| allowed(url, navigation.lock().port))
+                .on_navigation(move |url| !opened_outside(url) && allowed(url, navigation.lock().port))
                 .build()?;
+
+            if let Some(window) = app.get_webview_window("main") {
+                let handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                        screen::dropped(&handle, paths);
+                    }
+                });
+            }
 
             if let Some(project) = project_from_args(std::env::args().skip(1)) {
                 if let Err(e) = start(app.handle(), project) {
@@ -465,24 +708,73 @@ mod tests {
         assert!(!go("http://127.0.0.1/", None));
         assert!(!go("https://example.com/", Some(5000)));
         assert!(!go("file:///C:/Windows/win.ini", Some(5000)));
+        assert!(!go("vscode://publisher.extension/run", Some(5000)));
+        let editor = |u: &str| editor_link(&Url::parse(u).unwrap());
+        assert!(editor("vscode://file/C:/a.ts:1"));
+        assert!(editor("vscode://file/home/a/b.ts:1:2"));
+        assert!(!editor("vscode://publisher.extension/run"));
+        assert!(!editor("https://file/a.ts"));
     }
 
     #[test]
     fn a_project_cannot_supply_node() {
-        let dir = std::env::temp_dir().join(format!("lay-desktop-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("node.exe"), b"not node").unwrap();
-        std::env::set_var("LAY_NODE", dir.join("node.exe"));
-        let found = find_node(&dir);
+        let base = std::env::temp_dir().join(format!("lay-desktop-test-{}", std::process::id()));
+        let project = base.join("project");
+        let node_in = |dir: &Path| {
+            fs::create_dir_all(dir).unwrap();
+            let node = dir.join(NODE);
+            fs::write(&node, b"not node").unwrap();
+            #[cfg(unix)]
+            fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+            node
+        };
+        let (own, other) = (node_in(&project), node_in(&base.join("tools")));
+        std::env::set_var("LAY_NODE", &own);
+        let refused = find_node(&project);
+        std::env::set_var("LAY_NODE", &other);
+        let chosen = find_node(&project);
         std::env::remove_var("LAY_NODE");
-        fs::remove_dir_all(&dir).unwrap();
-        assert!(found.map(|p| !p.starts_with(&dir)).unwrap_or(true));
+        #[cfg(unix)]
+        {
+            fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!runnable(&other)); // a file that cannot be run is not node
+        }
+        fs::remove_dir_all(&base).unwrap();
+        assert!(refused.map(|p| !p.starts_with(&project)).unwrap_or(true));
+        assert_eq!(chosen, Some(other));
+    }
+
+    #[test]
+    fn looks_where_node_installers_put_it() {
+        let home = std::env::temp_dir().join(format!("lay-desktop-home-{}", std::process::id()));
+        let nvm = home.join(".nvm").join("versions").join("node");
+        for version in ["v9.11.2", "v22.12.0", "v24.1.0", "not-a-version"] {
+            fs::create_dir_all(nvm.join(version)).unwrap();
+        }
+        let dirs = installer_dirs(Some(home.clone()), None, None);
+        let found: Vec<PathBuf> = dirs.iter().filter(|dir| dir.starts_with(&nvm)).cloned().collect();
+        fs::remove_dir_all(&home).unwrap();
+        assert_eq!(found, ["v24.1.0", "v22.12.0", "v9.11.2"].map(|v| nvm.join(v).join("bin")));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")) && dirs.contains(&home.join(".volta").join("bin")));
+    }
+
+    #[test]
+    fn gives_node_the_heap_lay_would() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(heap_mb(Some(16 * GB), None, ""), Some(9830));
+        assert_eq!(heap_mb(Some(64 * GB), None, ""), Some(MAX_HEAP_MB));
+        assert_eq!(heap_mb(Some(64 * GB), Some(8 * GB), ""), Some(4915));
+        assert_eq!(heap_mb(Some(16 * GB), Some(0), ""), Some(9830));
+        assert_eq!(heap_mb(Some(16 * GB), None, "--max_old_space_size=3000"), None);
+        assert_eq!(heap_mb(None, None, ""), None);
+        assert!(total_memory().is_some_and(|bytes| bytes > GB / 2));
     }
 
     #[test]
     fn reads_shortcut_arguments() {
-        let args = ["--folder", "C:\\a", "--config", "C:\\b.json"].map(String::from);
-        assert_eq!(project_from_args(args.into_iter()), Some(Project { folder: "C:\\a".into(), config: Some("C:\\b.json".into()) }));
+        let (folder, config) = if cfg!(windows) { ("C:\\a", "C:\\b.json") } else { ("/a", "/b.json") };
+        let args = ["--folder", folder, "--config", config].map(String::from);
+        assert_eq!(project_from_args(args.into_iter()), Some(Project { folder: folder.into(), config: Some(config.into()) }));
         assert_eq!(project_from_args(std::iter::empty()), None);
         let relative = project_from_args(["--folder", "sub"].map(String::from).into_iter()).unwrap();
         assert!(Path::new(&relative.folder).is_absolute() && relative.folder.ends_with("sub"));
@@ -490,8 +782,16 @@ mod tests {
 
     #[test]
     fn one_folder_is_listed_once() {
-        assert!(same_folder("C:/Dev/App", "c:\\dev\\app"));
-        assert!(!same_folder("C:\\Dev\\App", "C:\\Dev\\App2"));
+        #[cfg(windows)]
+        {
+            assert!(same_folder("C:/Dev/App", "c:\\dev\\app"));
+            assert!(!same_folder("C:\\Dev\\App", "C:\\Dev\\App2"));
+        }
+        #[cfg(unix)]
+        {
+            assert!(same_folder("/home/a/App", "/home/a/App"));
+            assert!(!same_folder("/home/a/App", "/home/a/app"));
+        }
     }
 
     #[test]

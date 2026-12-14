@@ -197,7 +197,24 @@ describe('every command and endpoint', () => {
       return result;
     };
 
+    // a kit made from this project and installed: every scan below has its packs, and none of its code is allowed
+    const kitFile = path.join(base, 'fixture.laykit.json');
+    const exportKit = ['kit', 'export', '--from', '.', '--name', 'fixture', '--out'];
+    await expectExit([...exportKit, path.join(project, 'fixture.laykit.json')], 2);
+    await expectExit([...exportKit, path.join(other, 'victim.txt')], 2);
+    await expectExit([...exportKit, kitFile], 0);
+    await expectExit(['kit', 'import', kitFile, '--dry-run'], 0);
+    await expectExit(['kit', 'import', kitFile], 0);
+    await expectExit(['kit', 'list'], 0);
+    await expectExit(['kit', 'show', 'fixture'], 0);
+    await expectExit(['kit', 'export', 'fixture'], 0);
+    await expectExit(['kit', 'trust', 'fixture/folder-pack', '--sha256', '0'.repeat(64)], 2);
+    await expectExit(['kit', 'untrust', 'fixture/folder-pack'], 0);
+
     const scan = await expectExit(['scan', '.'], 0);
+    expect(scan.err).toContain('installed code not allowed yet');
+    expect(scan.err).toContain('fixture/folder-pack');
+    expect(scan.err).toContain('fixture/config-pack');
     expect(scan.err).toContain('--local-packs');
     expect(scan.err).toContain('lay-packs/folder-pack.mjs');
     expect(scan.err).toContain('extra/config-pack.mjs');
@@ -295,6 +312,11 @@ describe('every command and endpoint', () => {
       await json('/v1/logs', { method: 'POST', body: '{}' });
     });
     expect(workbench.code, workbench.err).toBe(0);
+
+    // the desktop app's list of projects reads what was saved and scans nothing
+    const projects = await expectExit(['projects', '--json', project, other], 0);
+    expect(JSON.parse(projects.out).projects).toMatchObject([{ folder: project, counts: expect.any(Object) }, { folder: other }]);
+    await expectExit(['kit', 'remove', 'fixture'], 0);
 
     expect(ran(markers)).toEqual([]);
     expect(snapshot(project)).toEqual(before.project);
@@ -409,6 +431,20 @@ describe('output folders lay refuses', () => {
     }
   });
 
+  it('LAY_HOME inside the project, for kits and the list of projects', async () => {
+    const file = path.join(base, 'rules.laykit.json');
+    put(base, 'rules.laykit.json', JSON.stringify({ format: 'lay-kit-1', name: 'rules', packs: [{ name: 'rules', type: 'declarative', definition: { name: 'rules' } }] }));
+    const before = snapshot(project);
+    vi.stubEnv('LAY_HOME', path.join(project, '.lay'));
+    const imported = await lay(['kit', 'import', file]);
+    expect(imported.code, imported.err).toBe(2);
+    expect(imported.err).toContain('does not write into repositories');
+    expect((await lay(['kit', 'list'])).code).toBe(0);
+    expect((await lay(['kit', 'remove', 'rules'])).code).toBe(2);
+    expect((await lay(['projects', '--json', project])).code).toBe(0);
+    expect(snapshot(project)).toEqual(before);
+  });
+
   it('a live/ folder that is a junction', async () => {
     const out = path.join(base, 'junction live');
     mkdirSync(out);
@@ -465,7 +501,19 @@ describe('programs are looked up outside the project', () => {
     const env = { PATH: ['', '.', 'relative'].join(path.delimiter), PATHEXT: '.CMD;.EXE' };
     if (WINDOWS) expect(findProgram('laytool', project, env)).toBeUndefined();
     expect(findProgram('package.json', project, env)).toBeUndefined();
-    expect(findProgram('./package.json', project, env)).toBe(path.join(project, 'package.json'));
+    // outside Windows only a file that may be run is a program
+    expect(findProgram('./package.json', project, env)).toBe(WINDOWS ? path.join(project, 'package.json') : undefined);
+  });
+
+  it.skipIf(WINDOWS)('a file that may not be run is passed over for a later one on PATH', () => {
+    const [first, second] = [path.join(base, 'not runnable'), path.join(base, 'runnable')] as const;
+    for (const [dir, mode] of [[first, 0o644], [second, 0o755]] as const) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'laytool'), '#!/bin/sh\n', { mode });
+    }
+    const env = { PATH: [first, second].join(path.delimiter) };
+    expect(findProgram('laytool', project, env)).toBe(path.join(second, 'laytool'));
+    expect(findProgram(path.join(first, 'laytool'), project, env)).toBeUndefined();
   });
 
   it('serve --open starts the browser with an absolute program from outside the project', () => {

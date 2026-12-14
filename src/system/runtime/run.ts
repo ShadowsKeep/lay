@@ -4,10 +4,10 @@
  */
 import { performance } from 'node:perf_hooks';
 import { compareStrings } from '../../model/types.js';
-import { type KindStyle, type LayPack, type PackRunInfo, type RunSystemOptions, SYSTEM_VERSION, type SystemModel } from '../types.js';
+import { type KindStyle, type LayConfig, type LayPack, type PackRunInfo, type RunSystemOptions, SYSTEM_VERSION, type SystemModel } from '../types.js';
 import { loadConfigDetailed } from './config.js';
 import { ContextCore } from './context.js';
-import { type LoadedPack, type PackFailure, SKIPPED_CODE_PREFIX, discoverBuiltins, errorMessage, loadLocalPacks } from './load.js';
+import { type LoadedPack, type PackFailure, SKIPPED_CODE_PREFIX, UNTRUSTED_CODE_PREFIX, discoverBuiltins, errorMessage, loadInstalledPacks, loadLocalPacks } from './load.js';
 import { OwnerResolver } from './owners.js';
 import { SystemStore, canonicalLink, canonicalNode, createEmitter, finalizeIssues } from './store.js';
 import { DEFAULT_LINK_STYLES, DEFAULT_NODE_STYLES } from './styles.js';
@@ -80,7 +80,12 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
     for (const w of loaded.warnings) progress(w);
     config = loaded.config;
   }
-  const core = new ContextCore(options.root, options.model, config, progress);
+  const builtins = options.builtins !== false ? await discoverBuiltins() : undefined;
+  // installed kits are read before the context exists, so that their packOptions reach ctx.options()
+  const installed = options.installedPacks === true ? await loadInstalledPacks(options.root, new Set(builtins?.packs.map((e) => e.pack.name))) : undefined;
+  // the project's own entry for a pack replaces a kit's one whole
+  const merged: LayConfig = installed ? { ...config, packOptions: { ...installed.packOptions, ...config.packOptions } } : config;
+  const core = new ContextCore(options.root, options.model, merged, progress);
   const store = new SystemStore((m) => progress(m));
   const owners = new OwnerResolver(core, store);
 
@@ -92,10 +97,15 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
     if (prev) progress(`pack "${entry.pack.name}" from ${entry.origin ?? entry.source} replaces the ${prev.source} pack of the same name`);
     byName.set(entry.pack.name, entry);
   };
-  if (options.builtins !== false) {
-    const found = await discoverBuiltins();
-    found.packs.forEach(register);
-    failures.push(...found.failures);
+  if (builtins) {
+    builtins.packs.forEach(register);
+    failures.push(...builtins.failures);
+  }
+  if (installed) {
+    installed.packs.forEach(register);
+    failures.push(...installed.failures);
+    installed.problems.forEach(progress);
+    if (installed.untrusted.length) progress(UNTRUSTED_CODE_PREFIX + installed.untrusted.join(', '));
   }
   if (options.localPacks !== false) {
     const found = await loadLocalPacks(core.root, config, { code: options.localCode === true });
@@ -106,7 +116,7 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
   for (const pack of options.extraPacks ?? []) register({ pack, source: 'local' });
 
   const only = options.only?.length ? new Set(options.only) : undefined;
-  const disabled = new Set(config.disable ?? []);
+  const disabled = new Set([...(config.disable ?? []), ...(installed?.disable.keys() ?? [])]);
   const infos: PackRunInfo[] = [];
   const describe = (e: LoadedPack): PackRunInfo => {
     const info: PackRunInfo = { name: e.pack.name, source: e.source, applied: false, nodes: 0, links: 0, issues: 0 };
@@ -129,7 +139,7 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
     infos.push(info);
     const name = entry.pack.name;
     if (disabled.has(name)) {
-      info.reason = 'disabled in lay.config.json';
+      info.reason = config.disable?.includes(name) ? 'disabled in lay.config.json' : `disabled by kit ${installed?.disable.get(name)}`;
       continue;
     }
     const log = (m: string) => progress(`[${name}] ${m}`);
