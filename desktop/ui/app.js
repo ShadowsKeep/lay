@@ -173,6 +173,16 @@ $('go').addEventListener('click', () => chosen && openProject(chosen));
 
 // --- packs ------------------------------------------------------------------------------------
 
+// What shows as nothing, as a plain space or in another order is spelled out, as "lay kit show" does it:
+// otherwise code could read differently from what runs, on the screen where somebody decides to allow it.
+const UNSEEN = /(?![\t\n ])[\p{Cc}\p{Cf}\p{Cs}\p{Zs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+function spelled(c) {
+  const code = c.codePointAt(0);
+  const hex = code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  return c === '\r' || c === '\u2028' || c === '\u2029' ? `${hex}\n` : hex;
+}
+const printable = (text) => String(text).replace(/\r\n/g, '\n').replace(UNSEEN, spelled);
+
 async function showPacks() {
   const [packs, recent] = await Promise.all([run('packs'), invoke('recent').catch(() => [])]);
   $('export-project').replaceChildren(...recent.map((p) => el('option', { value: p.folder, textContent: p.folder })));
@@ -188,17 +198,19 @@ async function showPacks() {
 function packRow(kit, pack) {
   const row = el('div', { className: 'pack' }, el('code', { textContent: pack.name }));
   if (pack.type !== 'code') {
-    row.append(el('span', { className: 'state', textContent: 'rules only, on' }));
+    const on = pack.active !== false;
+    row.append(el('span', { className: on ? 'state' : 'state off', textContent: on ? 'rules only, on' : 'rules only, not loaded' }));
     return row;
   }
-  row.append(el('span', { className: pack.trusted ? 'state' : 'state off', textContent: pack.trusted ? 'code allowed' : 'code switched off' }));
+  const state = !pack.trusted ? 'code switched off' : pack.active === false ? 'code allowed, not loaded' : 'code allowed';
+  row.append(el('span', { className: state === 'code allowed' ? 'state' : 'state off', textContent: state }));
   // The code can be read here before it is allowed.
   const look = el('button', { className: 'quiet', textContent: 'Show code' });
   look.addEventListener('click', async () => {
     if (row.nextElementSibling?.matches('pre')) return row.nextElementSibling.remove();
     const shown = await run('kit_show', { kit: kit.name });
     const source = (shown?.kit?.packs ?? shown?.packs ?? []).find((p) => p.name === pack.name)?.source;
-    if (source) row.after(el('pre', { textContent: source }));
+    if (source) row.after(el('pre', { textContent: printable(source) }));
   });
   row.append(look);
   const button = el('button', { textContent: pack.trusted ? 'Switch off' : 'Allow code…' });
@@ -218,12 +230,12 @@ function kitRow(kit) {
     await run('kit_remove', { kit: kit.name });
     await showPacks();
   });
-  const title = el('span', {}, el('strong', { textContent: kit.name }), ` ${kit.version ?? ''} ${kit.description ?? ''}`);
+  const title = el('span', {}, el('strong', { textContent: kit.name }), printable(` ${kit.version ?? ''} ${kit.description ?? ''}`));
   return el('li', { className: 'kit' }, el('div', { className: 'kit-head' }, title, remove), ...(kit.packs ?? []).map((pack) => packRow(kit, pack)));
 }
 
 function block(summary, text, openIt) {
-  return el('details', { open: openIt }, el('summary', { textContent: summary }), el('pre', { textContent: text }));
+  return el('details', { open: openIt }, el('summary', { textContent: summary }), el('pre', { textContent: printable(text) }));
 }
 
 $('kit-pick').addEventListener('click', async () => {
@@ -232,8 +244,8 @@ $('kit-pick').addEventListener('click', async () => {
   if (!preview) return;
   const { kit } = preview;
   $('preview').hidden = false;
-  $('preview-name').textContent = `${kit.name} ${kit.version ?? ''}`;
-  $('preview-about').textContent = [kit.description, preview.replaces ? 'This replaces the kit you already have with the same name.' : ''].filter(Boolean).join(' ');
+  $('preview-name').textContent = printable(`${kit.name} ${kit.version ?? ''}`);
+  $('preview-about').textContent = [kit.description && printable(kit.description), preview.replaces ? 'This replaces the kit you already have with the same name.' : ''].filter(Boolean).join(' ');
   const blocks = kit.packs.map((pack) => {
     const code = pack.type === 'code';
     const label = code ? `${pack.name}: JavaScript code. It stays off until you allow it.` : `${pack.name}: rules only`;
