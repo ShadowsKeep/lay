@@ -480,6 +480,7 @@ also runs the project's code packs, here and in `lay ingest`, `test --live`, `se
 ## Why this is ignored by your build
 
 - `lay-map` is a **dev dependency**. `lay.ts` files are read by lay as text and are never imported by your app.
+  A plain `tsc` build still compiles one that your `tsconfig.json` includes: see [USER-MAP.md](USER-MAP.md).
 - The Node preload is added at run time through `NODE_OPTIONS`. No source file imports it.
 - The browser and React Native client is only reached through a `__DEV__`, `import.meta.env.DEV` or
   `NODE_ENV` guard with a dynamic `require`/`import`, which bundlers remove from production builds. The Vite

@@ -59,8 +59,8 @@ as an error (also for Next.js `app/`, to keep one rule).
   even an accidental import is removed by tree-shaking.
 
 One exception: a plain `tsc` build compiles every file its `tsconfig.json` includes. If yours includes map
-files, exclude them (`"exclude": ["**/lay.ts", "**/*.lay.ts"]`); otherwise they appear in the output, and
-a build installed with `--omit=dev` fails to find `lay-map`.
+files, exclude them (`"exclude": ["dist", "**/lay.ts", "**/*.lay.ts"]`, with your own output folder in place of
+`dist`); otherwise they appear in the output, and a build installed with `--omit=dev` fails to find `lay-map`.
 
 ## Values must be written in the file
 

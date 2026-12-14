@@ -134,7 +134,8 @@ give it. Two things to watch:
   `src/pages/` behave the same. lay reports a map there as an error. It applies the same rule to Next.js
   `app/`.
 - **Plain `tsc` builds** compile whatever `tsconfig.json` includes. Exclude map files from the build config
-  (`"exclude": ["**/lay.ts", "**/*.lay.ts"]`), especially if the build installs with `--omit=dev`.
+  (`"exclude": ["dist", "**/lay.ts", "**/*.lay.ts"]`, with your own output folder in place of `dist`: setting
+  `exclude` replaces TypeScript's own skip of it), especially if the build installs with `--omit=dev`.
 
 ## 7. lay test
 

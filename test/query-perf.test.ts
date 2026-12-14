@@ -47,7 +47,8 @@ function reordered(model: Model, seed: number): Model {
 }
 
 /** Shared CI runners are several times slower than a dev machine; the budget scales, the check stays. */
-const SLOW = process.env.CI ? 4 : 1;
+// test files run in parallel, so these wall-clock limits have to be generous
+const SLOW = 4;
 
 describe('determinism', () => {
   it('sample model: projections are identical regardless of input order', () => {

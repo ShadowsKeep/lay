@@ -222,8 +222,6 @@ export default {
 };
 ```
 
-With type checking, import the identity helper in a TypeScript pack: `definePack({ ... })`.
-
 `linkFromSite` takes the site twice, as `site` (decides the owner) and in `evidence`:
 
 ```js

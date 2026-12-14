@@ -287,7 +287,7 @@ describe('analyze(): broken links in the broken-app fixture', () => {
 
   it("'off' records why typecheck did not run", async () => {
     const off = await analyze({ root: BROKEN, typecheck: 'off' });
-    expect(off.typecheck).toEqual({ enabled: false, reason: 'turned off (--typecheck off)' });
+    expect(off.typecheck).toEqual({ enabled: false, reason: 'turned off' });
     expect(off.issues).toEqual(EXPECTED_SYNTAX);
   });
 

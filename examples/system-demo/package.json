@@ -3,6 +3,6 @@
   "private": true,
   "workspaces": ["apps/*", "website"],
   "devDependencies": {
-    "lay-map": "*"
+    "lay-map": "file:../../packages/lay-map"
   }
 }

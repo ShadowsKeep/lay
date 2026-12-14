@@ -10,6 +10,9 @@ node /path/to/lay/dist/cli.js live .                      # map and collector
 node /path/to/lay/dist/cli.js live run "--" npm run dev   # second terminal: your app
 ```
 
+If something else uses port 4777, `lay live` prints another address. Set `LAY_URL` to it in the second
+terminal, or nothing arrives.
+
 lay never records bodies, headers, cookies or query values. User ids in paths are replaced by pattern, which
 can miss one that looks like an ordinary word, so read
 [the limits](https://github.com/ShadowsKeep/lay/blob/main/docs/LIVE.md#privacy) before you share a recording.

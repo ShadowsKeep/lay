@@ -1,6 +1,7 @@
 /**
- * Behaviour found in the second round of attacks: a root lay.ts that "include" left unread, a saved scan of
- * another scope served as the one asked for, and a tsconfig that makes TypeScript print into --json.
+ * A root lay.ts that "include" left unread, a saved scan of
+ * another scope served as the one asked for, and a tsconfig that makes TypeScript
+ * print into --json.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';

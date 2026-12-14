@@ -107,7 +107,7 @@ export interface TypecheckDecision {
 }
 
 export function decideTypecheck(mode: TypecheckMode, depsInstalled: boolean, fileCount: number): TypecheckDecision {
-  if (mode === 'off') return { enabled: false, reason: 'turned off (--typecheck off)' };
+  if (mode === 'off') return { enabled: false, reason: 'turned off' };
   if (mode === 'on') return { enabled: true };
   if (!depsInstalled) return { enabled: false, reason: 'node_modules missing' };
   if (fileCount > TYPECHECK_AUTO_MAX_FILES) {

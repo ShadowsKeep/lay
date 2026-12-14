@@ -30,8 +30,12 @@ connection, no pass.
    node /path/to/lay/dist/cli.js test .
    ```
 
-It exits with an error when a connection is missing, so it works in CI. `lay.ts` is never imported by your app,
-so it adds nothing to your build.
+It exits with an error when a connection is missing, so it works in CI. `optional` allows a connection to be
+missing; a name lay cannot find at all still fails.
+
+`lay.ts` is never imported by your app, so a bundler leaves it out. A plain `tsc` build does compile it when
+your `tsconfig.json` includes it, so exclude it there:
+`"exclude": ["dist", "**/lay.ts", "**/*.lay.ts"]`, with your own output folder in place of `dist`.
 
 The full reference is in
 [docs/USER-MAP.md](https://github.com/ShadowsKeep/lay/blob/main/docs/USER-MAP.md).

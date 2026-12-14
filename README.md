@@ -40,7 +40,7 @@ Open the address it prints. To try it first, use `examples/system-demo` as the p
 | Command | Does |
 | --- | --- |
 | `serve <dir>` | scan and open the workbench |
-| `system <dir>` | print the system map as JSON |
+| `system <dir>` | print the system map (`--json` for all of it) |
 | `test <dir>` | check your `lay.ts` maps (fails when a link is missing) |
 | `check <dir> --since <ref>` | what broke since a git ref |
 | `live <dir>` | workbench plus live traffic collector |
