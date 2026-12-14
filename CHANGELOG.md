@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-14)
 
 - Code map with evidence for every relation, broken links, and table, flow, summary, diff and cycle views.
 - System map: how apps, services, datastores and outside services connect. Framework support comes from packs.
