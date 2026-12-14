@@ -338,4 +338,47 @@ describe('apps in subfolders with no settings at the top', () => {
     expect([issues(model!), imports(model!)]).toEqual([issues(fresh), imports(fresh)]);
     expect(issues(fresh)).toEqual(['unresolved-import two/src/main.ts src/lib/gone']);
   });
+
+  /** An app with its own install of `@types/runner`; the type it declares tells the copies apart. */
+  const withRunner = (dir: string, version = '1.0.0', types?: string[]) =>
+    app(dir, {
+      [`${dir}/tsconfig.json`]: json({
+        compilerOptions: { types, paths: { 'src/*': ['./src/*'] }, module: 'esnext', moduleResolution: 'bundler', target: 'es2022' },
+        include: ['src'],
+      }),
+      [`${dir}/src/run.ts`]: `${types ? '' : '/// <reference types="runner" />\n'}export const seen = runner;\n`,
+      [`${dir}/node_modules/@types/runner/package.json`]: json({ name: '@types/runner', version, types: 'index.d.ts' }),
+      [`${dir}/node_modules/@types/runner/index.d.ts`]: `declare const runner: '${dir}';\n`,
+    });
+  const seen = (m: Model, dir: string) => m.entities.find((e) => e.id === `sym:${dir}/src/run.ts#seen`)?.signature;
+
+  it('reads one copy of a global type package for apps that each installed the same version', async () => {
+    // Each copy costs about a second, so apps that are not type-checked take the first one found,
+    // as TypeScript itself does with two installs of a version inside one project.
+    const root = project({
+      ...withRunner('a', '1.0.0', ['runner']),
+      ...withRunner('b', '1.0.0', ['runner']),
+      ...withRunner('c'),
+      ...withRunner('d', '2.0.0', ['runner']),
+    });
+    const all = (m: Model) => ['a', 'b', 'c', 'd'].map((dir) => seen(m, dir));
+    const one = ['const seen: "a"', 'const seen: "a"', 'const seen: "a"', 'const seen: "d"'];
+    expect(all(await analyze({ root }))).toEqual(one);
+    expect(all(await analyze({ root, typecheck: 'off' }))).toEqual(one);
+    // Type checking reads each app's own files.
+    expect(all(await analyze({ root, typecheck: 'on' }))).toEqual(['a', 'b', 'c', 'd'].map((dir) => `const seen: "${dir}"`));
+  });
+
+  it('asks the disk again on the next scan and on the next update', async () => {
+    const root = project(app('one', { 'one/src/use.ts': "import { later } from './later';\nexport const y = later;\n" }));
+    // The type says whether the build itself found the file.
+    const y = (m: Model) => m.entities.find((e) => e.id === 'sym:one/src/use.ts#y')?.signature;
+    const analyzer = new IncrementalAnalyzer({ root });
+    await analyzer.init();
+    expect(y(await analyze({ root }))).toBe('const y: any');
+    writeTree(root, { 'one/src/later.ts': 'export const later = 1;\n' });
+    const { model } = await analyzer.update([path.join(root, 'one', 'src', 'later.ts')]);
+    analyzer.dispose();
+    expect([y(model!), y(await analyze({ root }))]).toEqual(['const y: 1', 'const y: 1']);
+  });
 });

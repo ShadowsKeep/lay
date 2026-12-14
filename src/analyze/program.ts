@@ -41,6 +41,8 @@ export interface ProgramSpec {
   checkJs: boolean;
   /** Set for a tsconfig found in a sub folder of a root that has none: that folder, root-relative. */
   nestedDir?: string;
+  /** Read for links only, so another app's install of the same global types will do. */
+  shareGlobalTypes?: boolean;
 }
 
 export interface Discovery {
@@ -634,7 +636,53 @@ function settingsKeyOf(languageVersionOrOptions: ts.ScriptTarget | ts.CreateSour
   return `${o.languageVersion}|${o.impliedNodeFormat ?? '-'}|${options.moduleDetection ?? '-'}|${options.jsx ?? '-'}|${o.jsDocParsingMode ?? '-'}`;
 }
 
-export function createHost(options: ts.CompilerOptions, cache: SourceFileCache): ts.CompilerHost {
+/**
+ * What the programs of one build can reuse: apps side by side ask the disk the same questions, and
+ * each brings its own copy of global types such as `@types/node`. It lasts one build, so a watcher
+ * still sees new files and installs.
+ */
+function buildLookups() {
+  return {
+    files: new Map<string, boolean>(),
+    directories: new Map<string, boolean>(),
+    realpaths: new Map<string, string>(),
+    /** The first copy found of each `@types` package and version. */
+    globalTypes: new Map<string, ts.ResolvedTypeReferenceDirective>(),
+  };
+}
+
+function remember<T>(known: Map<string, T>, ask: (name: string) => T): (name: string) => T {
+  return (name) => {
+    let answer = known.get(name);
+    if (answer === undefined) known.set(name, (answer = ask(name)));
+    return answer;
+  };
+}
+
+/**
+ * Answer `types` and `/// <reference types>` with the copy already loaded for that version. TypeScript
+ * does the same with two installs of a version inside one program.
+ */
+function useFirstCopy(host: ts.CompilerHost, known: Map<string, ts.ResolvedTypeReferenceDirective>): void {
+  host.resolveTypeReferenceDirectiveReferences = (refs, containingFile, redirected, options, containingSourceFile) =>
+    refs.map((ref) => {
+      const name = typeof ref === 'string' ? ref : ref.fileName;
+      const mode = typeof ref === 'string' ? undefined : ts.getModeForFileReference(ref, containingSourceFile?.impliedNodeFormat);
+      const result = ts.resolveTypeReferenceDirective(name, containingFile, options, host, redirected, undefined, mode);
+      const found = result.resolvedTypeReferenceDirective;
+      const id = found?.packageId;
+      if (!found || !id?.name.startsWith('@types/')) return result;
+      // peerDependencies is not in the public type: TypeScript keeps installs with other peers apart
+      const peers = (id as { peerDependencies?: string }).peerDependencies ?? '';
+      const key = `${id.name}/${id.subModuleName}@${id.version}${peers}|${mode ?? '-'}`;
+      const first = known.get(key);
+      if (first) return { ...result, resolvedTypeReferenceDirective: first };
+      known.set(key, found);
+      return result;
+    });
+}
+
+export function createHost(options: ts.CompilerOptions, cache: SourceFileCache, lookups = buildLookups()): ts.CompilerHost {
   const host = ts.createCompilerHost(options, true);
   const original = host.getSourceFile.bind(host);
   host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
@@ -643,6 +691,10 @@ export function createHost(options: ts.CompilerOptions, cache: SourceFileCache):
       original(fileName, languageVersionOrOptions, onError, false),
     );
   };
+  // Module resolution asks these over and over, mostly about files that are not there.
+  host.fileExists = remember(lookups.files, host.fileExists.bind(host));
+  if (host.directoryExists) host.directoryExists = remember(lookups.directories, host.directoryExists.bind(host));
+  if (host.realpath) host.realpath = remember(lookups.realpaths, host.realpath.bind(host));
   // Never write anything.
   host.writeFile = () => {};
   // stdout belongs to lay's own output
@@ -659,8 +711,10 @@ export function buildPrograms(specs: ProgramSpec[], cache: SourceFileCache, old?
   const oldByKey = new Map<string, ts.Program>();
   for (const b of old ?? []) oldByKey.set(b.spec.key, b.program);
   const out: BuiltProgram[] = [];
+  const lookups = buildLookups();
   for (const spec of specs) {
-    const host = createHost(spec.options, cache);
+    const host = createHost(spec.options, cache, lookups);
+    if (spec.shareGlobalTypes) useFirstCopy(host, lookups.globalTypes);
     const program = ts.createProgram({
       rootNames: spec.rootNames,
       options: spec.options,

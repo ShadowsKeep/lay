@@ -229,6 +229,8 @@ export class IncrementalAnalyzer {
   private prepare(old?: BuiltProgram[]): RunContext {
     const discovery = discoverPrograms(this.rootAbs, this.options.tsconfig, this.excludes, this.scope);
     if (!this.model) this.progress(`building ${discovery.specs.length} program(s): ${discovery.specs.map((s) => s.key).join(', ')}`);
+    // Apps found in sub folders are type-checked with 'on' only (see typecheckEligible).
+    if (this.mode !== 'on') for (const spec of discovery.specs) spec.shareGlobalTypes = spec.nestedDir !== undefined;
     const built = buildPrograms(discovery.specs, this.cache, old);
     const ownership = this.computeOwnership(built);
     const packages = new PackageIndex(this.rootAbs);

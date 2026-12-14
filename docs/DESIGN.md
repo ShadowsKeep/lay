@@ -288,6 +288,9 @@ before and after. [SAFETY.md](SAFETY.md) is the user's version of these rules.
   project, with its references, so apps side by side keep their own `paths`. A file that several of them load
   belongs to the one that lists it, its own folder's first. These projects give links their settings; `auto`
   does not typecheck them (as before they were found), so list a folder in `include` to have it checked.
+  Apps installed on their own each carry a copy of the global types (`@types/node`), so unless the mode is
+  `on` they use the first copy found of each version. Two installs of a version are taken to be identical,
+  which a patched copy would not be.
   Imports between these folders by package name are linked only for workspace packages and `include`.
 - Without a root tsconfig, one inferred Program over every `.ts .tsx .mts .cts .js .jsx .mjs .cjs` file that
   none of those Programs lists, with `allowJs`, `jsx: preserve`, `moduleResolution: bundler` and
