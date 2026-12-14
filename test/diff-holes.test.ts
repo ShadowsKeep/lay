@@ -198,7 +198,9 @@ describe('the temp folder is never in a git directory', () => {
   it('and a relative TEMP is not taken', async () => {
     const repo = makeRepo('temp-relative');
     const before = snapshot(repo);
-    await refused(repo, path.relative(process.cwd(), tmp) || 'relative-temp', /is not an absolute path/);
+    // on Windows there is no relative path to another drive, so relative() then gives back an absolute one
+    const across = path.relative(process.cwd(), tmp);
+    await refused(repo, across && !path.isAbsolute(across) ? across : 'relative-temp', /is not an absolute path/);
     await refused(repo, 'some-temp', /is not an absolute path/);
     expect(snapshot(repo)).toEqual(before);
     expect(existsSync(path.resolve('some-temp'))).toBe(false);

@@ -17,6 +17,9 @@ process.env.HOME = home;
 process.env.USERPROFILE = home;
 process.env.LAY_HOME = path.join(home, '.lay');
 
+// git starts a detached clean-up after a commit. It writes into .git while a test is checking that nothing did.
+process.env.GIT_CONFIG_PARAMETERS = "'maintenance.auto=false' 'gc.auto=0'";
+
 if (os.homedir() === realHome) throw new Error('tests must not run against the real home folder');
 
 afterAll(() => {
