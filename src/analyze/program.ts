@@ -4,7 +4,8 @@
  * - Root tsconfig (or an explicit one) plus its project references, each as its own Program
  *   (references are NOT passed to createProgram, so cross-project imports resolve to sources).
  * - tsconfig.json of workspace packages (package.json workspaces / pnpm-workspace.yaml) not already used.
- * - No tsconfig at all: one inferred Program over every source file under root.
+ * - No tsconfig at the root: every other tsconfig.json below it is its own project (apps side by
+ *   side in one folder), and one inferred Program takes the source files none of them lists.
  * All Programs share one SourceFile cache so overlapping programs parse each file once and
  * incremental updates can reuse unchanged SourceFile objects.
  */
@@ -38,6 +39,8 @@ export interface ProgramSpec {
   /** The config's own `allowJs` / `checkJs` before forcing (JS files are only typechecked when the project asks for it). */
   originalAllowJs: boolean;
   checkJs: boolean;
+  /** Set for a tsconfig found in a sub folder of a root that has none: that folder, root-relative. */
+  nestedDir?: string;
 }
 
 export interface Discovery {
@@ -98,6 +101,33 @@ function flatten(d: ts.Diagnostic): string {
   return ts.flattenDiagnosticMessageText(d.messageText, ' ');
 }
 
+/** A `paths` key with no targets (`null`, `[]`) crashes module resolution: leave it out and say so. */
+function dropEmptyPaths(options: ts.CompilerOptions, errors: string[]): void {
+  if (!options.paths) return;
+  const dropped: string[] = [];
+  const kept: Record<string, string[]> = {};
+  for (const [key, targets] of Object.entries(options.paths as Record<string, unknown>)) {
+    const usable = Array.isArray(targets) ? targets.filter((t): t is string => typeof t === 'string') : [];
+    if (usable.length) kept[key] = usable;
+    else dropped.push(key);
+  }
+  options.paths = kept;
+  if (dropped.length) errors.push(`ignored "paths" entries without a target: ${dropped.join(', ')}`);
+}
+
+/** `abs` spelt as it is on disk below the root: "../Shared" reaches "shared" on Windows and macOS. */
+function asOnDisk(abs: string, rootAbs: string): string {
+  const rel = relativeTo(rootAbs, abs);
+  if (!rel) return abs;
+  try {
+    // Compared below the root only: the root itself may be given through a link or a short name.
+    const real = relativeTo(toPosix(fs.realpathSync.native(rootAbs)), toPosix(fs.realpathSync.native(abs)));
+    return real !== undefined && real.toLowerCase() === rel.toLowerCase() ? `${rootAbs}/${real}` : abs;
+  } catch {
+    return abs;
+  }
+}
+
 /** Parse a tsconfig into a ProgramSpec (forced options applied). */
 export function parseTsconfig(configAbs: string, rootAbs: string): { spec: ProgramSpec; references: string[] } | undefined {
   const errors: string[] = [];
@@ -136,6 +166,7 @@ export function parseTsconfig(configAbs: string, rootAbs: string): { spec: Progr
     // "No inputs were found" etc. are informative only.
     errors.push(stripAbs(flatten(d), rootAbs));
   }
+  dropEmptyPaths(parsed.options, errors);
   const references: string[] = [];
   for (const ref of parsed.projectReferences ?? []) {
     references.push(absPosix(ts.resolveProjectReferencePath(ref)));
@@ -319,6 +350,33 @@ function isDirectory(abs: string): boolean {
 
 const GLOB = /[*?{[]/;
 
+/** Deepest first (so a nested project owns its files before an enclosing one), then by name. */
+function deepestFirst(a: string, b: string): number {
+  const depth = (d: string) => (d === '' ? 0 : d.split('/').length);
+  return depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** Folders below the root with their own tsconfig.json. Walks what walkSourceFiles walks. */
+function nestedConfigDirs(rootAbs: string, excludes: string[]): string[] {
+  const out: string[] = [];
+  const walk = (relDir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(relDir ? `${rootAbs}/${relDir}` : rootAbs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const rel = relDir ? `${relDir}/${e.name}` : e.name;
+      if (!e.isDirectory() || isIgnoredDirRel(rel, excludes)) continue;
+      if (fs.existsSync(`${rootAbs}/${rel}/tsconfig.json`)) out.push(rel);
+      walk(rel);
+    }
+  };
+  walk('');
+  return out.sort(deepestFirst);
+}
+
 /**
  * The directories an include list names, deepest first (so a nested project owns its files before an
  * enclosing one). Globs match directories ("apps/*"); a file or file glob yields its literal folder.
@@ -352,8 +410,7 @@ export function expandIncludeDirs(rootAbs: string, scope: Scope, excludes: strin
     if (isDirectory(abs(prefix))) out.add(prefix);
     else warnings?.push(`include "${pattern}" matches nothing`);
   }
-  const depth = (d: string) => (d === '' ? 0 : d.split('/').length);
-  return Array.from(out).sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+  return Array.from(out).sort(deepestFirst);
 }
 
 /** Packages of a scoped scan: each included dir that has a package.json, plus its workspace packages. */
@@ -471,13 +528,20 @@ export function discoverPrograms(rootAbs: string, explicitTsconfig: string | und
   if (scope) return discoverScoped(rootAbs, explicitTsconfig, excludes, scope);
   const specs: ProgramSpec[] = [];
   const used = new Set<string>();
-  const addConfig = (configAbs: string) => {
+  /** `within`: the app folder of the config that references this one. */
+  const addConfig = (configAbs: string, nested = false, within?: string) => {
     const k = pathKey(configAbs);
     if (used.has(k)) return;
     used.add(k);
     if (!fs.existsSync(configAbs)) return;
     const r = parseTsconfig(configAbs, rootAbs);
     if (!r) return;
+    if (nested) {
+      const rel = r.spec.configRel as string;
+      const own = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      // A config referenced from inside an app's folder is that app's, wherever in it the file sits.
+      r.spec.nestedDir = within !== undefined && (within === '' || own === within || own.startsWith(`${within}/`)) ? within : own;
+    }
     specs.push(r.spec);
     for (const ref of r.references) {
       let refAbs = ref;
@@ -486,7 +550,10 @@ export function discoverPrograms(rootAbs: string, explicitTsconfig: string | und
       } catch {
         /* missing */
       }
-      addConfig(absPosix(refAbs));
+      let next = absPosix(refAbs);
+      // Another folder's apps stay out of a scan that found its apps by itself.
+      if (nested && relativeTo(rootAbs, next) === undefined) continue;
+      addConfig(asOnDisk(next, rootAbs), nested, r.spec.nestedDir);
     }
   };
 
@@ -505,15 +572,18 @@ export function discoverPrograms(rootAbs: string, explicitTsconfig: string | und
   }
 
   if (!rootConfig) {
-    // No root tsconfig: infer a program over every source file not covered by a package program.
+    for (const dir of nestedConfigDirs(rootAbs, excludes)) addConfig(`${rootAbs}/${dir}/tsconfig.json`, true);
+    // Then infer a program over every source file no config lists.
     const covered = new Set<string>();
     for (const s of specs) for (const f of s.rootNames) covered.add(pathKey(f));
     const files = walkSourceFiles(rootAbs, excludes).filter((f) => !covered.has(pathKey(f)));
     if (files.length || !specs.length) {
+      // Files no config lists still see what the apps declare (`declare module`, globals).
+      const ambient = specs.filter((s) => s.nestedDir !== undefined).flatMap((s) => s.rootNames.filter(isDeclarationFile));
       specs.push({
         key: '(inferred)',
         kind: 'inferred',
-        rootNames: files,
+        rootNames: Array.from(new Set([...files, ...ambient])),
         options: inferredOptions(),
         errors: [],
         originalAllowJs: true,

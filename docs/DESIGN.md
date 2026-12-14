@@ -284,9 +284,15 @@ before and after. [SAFETY.md](SAFETY.md) is the user's version of these rules.
   includes it. References are not passed to the compiler, so imports between projects resolve to sources.
 - Every `tsconfig.json` of a workspace package (`package.json` `workspaces`, or `pnpm-workspace.yaml`) that
   is not already used.
+- Without a root tsconfig, every other `tsconfig.json` below the root (skipped folders aside) is its own
+  project, with its references, so apps side by side keep their own `paths`. A file that several of them load
+  belongs to the one that lists it, its own folder's first. These projects give links their settings; `auto`
+  does not typecheck them (as before they were found), so list a folder in `include` to have it checked.
+  Imports between these folders by package name are linked only for workspace packages and `include`.
 - Without a root tsconfig, one inferred Program over every `.ts .tsx .mts .cts .js .jsx .mjs .cjs` file that
-  no package Program covers, with `allowJs`, `jsx: preserve`, `moduleResolution: bundler` and
-  `module: esnext`.
+  none of those Programs lists, with `allowJs`, `jsx: preserve`, `moduleResolution: bundler` and
+  `module: esnext`. It also gets those projects' declaration files, so what an app declares is known to
+  the loose files.
 - With `include` in `lay.config.json`, each listed folder is its own project, with its own tsconfig,
   references and workspaces. Nothing outside becomes part of the model. Several repositories in one folder can
   be read this way without sharing resolution settings.

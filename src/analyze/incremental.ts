@@ -5,6 +5,7 @@
  * the file). The model = recomputed structure + union of partitions, so a fresh analysis and an
  * incrementally updated one go through the same assembly code.
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
 import type { Diagnostic, EntityId, Model } from '../model/types.js';
@@ -161,12 +162,14 @@ export class IncrementalAnalyzer {
     const owned = new Map<string, Owned>();
     const relOfAbsKey = new Map<string, string>();
     const countByProgram = built.map(() => 0);
-    built.forEach((b, i) => {
+    const claim = (i: number, wanted?: (rel: string, fileName: string) => boolean) => {
+      const b = built[i];
       for (const sf of b.program.getSourceFiles()) {
         if (!isCandidateSourceFile(b.program, sf)) continue;
         const rel = relativeTo(this.rootAbs, sf.fileName);
         if (rel === undefined || isIgnoredRel(rel, this.excludes)) continue;
         if (this.scope && !this.scope.file(rel)) continue;
+        if (wanted && !wanted(rel, sf.fileName)) continue;
         const key = relKey(rel);
         const absKey = pathKey(sf.fileName);
         if (owned.has(key)) {
@@ -177,7 +180,28 @@ export class IncrementalAnalyzer {
         relOfAbsKey.set(absKey, rel);
         countByProgram[i]++;
       }
-    });
+    };
+    const all = built.map((_, i) => i);
+    const top = all.filter((i) => built[i].spec.kind === 'tsconfig' && built[i].spec.nestedDir === undefined);
+    // Deepest folder first, so a nested project owns its files before an enclosing one.
+    const depth = (i: number) => (built[i].spec.nestedDir as string).split('/').filter(Boolean).length;
+    const nested = all.filter((i) => built[i].spec.nestedDir !== undefined).sort((a, b) => depth(b) - depth(a));
+    // Apps side by side: a file another program loads still belongs to the config that lists it, and
+    // one no config lists to the app whose folder holds it (each resolves with that app's settings).
+    const roots = new Map(all.map((i) => [i, new Set(built[i].spec.rootNames.map(pathKey))]));
+    const listed = (i: number) => (_rel: string, fileName: string) => roots.get(i)!.has(pathKey(fileName));
+    const ownFolder = (i: number) => (rel: string) => {
+      const dir = built[i].spec.nestedDir as string;
+      return dir === '' || rel.startsWith(`${dir}/`);
+    };
+    if (nested.length) for (const i of top) claim(i, listed(i));
+    for (const i of nested) claim(i, (rel, fileName) => ownFolder(i)(rel) && listed(i)(rel, fileName));
+    for (const i of nested) claim(i, listed(i));
+    for (const i of nested) claim(i, ownFolder(i));
+    for (const i of top) claim(i);
+    // What is outside every app is nobody's: the inferred program, not whichever app imported it.
+    for (const i of all) if (built[i].spec.kind === 'inferred') claim(i);
+    for (const i of nested) claim(i);
     return { owned, relOfAbsKey, countByProgram };
   }
 
@@ -204,7 +228,7 @@ export class IncrementalAnalyzer {
   /** Discover + build programs, ownership, package/workspace indexes and the typecheck decision. */
   private prepare(old?: BuiltProgram[]): RunContext {
     const discovery = discoverPrograms(this.rootAbs, this.options.tsconfig, this.excludes, this.scope);
-    if (!old) this.progress(`building ${discovery.specs.length} program(s): ${discovery.specs.map((s) => s.key).join(', ')}`);
+    if (!this.model) this.progress(`building ${discovery.specs.length} program(s): ${discovery.specs.map((s) => s.key).join(', ')}`);
     const built = buildPrograms(discovery.specs, this.cache, old);
     const ownership = this.computeOwnership(built);
     const packages = new PackageIndex(this.rootAbs);
@@ -222,7 +246,9 @@ export class IncrementalAnalyzer {
     const o = ctx.ownership.owned.get(key);
     if (!o) return false;
     const spec = ctx.built[o.programIndex].spec;
-    if (this.mode === 'auto' && spec.kind !== 'tsconfig') return false;
+    // 'auto' checks the projects the root names, not the ones found by looking through its sub folders:
+    // whether each of those is installed, and with which TypeScript, is not something lay can tell.
+    if (this.mode === 'auto' && (spec.kind !== 'tsconfig' || spec.nestedDir !== undefined)) return false;
     if (isDeclarationFile(o.rel)) return false;
     if (isJsFile(o.rel)) {
       const pragma = (o.sf as { checkJsDirective?: { enabled: boolean } }).checkJsDirective;
@@ -256,7 +282,8 @@ export class IncrementalAnalyzer {
     return n;
   }
 
-  private globalDiagnostics(discovery: Discovery, ownership: Ownership): Diagnostic[] {
+  private globalDiagnostics(ctx: RunContext): Diagnostic[] {
+    const { discovery, ownership } = ctx;
     const out: Diagnostic[] = [];
     discovery.specs.forEach((spec, i) => {
       const n = ownership.countByProgram[i] ?? 0;
@@ -268,6 +295,9 @@ export class IncrementalAnalyzer {
         out.push({ level: 'info', message: `inferred program${dir}: ${n} files` });
       }
     });
+    if (this.mode === 'auto' && ctx.decision.enabled && discovery.specs.some((s, i) => s.nestedDir !== undefined && ownership.countByProgram[i])) {
+      out.push({ level: 'info', message: 'apps found in sub folders are not typechecked (list a folder under "include" in lay.config.json to typecheck it)' });
+    }
     for (const w of discovery.warnings ?? []) out.push({ level: 'warn', message: w });
     return out;
   }
@@ -370,7 +400,7 @@ export class IncrementalAnalyzer {
       tsconfigs: ctx.discovery.specs.filter((s) => s.kind === 'tsconfig').map((s) => s.configRel as string),
       packageDirs: ctx.discovery.packageDirs,
       partitions,
-      globalDiagnostics: this.globalDiagnostics(ctx.discovery, ctx.ownership),
+      globalDiagnostics: this.globalDiagnostics(ctx),
       typecheck: typecheckInfo(ctx.decision, files),
       dependenciesInstalled: ctx.depsInstalled,
     });
@@ -422,8 +452,19 @@ export class IncrementalAnalyzer {
     const oldBuilt = this.built;
     const oldPartitions = this.partitions;
     const prevTypecheck = this.decision?.enabled ?? false;
-    const ctx = this.prepare(oldBuilt);
+    // A reused program keeps "cannot find" answers, and among apps side by side a new file may be one
+    // that only another app's program asked for: look everything up again.
+    const created =
+      oldBuilt.some((b) => b.spec.nestedDir !== undefined) &&
+      relevant.some((p) => {
+        const rel = relativeTo(this.rootAbs, p);
+        return rel !== undefined && !oldPartitions.has(relKey(rel)) && fs.existsSync(p);
+      });
+    const ctx = this.prepare(created ? undefined : oldBuilt);
     const { discovery, built, ownership } = ctx;
+    // What a file's program is configured with, and for loose files which declarations they can see.
+    const settings = (b: BuiltProgram) =>
+      JSON.stringify([b.spec.key, b.spec.options, b.spec.kind === 'inferred' ? b.spec.rootNames.filter(isDeclarationFile) : []]);
     const typecheckOn = ctx.decision.enabled;
 
     const added = new Set<string>();
@@ -434,7 +475,8 @@ export class IncrementalAnalyzer {
     for (const [key, o] of ownership.owned) {
       const old = oldPartitions.get(key);
       if (!old) continue;
-      if (old.programIndex !== o.programIndex || old.rel !== o.rel) {
+      // A tsconfig that appeared, went or changed gives a file other settings.
+      if (old.programIndex !== o.programIndex || old.rel !== o.rel || settings(oldBuilt[old.programIndex]) !== settings(built[o.programIndex])) {
         modified.add(key);
         continue;
       }
