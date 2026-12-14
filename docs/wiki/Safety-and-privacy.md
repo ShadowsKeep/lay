@@ -9,7 +9,9 @@
   traffic to the address in `LAY_URL`. An AI tool you connect passes what it reads to its model. A project's
   config can also name a network path, which lay then reads.
 - **The workbench is on `127.0.0.1`**, and its page may only load from there. `serve --host` with another
-  address opens it to your network, source code included, with no password.
+  address opens it to your network, source code included, with no password, and lay warns you first.
+- **A project's settings file cannot pick your secrets.** It cannot name the live token variable, and the
+  Twenty variables it names must start with `LAY_` or `TWENTY_`.
 - **Live traffic records shapes, not content.** See [Live traffic](Live-traffic).
 - **The desktop installers are not signed**, so your system will warn you the first time.
 

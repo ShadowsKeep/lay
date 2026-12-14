@@ -22,7 +22,8 @@ const NPM_NOTES = {
   rolldown: [HELPERS_NOTE],
 };
 
-// The webview2-com-sys crate links this into the Windows app and brings no licence file for it
+// The webview2-com-sys crate links this into the Windows app and brings no licence file for it.
+// Text: the licence file of the Microsoft.Web.WebView2 1.0.3650.58 package, the SDK that crate names.
 const WEBVIEW2_LOADER = `This crate links Microsoft's WebView2 loader into the app. The loader's licence:
 
 Copyright (C) Microsoft Corporation. All rights reserved.

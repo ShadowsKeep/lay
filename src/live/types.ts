@@ -1,75 +1,35 @@
 /**
- * LIVE TRAFFIC: the frozen contract of src/live/**, packages/lay-map/runtime/** and ui/src/live/**.
+ * Types shared by live traffic: src/live/**, packages/lay-map/runtime/** and ui/src/live/**.
  *
- * Live data is an OVERLAY on the System model (src/system/types.ts). It never adds to, changes or
- * replaces static evidence. It answers "did this connection fire, how often, and did it fail?" and it
- * must be able to answer "I could not have seen that".
+ * Live data is an overlay on the System model (src/system/types.ts). It never adds to, changes or replaces
+ * static evidence. It answers "did this connection fire, how often, and did it fail?", and it must be able
+ * to answer "I could not have seen that".
  *
- * Principles every module obeys
+ * Rules every module follows
  *  - Precision over recall. Attribution that is not certain is `shared`, `derived` or unmatched, never guessed.
- *  - Silence is only meaningful where a source could have seen the traffic (CoverageClaim).
- *  - Privacy by default. Never record bodies, headers, cookies, query-string values, user identifiers,
- *    User-Agent strings, client IPs or error messages. Normalize in the client AND again on the server.
- *  - Deterministic: same store + same System model + same `now` => byte-identical output. Pure functions
- *    never read the clock; `now` is passed in. Sort with compareStrings (src/model/types.ts).
- *  - Collectors bind 127.0.0.1 by default. A non-loopback listener requires a token and only ingests.
- *  - No new dependencies. Nothing here is imported by application production code.
+ *  - Silence only means something where a source could have seen the traffic (CoverageClaim).
+ *  - Private by default. Never record bodies, headers, cookies, query-string values, user identifiers,
+ *    User-Agent strings, client IPs or error messages. Normalize in the client and again on the server.
+ *  - Deterministic: the same store, System model and `now` give byte-identical output. Pure functions never
+ *    read the clock; `now` is passed in. Sort with compareStrings (src/model/types.ts).
+ *  - Collectors bind 127.0.0.1 by default. A listener that other computers can reach needs a token and only
+ *    ingests.
+ *  - No new dependencies, and nothing here is imported by application production code.
  *
- * This file is imported type-only by the UI (types: [] / DOM lib): no node:* imports, Buffer or NodeJS.*.
+ * The UI imports this file for types only, so it uses no node:* imports, Buffer or NodeJS.*.
  *
- * MODULE MAP (exact export names; annotate them with the signature types below)
+ * Choices worth knowing
+ *  1. The Node preload is CommonJS (runtime/register.cjs), so that --require also covers eval workers. Load
+ *     it with `--require "<absolute path with forward slashes>"`, as `lay live env` prints it: a bare package
+ *     name stops node from starting in a folder that cannot resolve it.
+ *  2. /v1/traces takes application/x-protobuf as well as JSON, because the Ruby exporter only sends protobuf.
+ *  3. The Twenty pull uses GraphQL with an explicit field list. REST returns every field, message bodies
+ *     included, so it is not used for record data.
+ *  4. A live assertion passes, fails or is unobservable (or is skipped).
+ *  5. On Windows, --import needs a file: URL, not a drive path.
  *
- *  lane "core"
- *    src/live/normalize.ts      normalizeHost(host): string, normalizeTarget: NormalizeTarget,
- *                               normalizePath: NormalizePath, normalizeRoute(template): string | undefined,
- *                               scrubError: ScrubError, callerFromUserAgent(ua): CallerId | undefined,
- *                               sanitizeObservation: SanitizeObservation, parseEnvelope: ParseEnvelope
- *    src/live/config.ts         loadLiveConfig: LoadLiveConfig
- *    src/live/store.ts          openLiveStore: OpenLiveStore, resolveWindow: ResolveWindow,
- *                               bucketKey(bucket): string
- *    src/live/match.ts          matchOverlay: MatchOverlay, matchPathPattern: MatchPathPattern
- *    src/live/issues.ts         liveIssues: LiveIssuesFn
- *    src/live/test.ts           liveTestReport: LiveTestReportFn, formatLiveTestReport(report): string
- *    src/live/http.ts           createLiveHandler: CreateLiveHandler<IncomingMessage, ServerResponse>,
- *                               startLiveListener: StartLiveListener
- *    src/live/cli.ts            runLive, runIngest, runLiveTest: LiveCommand; LIVE_USAGE: string
- *    src/live/sources/index.ts  BUILTIN_SOURCES: readonly string[], loadSource(name, baseDir): Promise<LiveSource>
- *                               (dynamic import with a computed specifier: a missing module is "unavailable")
- *    src/live/sources/ingest.ts ingestEnvelope: IngestEnvelopeFn, ingestSource: LiveSource
- *    src/live/index.ts          public re-exports of all of the above and of this file
- *    test/live-core*.test.ts, test/fixtures/live/**
- *  lane "collectors"
- *    src/live/sources/otlp.ts     otlpDecoder: OtlpDecoder, otlpSource: LiveSource
- *    src/live/sources/logfile.ts  parseLogLine: ParseLogLine, importLogFile: ImportLogFile, logfileSource: LiveSource
- *    src/live/sources/proxy.ts    proxySource: LiveSource
- *    packages/lay-map/runtime/**  register.cjs, register.mjs, normalize.cjs, web.mjs, web.d.ts, vite.mjs,
- *                                 vite.d.ts, README-runtime.md
- *    test/live-collectors*.test.ts, test/fixtures/live-logs/**
- *  lane "twenty"
- *    src/live/sources/twenty.ts           twentySource: LiveSource
- *    src/live/sources/twenty-mappings.ts  DEFAULT_TWENTY_MAPPINGS: readonly TwentyObjectMapping[],
- *                                         detectTwentyMappings(system: SystemModel): TwentyObjectMapping[]
- *    test/live-twenty*.test.ts, test/fixtures/live-twenty/**
- *  lane "ui"
- *    ui/src/live/** (NOT the existing ui/src/live.ts; do not create ui/src/live/index.ts, it would be shadowed)
- *
- * WHERE THIS CONTRACT OVERRIDES A LANE INSTRUCTION
- *  1. The Node preload is implemented in CommonJS (runtime/register.cjs; --require also covers eval
- *     workers). runtime/register.mjs is only the line `import './register.cjs';`. Tell users to run
- *     `--require "<absolute path with forward slashes>"` (printed by `lay live env`): a bare specifier
- *     makes node FAIL to start from a directory that cannot resolve it.
- *  2. /v1/traces accepts application/x-protobuf as well as JSON. The Ruby exporter only sends protobuf.
- *  3. The Twenty pull uses GraphQL with an explicit field selection. REST returns every field
- *     (messages, payloads), so it must not be used for record data.
- *  4. Live assertions are three-valued: pass, fail, unobservable (plus skip).
- *  5. Tests and demos must not pass an absolute Windows path to --import (ERR_UNSUPPORTED_ESM_URL_SCHEME).
- *     Spawn with --require "<abs path, forward slashes, quoted in NODE_OPTIONS>/register.cjs", or
- *     --import ${pathToFileURL(abs).href}.
- *
- * FINDING THE PRELOAD (`lay live env|run`): the `lay` package ships only dist/, so resolve the project's
- * own copy, createRequire(<root>/package.json).resolve('lay-map/register'), else
- * <lay install>/packages/lay-map/runtime/register.cjs when present (a lay checkout), else exit 2 saying to
- * install lay-map as a dev dependency.
+ * `lay live env|run` looks for the preload in the project's own copy of lay-map, then in a lay checkout, and
+ * otherwise says to install lay-map as a dev dependency.
  */
 import type { SystemIssue, SystemModel, SystemNode } from '../system/types.js';
 
