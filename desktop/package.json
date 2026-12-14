@@ -6,8 +6,8 @@
   "scripts": {
     "stage": "node scripts/stage.mjs",
     "icons": "node scripts/make-icon.mjs && tauri icon icon.png",
-    "test": "node scripts/stage.mjs && cargo test --manifest-path src-tauri/Cargo.toml",
-    "build": "node scripts/stage.mjs && tauri build"
+    "test": "cargo fetch --locked --manifest-path src-tauri/Cargo.toml && node scripts/stage.mjs && cargo test --manifest-path src-tauri/Cargo.toml",
+    "build": "cargo fetch --locked --manifest-path src-tauri/Cargo.toml && node scripts/stage.mjs && tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

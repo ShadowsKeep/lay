@@ -67,6 +67,7 @@ Things that used to work and are now refused, with what to do instead:
 | `lay ingest <file> --out <dir>` run from a folder that holds `<dir>`: that folder counts as the project | add `--project <the project>` |
 | `diff` or `check --since` when the only repository is a dotfiles home and `TEMP` is under it (the Windows default) | set `TEMP` and `TMP` (or `TMPDIR`) to a folder outside the home folder |
 | `live.tokenEnv`, or a `proxy` source listening beyond this computer, set only in the project's own `lay.config.json` | name the file with `--config` |
+| a Twenty `urlEnv` or `keyEnv` that does not start with `LAY_` or `TWENTY_`, or is `LAY_TOKEN` or `LAY_URL`, set only in the project's own `lay.config.json` | rename the variable, or name the file with `--config` |
 
 ### Git refs (`diff`, `check --since`, `serve --diff`)
 
@@ -82,6 +83,29 @@ filter runs. lay gives git only the environment variables it needs, so:
 - Symbolic links, submodules and names your file system cannot hold are left out, with a line saying so.
 - The temporary folder (`TEMP` or `TMPDIR`) must be an absolute path outside the project and outside git
   directories.
+
+## The workbench and your network
+
+`lay serve` and `lay watch` listen on `127.0.0.1`, so only your computer can reach them. The workbench shows
+the project's source and has no password. With `--host` set to any other address, everyone who can reach your
+computer over the network can read that source. lay says so on stderr before it starts serving.
+
+Live traffic has its own rule: a listener that other computers can reach needs a token, and accepts data only
+(see [LIVE.md](LIVE.md#privacy)).
+
+## A project cannot choose which secrets lay reads
+
+The project's own `lay.config.json` comes with the code, and you may not have written it. lay reads some
+secrets from environment variables and sends the Twenty API key to a server. So that file may not choose the
+variables freely:
+
+| Setting | From the project's own file |
+| --- | --- |
+| `live.tokenEnv` | ignored: the token comes from `--token` or `LAY_TOKEN` |
+| `live.twenty.urlEnv` and `keyEnv`, and the same options of a `twenty` entry in `live.sources` | only names that start with `LAY_` or `TWENTY_`, but not `LAY_TOKEN` or `LAY_URL` |
+
+`lay live`, `lay live pull`, `lay ingest` and `lay test --live` say on stderr what they ignored, without
+repeating the value. A file you name with `--config` may name anything.
 
 ## lay does not run your projects' code
 

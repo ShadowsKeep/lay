@@ -19,6 +19,18 @@ npm test
 npm run build
 ```
 
+## Releases
+
+Set the new version in `package.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`,
+`desktop/src-tauri/Cargo.toml` and `src/version.ts`. Update the lock files too. Then push the tag, such as
+`v0.2.0`.
+
+Before the tag, run the Desktop app workflow by hand and look for `no licence text` in its log. A tag build
+stops on it.
+
+The Desktop app workflow checks the tag and the code, builds the installers and makes a draft release with a
+`SHA256SUMS` file. Publish the draft by hand.
+
 ## Rules that keep lay trustworthy
 
 1. **lay never writes into the project it scans.** Output goes to `~/.lay` or `--out`.

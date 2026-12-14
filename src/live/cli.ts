@@ -1,4 +1,4 @@
-/** `lay live`, `lay ingest` and `lay test --live`. src/cli.ts dispatches here; argv excludes the command words. */
+/** `lay live`, `lay ingest` and `lay test --live`. src/cli-main.ts dispatches here; argv excludes the command words. */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, promises as fsp, realpathSync, statSync } from 'node:fs';

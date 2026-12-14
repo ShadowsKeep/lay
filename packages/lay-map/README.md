@@ -5,8 +5,10 @@ every connection you declare must be backed by a connection lay can actually fin
 
 ## Install
 
+`lay-map` is not on npm yet, so install it from a lay checkout:
+
 ```sh
-npm i -D lay-map
+npm i -D /path/to/lay/packages/lay-map
 ```
 
 It is a dev dependency. It has no dependencies and does nothing at run time.

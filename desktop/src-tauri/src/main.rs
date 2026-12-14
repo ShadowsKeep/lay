@@ -35,7 +35,7 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOG_LINES: usize = 40;
 const RECENT_MAX: usize = 8;
-/// The most heap lay asks for, in MB (MAX_HEAP_MB in src/cli.ts).
+/// The most heap lay asks for, in MB (MAX_HEAP_MB in src/cli-main.ts).
 const MAX_HEAP_MB: u64 = 16384;
 /// Where Tauri serves the bundled start page. Not read from the window: asked straight after the window is
 /// made, it still answers about:blank.
@@ -262,7 +262,7 @@ fn newest_first(root: &Path, bin: &str) -> Vec<PathBuf> {
     found.into_iter().map(|(_, dir)| dir).collect()
 }
 
-/// The heap to give node, in MB: lay's own rule (heapRespawnPlan in src/cli.ts), applied to the first node.
+/// The heap to give node, in MB: lay's own rule (heapRespawnPlan in src/cli-main.ts), applied to the first node.
 /// Without it lay starts a second node for a larger heap and the first only waits. None when NODE_OPTIONS
 /// already sets the heap, or the memory is unknown; lay then does as it does on the command line.
 fn heap_mb(total: Option<u64>, limit: Option<u64>, node_options: &str) -> Option<u64> {

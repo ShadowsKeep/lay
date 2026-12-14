@@ -49,12 +49,17 @@ Open the address it prints. To try it first, use `examples/system-demo` as the p
 
 ## Desktop app
 
+![The desktop app: a project with a small picture of its map and one thing to fix](docs/images/desktop.jpg)
+
 Pick a folder and see the map, without a terminal. Once a version is released, installers are on
 [Releases](https://github.com/ShadowsKeep/lay/releases); they are not code-signed, so your system warns you
 the first time. On macOS, if it says the app is damaged or cannot be checked, move it to Applications and
 run `xattr -dr com.apple.quarantine /Applications/lay.app`. It needs Node 22.12 or newer installed; if the
 app does not find it, set `LAY_NODE` to the full path of `node`. To build it yourself, see
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Each release has a `SHA256SUMS` file to check a download against. The licences of what is inside the app
+are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
 
 ## Use it with an AI assistant
 

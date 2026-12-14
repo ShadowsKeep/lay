@@ -1,5 +1,5 @@
 /**
- * `lay system`, `lay packs` and `lay test`. src/cli.ts dispatches here; argv excludes the command word.
+ * `lay system`, `lay packs` and `lay test`. src/cli-main.ts dispatches here; argv excludes the command word.
  * Each scans fresh (code model, then packs) and leaves the saved code model alone.
  * Exit codes: 0 ok, 1 failed assertions (test only), 2 could not run.
  */

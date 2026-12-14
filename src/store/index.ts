@@ -1,5 +1,5 @@
 /**
- * Model persistence (docs/DESIGN.md "src/store/index.ts" and v0.2 "Scale").
+ * Model persistence (docs/DESIGN.md "src/store/index.ts" and "Scale").
  *
  * The model lives in `<outDir>/model.ndjson` (default outDir: a folder outside the project, see outdir.ts):
  *   line 1   header JSON: every Model field except entities/relations/issues, plus "format":"lay-ndjson-1"

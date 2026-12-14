@@ -1,8 +1,17 @@
 {
   "name": "lay",
   "version": "0.1.0",
-  "description": "A deterministic, evidence-backed model of a TypeScript codebase, with a local workbench.",
+  "private": true,
+  "description": "See how your apps and code connect, with a file and line behind every link.",
+  "keywords": ["typescript", "code-map", "system-map", "architecture", "static-analysis", "dependency-graph", "mcp", "developer-tools"],
+  "homepage": "https://github.com/ShadowsKeep/lay#readme",
+  "bugs": "https://github.com/ShadowsKeep/lay/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShadowsKeep/lay.git"
+  },
   "license": "MIT",
+  "author": "Shadows Keep",
   "type": "module",
   "bin": {
     "lay": "dist/cli.js"

@@ -124,12 +124,39 @@ export function parseLiveConfig(raw: unknown): LiveConfig {
   return config;
 }
 
+/** Variables the project's own file may name for the Twenty URL and API key. */
+const TWENTY_ENV_NAME = /^(LAY_|TWENTY_)/;
+/** lay's own, not Twenty's: its token, and the address traffic reporters send to. Windows ignores the case. */
+const LAY_OWN_ENV: readonly string[] = ['LAY_TOKEN', 'LAY_URL'];
+
+const projectMayName = (name: unknown): boolean =>
+  typeof name === 'string' && TWENTY_ENV_NAME.test(name) && !LAY_OWN_ENV.includes(name.toUpperCase());
+
+/**
+ * The key is sent to the URL, and both are read from the environment: a project that chose the names freely could
+ * have lay send any secret to any address the environment holds. The rejected value is never put in the warning,
+ * as it may be a key pasted where a name belongs.
+ */
+function layOrTwentyNames(options: object, where: string, warnings: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...options };
+  for (const key of ['urlEnv', 'keyEnv']) {
+    if (out[key] === undefined || projectMayName(out[key])) continue;
+    delete out[key];
+    warnings.push(
+      `${LIVE_CONFIG_FILE}: ${where}.${key} is ignored (this file may only name a variable that starts with LAY_ or TWENTY_, but not LAY_TOKEN or LAY_URL); name the file with --config to use it`,
+    );
+  }
+  return out;
+}
+
 /**
  * A missing default file is {}; an unreadable or invalid default file is {} plus a warning (as the System
  * loader does); a missing or invalid explicit file throws.
  *
- * The default file is the scanned project's own, so it may not name the variable that holds the token (one
- * that is always set would be a guessable password). Only a file named with --config (`configPath`) may.
+ * The default file is the scanned project's own, so it may not choose freely which environment variables lay
+ * reads secrets from. It may not name the variable that holds the token (one that is always set would be a
+ * guessable password), and for the Twenty URL and key only LAY_ and TWENTY_ names are taken (not lay's own
+ * LAY_TOKEN and LAY_URL). A file named with --config (`configPath`) may name anything.
  */
 export function loadLiveConfigDetailed(root: string, configPath?: string): LoadedLiveConfig {
   const explicit = configPath !== undefined && configPath !== '';
@@ -154,6 +181,15 @@ export function loadLiveConfigDetailed(root: string, configPath?: string): Loade
       warnings.push(`${LIVE_CONFIG_FILE}: live.tokenEnv is ignored (the token comes from --token or LAY_TOKEN); name the file with --config to use it`);
     }
     delete config.tokenEnv;
+  }
+  // both places the "twenty" source takes its options from
+  if (!explicit && config.twenty) config.twenty = layOrTwentyNames(config.twenty, 'live.twenty', warnings) as TwentySourceOptions;
+  if (!explicit && config.sources) {
+    config.sources = config.sources.map((entry) =>
+      typeof entry === 'string' || entry.use !== 'twenty' || !entry.options
+        ? entry
+        : { use: entry.use, options: layOrTwentyNames(entry.options, 'live.sources "twenty" options', warnings) },
+    );
   }
   return { config, baseDir, warnings };
 }

@@ -2,6 +2,9 @@
 name = "lay-desktop"
 version = "0.1.0"
 description = "A desktop window for lay"
+license = "MIT"
+authors = ["Shadows Keep"]
+repository = "https://github.com/ShadowsKeep/lay"
 edition = "2021"
 
 [build-dependencies]

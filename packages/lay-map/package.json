@@ -2,6 +2,12 @@
   "name": "lay-map",
   "version": "0.1.0",
   "description": "Declare how your system is meant to connect. lay reads these maps statically and checks them against the code like an end-to-end test.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShadowsKeep/lay.git",
+    "directory": "packages/lay-map"
+  },
   "type": "module",
   "sideEffects": [
     "./runtime/register.cjs",
@@ -33,7 +39,8 @@
     "index.js",
     "index.d.ts",
     "runtime",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"

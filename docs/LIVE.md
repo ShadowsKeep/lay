@@ -204,7 +204,8 @@ payloads.
 
 1. Create a dedicated API key with a role that can read those app log objects and nothing else.
 2. In the terminal where you run lay, set `LAY_TWENTY_URL` and `LAY_TWENTY_KEY` (or `TWENTY_API_URL` /
-   `TWENTY_API_KEY`). Do not put the key in `lay.config.json`.
+   `TWENTY_API_KEY`). Do not put the key in `lay.config.json`. For other variable names set
+   `live.twenty.urlEnv` and `keyEnv`; see [Configuration](#configuration) for which names are taken.
 3. Run `lay live --source twenty` to poll, or `lay live pull --source twenty --window 24h` once.
 4. Optional: copy the reverse proxy's access log to your machine and import it (below). With Traefik, use the
    JSON access log, if access logging is on.
@@ -454,12 +455,18 @@ written every second, and a killed process loses the unwritten ones.
 | `origins`, `allowedHosts`, `tokenEnv` | listener access |
 | `retentionDays`, `errorRate`, `minCoverage` | storage and thresholds |
 | `keepSegments`, `capabilityHosts` | normalization adjustments |
-| `twenty` | env var names, extra object mappings, subscriptions |
+| `twenty` | env var names (`urlEnv`, `keyEnv`), extra object mappings, subscriptions |
 
 The project's own `lay.config.json` cannot name the token variable or open the proxy to other computers:
 `live.tokenEnv`, and a `proxy` source that listens beyond this computer, take effect only from a file named
 with `--config`. Without it lay says so on stderr, takes the token from `--token` or `LAY_TOKEN`, and does not
 start that proxy.
+
+The Twenty API key is sent to the Twenty URL, and both come from environment variables. So from the project's
+own file, `urlEnv` and `keyEnv` are taken only when they start with `LAY_` or `TWENTY_`. `LAY_TOKEN` and
+`LAY_URL` are lay's own and are not taken either. This holds for `live.twenty` and for the options of a
+`twenty` entry in `live.sources`. Any other name is ignored with a warning, and lay reads the default
+variables. A file named with `--config` may name anything.
 
 ### Your own source
 

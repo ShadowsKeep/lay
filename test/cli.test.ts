@@ -28,6 +28,7 @@ import {
 } from '../src/cli.js';
 import { ModelIndex, issueView, parseRules } from '../src/query/index.js';
 import { diffModels } from '../src/diff/index.js';
+import { isLoopbackBind } from '../src/server/index.js';
 import { defaultOutDir, saveModel } from '../src/store/index.js';
 import { VERSION } from '../src/version.js';
 import { P, fileId, sampleModel, sampleModelChanged, sym } from './helpers/sample-model.js';
@@ -325,7 +326,8 @@ describe('watcher', () => {
   });
 
   it('never runs two updates at once; changes during an update are batched into the next one', async () => {
-    const target = fakeTarget({ delayMs: 80 });
+    // long enough that a busy machine's late timers still push both while the first update runs
+    const target = fakeTarget({ delayMs: 500 });
     const w = watchModel({ root, analyzer: target, debounceMs: 20, watchFs: false, onUpdate: () => undefined });
     w.push(path.join(root, 'a.ts'));
     await sleep(40); // first update running
@@ -510,6 +512,23 @@ describe('serve', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('serve --host warns on stderr when other computers could reach it, and not otherwise', async () => {
+    const warning = /^lay: warning: --host (\S+) is not a loopback address: .*project's source.*no password$/m;
+    // reserved for documentation: nothing can listen on it, so the test opens no port to a network
+    const beyond = await run(['serve', '--host', '192.0.2.1', '--port', '0'], { uiDir });
+    expect(beyond.code).toBe(1);
+    expect(beyond.err.match(warning)?.[1]).toBe('192.0.2.1');
+    expect(beyond.out).toBe('');
+    for (const host of [[], ['--host', '127.0.0.1'], ['--host', 'localhost']]) {
+      const ac = new AbortController();
+      const r = await run(['serve', ...host, '--port', '0'], { signal: ac.signal, uiDir, onServe: () => ac.abort() });
+      expect(r.code, r.err).toBe(0);
+      expect(r.err).not.toContain('loopback');
+    }
+    for (const host of ['0.0.0.0', '::', '', '192.168.1.5', 'example.com']) expect(isLoopbackBind(host), host).toBe(false);
+    for (const host of ['127.0.0.1', '127.9.9.9', 'localhost', 'LocalHost', '::1', 'app.localhost']) expect(isLoopbackBind(host), host).toBe(true);
   });
 
   it('serve --open calls the opener with the URL', async () => {

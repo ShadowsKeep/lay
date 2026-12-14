@@ -52,6 +52,13 @@ describe('the lay-map package', () => {
     expect(manifest.exports['./web']).toEqual({ types: './runtime/web.d.ts', default: './runtime/web.mjs' });
   });
 
+  it('carries the licence of the repository and says where it comes from', () => {
+    expect(manifest).toMatchObject({ license: 'MIT', repository: { url: expect.stringContaining('ShadowsKeep/lay'), directory: 'packages/lay-map' } });
+    expect(manifest.files).toContain('LICENSE');
+    const text = (rel: string): string => read(rel).replace(/\r\n/g, '\n');
+    expect(text('packages/lay-map/LICENSE')).toBe(text('LICENSE'));
+  });
+
   it('defineMap returns its argument', async () => {
     const { defineMap } = await import('../packages/lay-map/index.js');
     const map = { links: [{ from: 'a', to: 'b' }] };

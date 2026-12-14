@@ -378,6 +378,11 @@ function isLoopbackName(h: string): boolean {
   return h === 'localhost' || h === '::1' || h === '[::1]' || /^127(\.\d{1,3}){3}$/.test(h) || h.endsWith('.localhost');
 }
 
+/** True when a server bound to `host` is for this computer only. Otherwise the Host header is not checked. */
+export function isLoopbackBind(host: string): boolean {
+  return isLoopbackName(host.toLowerCase());
+}
+
 function hostnameOf(hostHeader: string): string {
   const h = hostHeader.trim().toLowerCase();
   if (h.startsWith('[')) {
@@ -497,7 +502,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const uiDir = path.resolve(options.uiDir);
   const pingMs = options.pingIntervalMs ?? DEFAULT_PING_MS;
   const log = options.log ?? ((line: string) => process.stderr.write(line.endsWith('\n') ? line : line + '\n'));
-  const checkHost = isLoopbackName(host.toLowerCase());
+  const checkHost = isLoopbackBind(host);
   const allowedHost = host.toLowerCase();
 
   let revision = 0;

@@ -19,8 +19,9 @@ export const LIVE_USAGE = `Live traffic:
   (set LAY_URL to it when it is not 4777).
   lay live, live pull, ingest and test --live also take --local-packs: without it no code from the
   project runs, neither code packs nor a --source / "live.sources" module. A project's own lay.config.json
-  cannot set "live.tokenEnv" or make the proxy source listen beyond this machine: only a file named with
-  --config can.
+  cannot set "live.tokenEnv" or make the proxy source listen beyond this machine, and the variables it names
+  for the Twenty URL and key have to start with LAY_ or TWENTY_ (not LAY_TOKEN or LAY_URL). A file named with
+  --config has no such limits.
   For live env and live run, --local-packs preloads the project's own lay-map instead of lay's, and lets
   live run take a program of the project (node_modules/.bin, for instance) by its bare name.
 `;

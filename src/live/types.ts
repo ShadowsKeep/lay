@@ -1131,7 +1131,11 @@ export const TWENTY_FORBIDDEN_FIELDS: readonly string[] = [
 ];
 
 export interface TwentySourceOptions {
-  /** Env var NAMES. Lookup order: LAY_TWENTY_URL then TWENTY_API_URL; LAY_TWENTY_KEY then TWENTY_API_KEY. */
+  /**
+   * Env var NAMES. Lookup order: LAY_TWENTY_URL then TWENTY_API_URL; LAY_TWENTY_KEY then TWENTY_API_KEY.
+   * From the project's own lay.config.json only names starting with LAY_ or TWENTY_ are taken, and not LAY_TOKEN
+   * or LAY_URL (src/live/config.ts).
+   */
   urlEnv?: string;
   keyEnv?: string;
   /** Added to the defaults (same plural overrides), or replacing them. */
@@ -1231,7 +1235,7 @@ export interface LiveSourcesResponse {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 10. CLI (src/live/cli.ts, dispatched by src/cli.ts)
+// 10. CLI (src/live/cli.ts, dispatched by src/cli-main.ts)
 // ---------------------------------------------------------------------------------------------
 
 export interface LiveCliIO {
