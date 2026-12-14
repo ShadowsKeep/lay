@@ -28,13 +28,14 @@ To try it on the example that ships with lay, use `examples/system-demo` as the 
 | Map | packages, folders, files and symbols, and what uses what |
 | Broken | unresolved imports and names, missing members, wrong calls |
 | Table, Flow, Summary, Cycles | the same model, sliced differently |
-| Diff | what changed since a git ref |
+| Diff | what changed since a git ref (start with `serve <dir> --diff <ref>`) |
 | System | apps, services, datastores, outside services and the links between them |
 
 ## Large repositories
 
 The first scan reads everything. To scan only the part you care about, add a `lay.config.json` with `include`
-and `exclude` lists. See the [design notes](https://github.com/ShadowsKeep/lay/blob/main/docs/DESIGN.md).
+and `exclude` lists. See
+[lay.config.json](https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md#layconfigjson).
 
 ## Where the results go
 

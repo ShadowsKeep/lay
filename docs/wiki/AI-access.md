@@ -1,6 +1,7 @@
 # AI access
 
-`lay mcp` lets an AI tool ask what connects to what, instead of guessing. It only reads.
+`lay mcp` lets an AI tool ask what connects to what, instead of guessing. It reads lay's saved results; only
+its `scan` tool writes, and only into lay's own folder. It never runs your project's code.
 
 ## Claude Code
 
@@ -8,7 +9,8 @@
 claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
 ```
 
-The desktop app shows this line with the right paths on its **Connect AI** page.
+The desktop app shows this line with the right paths on its **Connect AI** page. It names the Node it found: if
+you switch Node with a version manager and remove that version, add it again.
 
 ## The skill
 

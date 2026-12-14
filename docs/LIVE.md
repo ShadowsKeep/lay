@@ -8,14 +8,18 @@ The implementation contract is `src/live/types.ts`.
 
 ## Quick start (a Node service)
 
-The capture preload and the browser client come in the `lay-map` package. Add it to your project as a dev
-dependency (`npm install --save-dev lay-map`; until it is published, install the `packages/lay-map` folder of
-a lay checkout instead).
+The capture preload and the browser client come in the `lay-map` package. It is not on npm yet. Add it to
+your project as a dev dependency from a lay checkout:
+`npm install --save-dev /path/to/lay/packages/lay-map`.
+
+`lay` on this page is short for `node /path/to/lay/dist/cli.js`.
 
 ```sh
 lay live .                          # workbench + collector on http://127.0.0.1:4777
-lay live run -- npm run dev         # in a second terminal: your app, with the capture preload
+lay live run "--" npm run dev       # in a second terminal: your app, with the capture preload
 ```
+
+Keep the quotes around `"--"`: PowerShell can swallow a bare one.
 
 `lay live` prints the URL it really listens on. If 4777 is taken it moves to the next port, and clients still
 pointed at 4777 send nothing to lay.
@@ -23,7 +27,7 @@ pointed at 4777 send nothing to lay.
 `lay serve` and `lay watch` show the same live data (the System tab, with a `live` tab beside `detail`) and
 accept traffic on their own port. `lay live` is only needed for sources (`--source` or `live.sources`) or a
 second listener (`--listen`). Everything received is kept in the `live/` folder of the project's output folder
-(by default `~/.lay/projects/<folder name>-<hash>/`, outside the project; see the README), whichever command
+(by default `~/.lay/projects/<folder name>-<hash>/`, outside the project; see [SAFETY.md](SAFETY.md)), whichever command
 received it, so traffic from `lay ingest` or `lay live pull` shows up too.
 
 `lay live run` appends `--require "<abs path>/lay-map/runtime/register.cjs"` to `NODE_OPTIONS`: the copy that
@@ -33,7 +37,7 @@ slashes: a bare `lay-map/register` stops `node` from starting in any directory t
 
 `lay live run` looks a bare program name up on `PATH` only. Write `./name` for a program in the current folder.
 A program of the project that `PATH` leads to (`node_modules/.bin` inside `npm run`, say) needs
-`--local-packs` or its written path: `lay live run -- ./node_modules/.bin/vite`.
+`--local-packs` or its written path: `lay live run "--" ./node_modules/.bin/vite`.
 
 On Windows, what that program starts in turn is found the way the shell does it, the current folder first: a
 global tool's `.cmd` shim that calls plain `node` runs a `node.cmd` in the project, with lay or without it.
@@ -192,8 +196,9 @@ Reaching your computer from a device:
 Check the server version first. The details below are for Twenty 2.x; 1.16 differs.
 
 The `twenty` adapter reads run records your apps already write (error ledgers, process heartbeats, stored
-webhook events) through the GraphQL API (`POST <url>/graphql`), asking only for function name, time, status,
-duration, trigger and event type. Names, messages and payloads are never requested.
+webhook events) through the GraphQL API (`POST <url>/graphql`), asking only for record id, function name,
+time, status, duration, trigger and event type. These queries never ask for people's names, messages or
+payloads.
 
 **Steps you perform** (lay never changes your server):
 
@@ -350,6 +355,9 @@ preload (set `HTTP_PROXY`, `HTTPS_PROXY`, `NODE_USE_ENV_PROXY=1` and `NO_PROXY=l
 counts connections, not calls. If it stops, outgoing requests of those processes fail, so do not use it in
 production.
 
+Turn it on with `"sources": [{ "use": "proxy", "options": { "service": "shop-api" } }]` under `live`, and
+point the two proxy variables at `http://127.0.0.1:4788`.
+
 ## Testing live connections
 
 Mark assertions in `lay.ts` (the syntax needs the matching map pack and `lay-map` version):
@@ -418,7 +426,7 @@ No collector process is needed:
 ```sh
 export LAY_FILE="${RUNNER_TEMP:-/tmp}/lay-traffic.ndjson"
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-lay live run -- npm run test:e2e
+lay live run "--" npm run test:e2e
 sleep 1
 END=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 lay ingest "$LAY_FILE" --format ndjson

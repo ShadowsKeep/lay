@@ -19,7 +19,7 @@ Principles:
 
 ## Stack
 
-- Node ≥ 20 (developed on 24), ESM, TypeScript source compiled with `tsc` to `dist/`.
+- Node ≥ 22.12 (developed on 24), ESM, TypeScript source compiled with `tsc` to `dist/`.
 - Analyzer engine: the TypeScript **6.0.3** compiler API (`typescript` package pinned to 6.0.3).
   TypeScript 7 is the native port and only ships an unstable API, so do not use it.
 - Workbench UI: Preact + Vite (`ui/`, built to `dist/ui/`), graph layout with `elkjs`, SVG rendering.
@@ -163,6 +163,8 @@ Errors: `{ "error": string }` with 400 (bad params), 404 (unknown id), 500.
 
 ## CLI (`lay`)
 
+The core commands (`lay help` lists all of them):
+
 ```
 lay scan [dir] [--out <dir>] [--tsconfig <path>] [--json]      analyze and write model.ndjson; print stats (or JSON stats)
 lay serve [dir] [--port N] [--watch] [--open] [--out <dir>] [--diff <git-ref>] [--rescan]
@@ -180,7 +182,7 @@ Commands that load packs or live sources also take `--local-packs` (see "Read on
 
 `<id-or-name>`: an exact entity id, else the best search hit (print which one was chosen).
 Text output is dense and aligned, one fact per line, with `file:line` on evidence lines.
-Exit code 1 on errors, with a one-line message.
+Errors print one line. The exit code is 1, or 2 when lay refuses a folder or a kit, or a test cannot run.
 
 ## Read only
 
@@ -347,7 +349,7 @@ Three panes, dense monospace, dark and light themes, keyboard first.
 - **Search**: `/` or Ctrl+K opens a palette over `/api/search`; Enter selects; selection syncs all panes.
 - **Live**: subscribe to `/api/events`; on `model` refetch current projection and briefly highlight
   entities in `changedFiles`. Header shows revision and live status.
-- Keyboard: `/` search, `1`–`6` projections, `Esc` close/clear, `[`/`]` back/forward through selection history.
+- Keyboard: `/` search, `1`–`8` tabs, `Esc` close/clear, `[`/`]` back/forward through selection history.
 
 ---
 

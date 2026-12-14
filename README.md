@@ -16,7 +16,8 @@ tells you where the code does not do what the system needs.
 - **System map**: apps, services, databases, queues and outside services. Framework knowledge lives in packs.
 - **Expected connections**: write them in `lay.ts`; lay checks them like an end-to-end test.
 - **Live traffic**: what actually fired, how often and how slow. Shapes only, never content.
-- **AI access**: a read-only MCP server and a skill, so an assistant can ask instead of guessing.
+- **AI access**: an MCP server and a skill, so an assistant can ask instead of guessing. It never changes
+  your code.
 - **Desktop app**: Windows, Linux and macOS.
 
 lay never writes into the project it scans, and never runs its code unless you say so
@@ -43,12 +44,12 @@ Open the address it prints. To try it first, use `examples/system-demo` as the p
 | `test <dir>` | check your `lay.ts` maps (fails when a link is missing) |
 | `check <dir> --since <ref>` | what broke since a git ref |
 | `live <dir>` | workbench plus live traffic collector |
-| `mcp` | read-only server for AI tools |
+| `mcp` | server for AI tools |
 | `help` | everything else |
 
 ## Desktop app
 
-Pick a folder and see the map, without a terminal. Installers are attached to
+Pick a folder and see the map, without a terminal. Once a version is released, installers are on
 [Releases](https://github.com/ShadowsKeep/lay/releases); they are not code-signed, so your system warns you
 the first time. On macOS, if it says the app is damaged or cannot be checked, move it to Applications and
 run `xattr -dr com.apple.quarantine /Applications/lay.app`. It needs Node 22.12 or newer installed; if the

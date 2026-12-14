@@ -1,7 +1,7 @@
 # Use lay with an AI assistant
 
-lay has a read-only MCP server (`mcp`, over stdio) and a skill, so an assistant can ask how your apps and
-code connect instead of guessing.
+lay has an MCP server (`mcp`, over stdio) and a skill, so an assistant can ask how your apps and code
+connect instead of guessing. The server never changes your code.
 
 ## Build lay once
 
@@ -61,6 +61,9 @@ The skill tells the assistant when to use lay and how, with the server or with t
 copy [skills/lay/SKILL.md](../skills/lay/SKILL.md) to `~/.claude/skills/lay/SKILL.md` (every project) or to
 `.claude/skills/lay/SKILL.md` in one project. Other tools that read `SKILL.md` files have their own folder.
 
+Kits are the user's to manage. Do not let an assistant run `lay kit import`, `trust`, `untrust` or `remove`:
+trusting a kit lets its code run on your computer. The skill says so too.
+
 ## Tools
 
 | Tool | Answers | Arguments |
@@ -89,7 +92,8 @@ Options of `mcp`:
 - It reads what lay saved. Only `scan` writes, and only into lay's own output folder. It repeats the excludes
   and `tsconfig` of the last scan. See [SAFETY.md](SAFETY.md).
 - It never runs your project's code: there is no way to turn on `--local-packs` through it.
-- It opens no network connection.
+- The server itself opens no network connection. A `scan` runs the kit code you trusted, which can do anything,
+  and reads a network path if the project's config names one.
 - `scan` refuses a drive, your home folder and any folder above it: give `--root` when your client starts
   the server somewhere like that.
 - A result is at most 24,000 characters. Longer lists are cut and marked `"truncated": true`; where there is

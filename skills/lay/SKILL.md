@@ -40,3 +40,5 @@ apps and links: send it to a file outside the project and search that.
 - `confidence: inferred` is static analysis guessing. Say so.
 - No link found does not prove none exists (dynamic calls).
 - Never add `--local-packs` (it runs the project's code) unless the user asks.
+- Never run `lay kit import`, `trust`, `untrust` or `remove`. Trusting a kit lets its code run on this computer,
+  so the user does that. You may suggest it, after they have read the code with `lay kit show`.

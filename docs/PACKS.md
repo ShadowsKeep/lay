@@ -160,8 +160,8 @@ The live-traffic layer matches on these, so use them exactly:
 | Evidence | `ctx.evidenceAt(sf, node)`, `ctx.evidenceAtLine(rel, line, col)` |
 | Settings | `ctx.options()` reads `packOptions.<pack name>` |
 
-`ctx.glob` skips `node_modules .git .lay dist build out coverage .next .expo .turbo .vercel .worktrees
-worktrees .cache ios/Pods android/build` and the config's `exclude`. With `include` set,
+`ctx.glob` skips `node_modules .git .lay dist build out coverage .next .expo .turbo .vercel .twenty
+.worktrees worktrees .cache ios/Pods android/build` and the config's `exclude`. With `include` set,
 `sourceFiles` holds only included files, while `glob` and `readText` also see `packInclude`, and the
 `package.json` and map files above the included folders. A pack that must read code in `packInclude` has to
 find it with `ctx.glob`.

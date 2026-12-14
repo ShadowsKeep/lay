@@ -4,20 +4,18 @@ A user map is your own statement of how the system should connect. lay shows it 
 detects, and treats every declared connection as a test: **no detected connection, no pass.**
 
 Run `lay test` to check it (section 7). The System tab of `lay serve` shows the same results.
+(`lay` on this page is short for `node /path/to/lay/dist/cli.js`.)
 
 ## 1. Install
 
-```sh
-npm i -D lay-map
-```
-
-Until `lay-map` is published to npm, install it from a lay checkout instead:
+`lay-map` is not on npm yet, so install it from a lay checkout:
 
 ```sh
 npm i -D /path/to/lay/packages/lay-map
 ```
 
-The package only gives you `defineMap` and its types. lay does not need it installed to read your maps.
+For maps you need only `defineMap` and its types from it (it also holds the capture code for
+[live traffic](LIVE.md)). lay does not need it installed to read your maps.
 
 ## 2. Write a map
 
@@ -129,8 +127,8 @@ async function notify() {
 
 ## 6. Keep maps out of your build
 
-A map is never imported by your app, `lay-map` is a dev dependency, and `defineMap` is an identity function
-in a `"sideEffects": false` package. Two things to watch:
+A map is never imported by your app, `lay-map` is a dev dependency, and `defineMap` only hands back what you
+give it. Two things to watch:
 
 - **Routing folders.** Every file under Expo Router's `app/` becomes a screen. Next.js `pages/` and Astro
   `src/pages/` behave the same. lay reports a map there as an error. It applies the same rule to Next.js

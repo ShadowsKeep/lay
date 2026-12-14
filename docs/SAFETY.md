@@ -102,13 +102,13 @@ node dist/cli.js system path/to/project --local-packs
 is skipped, one line names it. `--no-local-packs` is still accepted: it turns off every pack that comes from the
 project, JSON ones too, and wins over `--local-packs`.
 
-`lay live run -- <command>` runs the command you give it, with the capture preload that ships with lay. It
-and `lay live env` take the project's own `lay-map` instead only with `--local-packs` (before `--`).
+`lay live run "--" <command>` runs the command you give it, with the capture preload that ships with lay. It
+and `lay live env` take the project's own `lay-map` instead only with `--local-packs` (before the `--`).
 
 A bare program name is looked up on `PATH` only, never in the current folder: write `./name` for a program in
 the folder. When `PATH` leads to a program of the project (its folder, its repository, or a `node_modules` in or
 above it, which `npm run` puts on `PATH`), `live run` wants `--local-packs` or the written path:
-`lay live run --local-packs -- vite`, or `lay live run -- ./node_modules/.bin/vite`.
+`lay live run --local-packs "--" vite`, or `lay live run "--" ./node_modules/.bin/vite`.
 
 That is how lay finds the program you name. What that program starts in turn is found the way the Windows
 shell does it: the current folder first. A `.cmd` shim of a globally installed tool that calls plain `node`

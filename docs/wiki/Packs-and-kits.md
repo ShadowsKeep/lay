@@ -30,6 +30,6 @@ node dist/cli.js kit trust my-stack/node-cron --sha256 <hex>
 
 Allowed code has full access to your computer, so read it first. If the file changes, it is off again.
 
-The desktop app does all of this from its **Packs** page.
+The desktop app can export, import and allow kits from its **Packs** page.
 
 Writing a pack: [docs/PACKS.md](https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md).

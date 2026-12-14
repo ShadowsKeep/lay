@@ -7,11 +7,13 @@ For a Node service, with the `lay-map` package installed as in [User maps](User-
 
 ```sh
 node /path/to/lay/dist/cli.js live .                      # map and collector
-node /path/to/lay/dist/cli.js live run -- npm run dev     # second terminal: your app
+node /path/to/lay/dist/cli.js live run "--" npm run dev   # second terminal: your app
 ```
 
-lay never records bodies, headers, cookies, query values or user ids. The collector listens on this computer
-only; accepting traffic from elsewhere needs a token.
+lay never records bodies, headers, cookies or query values. User ids in paths are replaced by pattern, which
+can miss one that looks like an ordinary word, so read
+[the limits](https://github.com/ShadowsKeep/lay/blob/main/docs/LIVE.md#privacy) before you share a recording.
+The collector listens on this computer only; accepting traffic from elsewhere needs a token.
 
 Server logs, proxies and other sources are covered in
 [docs/LIVE.md](https://github.com/ShadowsKeep/lay/blob/main/docs/LIVE.md).
