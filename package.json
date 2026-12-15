@@ -1,6 +1,6 @@
 {
   "name": "lay",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "See how your apps and code connect, with a file and line behind every link.",
   "keywords": ["typescript", "code-map", "system-map", "architecture", "static-analysis", "dependency-graph", "mcp", "developer-tools"],
