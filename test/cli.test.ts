@@ -470,7 +470,7 @@ describe('serve', () => {
     ac.abort();
     for (let i = 0; i < 100 && !result; i++) await sleep(20);
     expect(result?.code).toBe(0);
-    expect(result?.out).toMatch(/^lay 0\.1\.0 · serving sample-app at http:\/\/127\.0\.0\.1:\d+\n$/);
+    expect(result?.out).toMatch(new RegExp(`^lay ${VERSION.replace(/\./g, '\\.')} · serving sample-app at http://127\\.0\\.0\\.1:\\d+\\n$`));
     await expect(fetch(session!.url + '/api/meta')).rejects.toThrow();
   });
 
