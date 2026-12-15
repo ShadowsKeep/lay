@@ -93,15 +93,18 @@
     </section>
 
     <section id="scanning" hidden>
-      <header><h1>Scanning</h1><button id="cancel">Stop</button></header>
+      <header><h1 id="scanning-title">Scanning</h1><button id="cancel">Stop</button></header>
       <p class="path" id="scanning-folder"></p>
+      <p class="sr-only" id="scanning-status" role="status"></p>
+      <div class="loader" aria-hidden="true"></div>
       <ol id="stages">
         <li>Finding files</li>
         <li>Reading code</li>
         <li>Finding connections</li>
         <li>Building the map</li>
+        <li>Opening the map</li>
       </ol>
-      <p class="muted"><span id="elapsed">0 s</span>. A large folder can take many minutes. A settings file that limits what is scanned is much faster.</p>
+      <p class="muted"><span id="elapsed">0 s</span>. <span id="scanning-hint"></span></p>
       <details><summary>Details</summary><pre id="log"></pre></details>
     </section>
   </main>
