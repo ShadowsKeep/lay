@@ -156,6 +156,9 @@ describe('twenty pack on a workspace with three SDK generations', () => {
       'extends app:acme-processes -> object:opportunity',
       'extends app:acme-shipping -> object:person',
       'http component:acme-shipping/shipping-panel -> endpoint:acme-shipping/GET /s/shipping/status',
+      // calls made inside the shared REST client helper, credited to the functions that use it
+      'http function:acme-processes/intake-shopify -> compose:service:twenty-server ?',
+      'http function:acme-processes/sync -> compose:service:twenty-server ?',
       // data access in src/lib belongs to the app, not to the functions that call it
       'reads app:acme-processes -> object:person',
       'reads function:acme-processes/intake-shopify -> object:person',

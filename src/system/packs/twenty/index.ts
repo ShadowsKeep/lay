@@ -11,11 +11,13 @@
  */
 import { parse } from 'yaml';
 import { compareEvidence, compareStrings } from '../../../model/types.js';
+import { DETAIL_ATTR, encodeDetail } from '../../access-detail.js';
 import { type AttrValue, type Evidence, type PackContext, type PackEmitter, type PackageInfo, definePack } from '../../types.js';
 import { serviceIdFor, serviceNode } from '../http/services.js';
-import { DataScanner, TWENTY_ENV } from './data.js';
+import { DataScanner, type FileFacts, TWENTY_ENV } from './data.js';
 import { type Definitions, type ExtensionDef, type FunctionDef, emptyDefinitions, readDefinitions } from './manifest.js';
 import { ObjectRegistry, pluralOf } from './names.js';
+import { type Reached, reach } from './reach.js';
 import { Resolver } from './resolve.js';
 import { SERVICES, SIGNATURE_HEADERS, authorizedServices, servicesInPath } from './webhooks.js';
 
@@ -67,7 +69,13 @@ interface Route {
   files: string[];
 }
 
-const states = new WeakMap<PackContext, Route[]>();
+interface State {
+  routes: Route[];
+  /** Per function id: the code it reaches, for crediting outbound calls in `finalize`. */
+  regions: Map<string, Reached[]>;
+}
+
+const states = new WeakMap<PackContext, State>();
 
 /** Standard objects as the server declares them, when its source is part of the scan. */
 function serverObjects(ctx: PackContext, registry: ObjectRegistry): string[] {
@@ -130,6 +138,7 @@ class Extraction {
   private readonly appKeys = new Map<string, string>();
   private readonly referenced = new Set<string>();
   private readonly routes: Route[] = [];
+  private readonly reaches: Array<{ id: string; rel: string; reached: Reached[] }> = [];
   private hasCron = false;
 
   constructor(
@@ -243,6 +252,11 @@ class Extraction {
       if (fn.timeoutSeconds !== undefined) attrs.timeoutSeconds = fn.timeoutSeconds;
       const types = Array.from(new Set(fn.triggers.map((t) => t.type))).sort(compareStrings);
       if (types.length) attrs.triggers = types;
+      const handler = fn.handlerRel && fn.handlerRel !== fn.rel && !SKIPPED.test(fn.handlerRel) ? [fn.handlerRel] : [];
+      const { reached, notFollowed } = reach(this.ctx, this.resolver, [fn.rel, ...handler]);
+      this.reaches.push({ id, rel: fn.rel, reached });
+      const unfollowed = Array.from(new Set(notFollowed.map((n) => n.name))).sort(compareStrings);
+      if (unfollowed.length) attrs.notFollowed = unfollowed;
       this.emit.node({ id, kind: 'function', name: fn.name, parent: this.appId(dir), file: fn.rel, line: fn.site.line, entity: `file:${fn.rel}`, attrs });
       if (!types.length) {
         this.emit.issue({
@@ -388,14 +402,21 @@ class Extraction {
     const scanner = new DataScanner(this.ctx, this.resolver, this.registry);
     const envUses = new Map<string, Evidence>();
     const unknown = new Set<string>();
+    const factsOf = new Map<string, FileFacts>();
+    const scanOnce = (rel: string): FileFacts => {
+      let facts = factsOf.get(rel);
+      if (!facts) factsOf.set(rel, (facts = scanner.scan(rel)));
+      return facts;
+    };
     for (const rel of this.files) {
       const dir = manifestOf(this.ctx, rel)?.dir;
       if (!(dir !== undefined && (appDirs.has(dir) || sdkDirs.has(dir))) && !/TWENTY_(API_)?URL/.test(this.ctx.readText(rel) ?? '')) continue;
-      const facts = scanner.scan(rel);
+      const facts = scanOnce(rel);
       for (const a of facts.accesses.sort((x, y) => compareEvidence(x.site, y.site))) {
         const object = this.registry.singular(a.name);
         this.referenced.add(object);
-        this.emit.linkFromSite({ kind: a.mode === 'write' ? 'writes' : 'reads', to: objectId(object), site: a.site, evidence: [a.site] });
+        const attrs = a.detail && { [DETAIL_ATTR]: [encodeDetail({ file: a.site.file, line: a.site.line, ...a.detail })] };
+        this.emit.linkFromSite({ kind: a.mode === 'write' ? 'writes' : 'reads', to: objectId(object), site: a.site, evidence: [a.site], ...(attrs ? { attrs } : {}) });
         if (this.registry.get(object) || unknown.has(`${rel}\u0000${object}`)) continue;
         unknown.add(`${rel}\u0000${object}`);
         this.emit.issue({
@@ -415,8 +436,37 @@ class Extraction {
       }
       for (const use of facts.envUses) if (!envUses.has(use.name)) envUses.set(use.name, use.site);
     }
+    this.creditHelpers(scanOnce);
     const api = envUses.size ? apiTarget(this.ctx) : RUNTIME_ID;
     for (const name of Array.from(envUses.keys()).sort(compareStrings)) this.emit.bindEnv(name, api, envUses.get(name));
+  }
+
+  /**
+   * A function is credited with what its helpers do. The owner rule credits a site to the node that
+   * holds it, so a read or write inside a shared helper belongs to the app; here it also reaches the
+   * function that calls the helper, through the repository's own calls (see reach.ts). A function's
+   * own file is credited by the owner rule already.
+   */
+  private creditHelpers(scanOnce: (rel: string) => FileFacts): void {
+    for (const { id, rel: own, reached } of this.reaches) {
+      for (const r of reached) {
+        if (r.rel === own && r.via.length === 0) continue;
+        for (const a of scanOnce(r.rel).accesses) {
+          if (a.site.file !== r.rel || a.site.line < r.startLine || a.site.line > r.endLine) continue;
+          const object = this.registry.singular(a.name);
+          this.referenced.add(object);
+          const detail = a.detail && { [DETAIL_ATTR]: [encodeDetail({ file: a.site.file, line: a.site.line, ...a.detail, ...(r.via.length ? { via: r.via } : {}) })] };
+          this.emit.link({
+            kind: a.mode === 'write' ? 'writes' : 'reads',
+            from: id,
+            to: objectId(object),
+            evidence: [a.site],
+            confidence: r.via.length ? 'inferred' : 'declared',
+            ...(detail ? { attrs: detail } : {}),
+          });
+        }
+      }
+    }
   }
 
   private objects(standard: string[]): void {
@@ -444,7 +494,7 @@ class Extraction {
     }
   }
 
-  run(): Route[] {
+  run(): State {
     const standard = serverObjects(this.ctx, this.registry);
     this.read();
     this.runtime();
@@ -455,7 +505,7 @@ class Extraction {
     this.declarations();
     this.dataAccess();
     this.objects(standard);
-    return this.routes;
+    return { routes: this.routes, regions: new Map(this.reaches.map((r) => [r.id, r.reached])) };
   }
 }
 
@@ -515,8 +565,29 @@ export default definePack({
       emit.link({ kind: 'contains', from: RUNTIME_ID, to: n.id, evidence: [ctx.evidenceAtLine(n.file, n.line)] });
     }
 
+    // an outbound call made inside a helper is also the function's
+    const state = states.get(ctx);
+    for (const [fnId, regions] of state?.regions ?? []) {
+      for (const l of system.links) {
+        if (l.kind !== 'http' || l.from === fnId) continue;
+        for (const r of regions) {
+          const hit = l.evidence.find((e) => e.file === r.rel && e.line >= r.startLine && e.line <= r.endLine);
+          if (!hit) continue;
+          emit.link({
+            kind: 'http',
+            from: fnId,
+            to: l.to,
+            evidence: [hit],
+            confidence: r.via.length ? 'inferred' : 'declared',
+            attrs: { ...(l.attrs ?? {}), ...(r.via.length ? { through: r.via } : {}) },
+          });
+          break;
+        }
+      }
+    }
+
     // third parties that call public routes
-    for (const route of states.get(ctx) ?? []) {
+    for (const route of state?.routes ?? []) {
       if (!route.public) continue;
       const signals = new Map<string, Evidence[]>();
       const add = (slug: string, site: Evidence) => signals.set(slug, [...(signals.get(slug) ?? []), site]);

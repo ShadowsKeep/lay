@@ -58,6 +58,10 @@ import {
 import { IssuesStrip } from './IssuesStrip';
 import { ChecksPanel, EmptyState, PackList } from './Panels';
 import { Toolbar } from './Toolbar';
+import { CronPage } from './CronPage';
+import { FunctionsPage } from './FunctionsPage';
+import { ObjectTablePage } from './ObjectTablePage';
+import { ViewSwitch, type PageView } from './ViewSwitch';
 import './system.css';
 
 export interface SystemViewProps {
@@ -99,6 +103,19 @@ export function SystemView(props: SystemViewProps) {
   const filterRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const sideRef = useRef<HTMLDivElement>(null);
+  const [pageView, setPageView] = useState<PageView>('system');
+  /** The function whose ripple page is open, and the object whose field table is open. */
+  const [fnId, setFnId] = useState<string | undefined>(undefined);
+  const [tableId, setTableId] = useState<string | undefined>(undefined);
+  const openFunction = (id: string) => {
+    setFnId(id);
+    setTableId(undefined);
+    setPageView('functions');
+  };
+  const openFields = (id: string) => {
+    setTableId(id);
+    setPageView('functions');
+  };
   const [modeChoice, setModeChoice] = useState<Mode | undefined>(undefined);
   /** Focus views: the way here, last = shown. */
   const [trail, setTrail] = useState<Place[]>(() => [OVERVIEW]);
@@ -320,6 +337,8 @@ export function SystemView(props: SystemViewProps) {
       choose({ type: 'link', id });
     },
     openCode: props.onOpenCodeEntity,
+    openFunction,
+    openFields,
   };
 
   const nextMatch = (step: 1 | -1) => {
@@ -498,103 +517,124 @@ export function SystemView(props: SystemViewProps) {
   return (
     <div class="system-view" tabIndex={-1} ref={rootRef} onKeyDown={onKeyDown}>
       <LiveToolbar live={live} overlayOn={liveOn} onOverlayOn={setLiveOn} />
-      {model && drawable && facts ? (
-        <FocusBar
-          facts={facts}
-          trail={trail}
-          onStep={step}
-          onOpen={(id) => {
-            const [p, picked] = nodePlace(id);
-            land(trailFor(facts, p), picked);
-            tell(selectionString(picked) ?? placeString(p));
-            keepKeys();
+      {model ? (
+        <ViewSwitch
+          view={pageView}
+          onChange={(next) => {
+            if (next === 'functions') setTableId(undefined);
+            setPageView(next);
           }}
-          onFit={() => setFitToken((n) => n + 1)}
-          onFullMap={toFullMap}
-          onReload={reload}
-          loading={load.loading}
-          findRef={filterRef}
-        />
-      ) : model && drawable ? (
-        <Toolbar
-          onOverview={staticModel && staticModel.nodes.length > 0 ? toOverview : undefined}
-          model={model}
-          filters={filters}
-          setFilters={setFilters}
-          matchCount={view?.matches.length ?? 0}
-          onNextMatch={nextMatch}
-          filterRef={filterRef}
-          onCollapseAll={() => index && setCollapsed(new Set([...index.children.keys()]))}
-          onExpandAll={() => setCollapsed(new Set())}
-          onAutoCollapse={() => index && setCollapsed(defaultCollapsed(index))}
-          onFit={() => setFitToken((n) => n + 1)}
-          onReload={reload}
-          onReset={() => setFilters(emptyFilters())}
-          loading={load.loading}
         />
       ) : null}
-      <div class="sv-main">
-        <div class="sv-center">
-          {model && load.error ? <div class="sv-banner">reload failed: {load.error.message} (showing the previous model)</div> : null}
-          {center}
-          {drawable && !focusMode && view && !view.nodes.length ? (
-            <div class="sv-overlay">
-              <span>everything is filtered out</span>
-              <button class="btn" onClick={() => setFilters(emptyFilters())}>
-                reset filters
-              </button>
-            </div>
+      {model && pageView === 'crons' ? (
+        <CronPage model={model} onOpenFunction={openFunction} />
+      ) : model && pageView === 'functions' ? (
+        tableId ? (
+          <ObjectTablePage model={model} objectId={tableId} onBack={() => setTableId(undefined)} onOpenFunction={openFunction} />
+        ) : (
+          <FunctionsPage model={model} selected={fnId} onSelect={setFnId} onOpenObject={openFields} />
+        )
+      ) : (
+        <>
+          {model && drawable && facts ? (
+            <FocusBar
+              facts={facts}
+              trail={trail}
+              onStep={step}
+              onOpen={(id) => {
+                const [p, picked] = nodePlace(id);
+                land(trailFor(facts, p), picked);
+                tell(selectionString(picked) ?? placeString(p));
+                keepKeys();
+              }}
+              onFit={() => setFitToken((n) => n + 1)}
+              onFullMap={toFullMap}
+              onReload={reload}
+              loading={load.loading}
+              findRef={filterRef}
+            />
+          ) : model && drawable ? (
+            <Toolbar
+              onOverview={staticModel && staticModel.nodes.length > 0 ? toOverview : undefined}
+              model={model}
+              filters={filters}
+              setFilters={setFilters}
+              matchCount={view?.matches.length ?? 0}
+              onNextMatch={nextMatch}
+              filterRef={filterRef}
+              onCollapseAll={() => index && setCollapsed(new Set([...index.children.keys()]))}
+              onExpandAll={() => setCollapsed(new Set())}
+              onAutoCollapse={() => index && setCollapsed(defaultCollapsed(index))}
+              onFit={() => setFitToken((n) => n + 1)}
+              onReload={reload}
+              onReset={() => setFilters(emptyFilters())}
+              loading={load.loading}
+            />
           ) : null}
-        </div>
-        {model && drawable && index && report ? (
-          <aside class="sv-side">
-            <div class="sv-tabs" role="tablist">
-              {tabButton('detail', 'detail')}
-              {tabButton('live', 'live')}
-              {tabButton(
-                'checks',
-                'checks',
-                report.counts.fail ? <span class="sv-tab-n sv-sev-error">✗ {report.counts.fail}</span> : report.counts.warn ? <span class="sv-tab-n sv-sev-warn">! {report.counts.warn}</span> : null,
-              )}
-              {tabButton(
-                'packs',
-                'packs',
-                <span class={`sv-tab-n${packErrors ? ' sv-sev-error' : ''}`}>
-                  {packErrors ? `✗ ${packErrors}` : `${applied}/${model.packs.length}`}
-                </span>,
-              )}
+          <div class="sv-main">
+            <div class="sv-center">
+              {model && load.error ? <div class="sv-banner">reload failed: {load.error.message} (showing the previous model)</div> : null}
+              {center}
+              {drawable && !focusMode && view && !view.nodes.length ? (
+                <div class="sv-overlay">
+                  <span>everything is filtered out</span>
+                  <button class="btn" onClick={() => setFilters(emptyFilters())}>
+                    reset filters
+                  </button>
+                </div>
+              ) : null}
             </div>
-            <div class="sv-side-body" role="tabpanel" ref={sideRef}>
-              {tab === 'detail' ? (
-                detail
-              ) : tab === 'live' ? (
-                <LivePanel
-                  live={live}
-                  onPickLink={(id) => {
-                    setBackTo(undefined);
-                    choose({ type: 'link', id });
-                    showLink(index, id);
-                  }}
-                />
-              ) : tab === 'checks' ? (
-                <ChecksPanel
-                  model={model}
-                  report={report}
-                  onNode={goNode}
-                  onLink={(id) => {
-                    setBackTo(undefined);
-                    choose({ type: 'link', id });
-                    showLink(index, id);
-                  }}
-                />
-              ) : (
-                <PackList packs={model.packs} root={model.root} />
-              )}
-            </div>
-          </aside>
-        ) : null}
-      </div>
-      {model && index && (drawable || model.issues.length > 0) ? <IssuesStrip model={model} index={index} onNode={goNode} /> : null}
+            {model && drawable && index && report ? (
+              <aside class="sv-side">
+                <div class="sv-tabs" role="tablist">
+                  {tabButton('detail', 'detail')}
+                  {tabButton('live', 'live')}
+                  {tabButton(
+                    'checks',
+                    'checks',
+                    report.counts.fail ? <span class="sv-tab-n sv-sev-error">✗ {report.counts.fail}</span> : report.counts.warn ? <span class="sv-tab-n sv-sev-warn">! {report.counts.warn}</span> : null,
+                  )}
+                  {tabButton(
+                    'packs',
+                    'packs',
+                    <span class={`sv-tab-n${packErrors ? ' sv-sev-error' : ''}`}>
+                      {packErrors ? `✗ ${packErrors}` : `${applied}/${model.packs.length}`}
+                    </span>,
+                  )}
+                </div>
+                <div class="sv-side-body" role="tabpanel" ref={sideRef}>
+                  {tab === 'detail' ? (
+                    detail
+                  ) : tab === 'live' ? (
+                    <LivePanel
+                      live={live}
+                      onPickLink={(id) => {
+                        setBackTo(undefined);
+                        choose({ type: 'link', id });
+                        showLink(index, id);
+                      }}
+                    />
+                  ) : tab === 'checks' ? (
+                    <ChecksPanel
+                      model={model}
+                      report={report}
+                      onNode={goNode}
+                      onLink={(id) => {
+                        setBackTo(undefined);
+                        choose({ type: 'link', id });
+                        showLink(index, id);
+                      }}
+                    />
+                  ) : (
+                    <PackList packs={model.packs} root={model.root} />
+                  )}
+                </div>
+              </aside>
+            ) : null}
+          </div>
+          {model && index && (drawable || model.issues.length > 0) ? <IssuesStrip model={model} index={index} onNode={goNode} /> : null}
+        </>
+      )}
     </div>
   );
 }

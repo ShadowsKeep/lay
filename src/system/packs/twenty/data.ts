@@ -8,17 +8,23 @@
  * Only statically known names count; anything decided at run time produces nothing.
  */
 import type ts from 'typescript';
+import type { AccessDetail, AccessOp } from '../../access-detail.js';
 import type { Evidence, PackContext } from '../../types.js';
+import { purposeOf } from './comments.js';
 import { METADATA_NAMES, type ObjectRegistry } from './names.js';
-import type { Resolver } from './resolve.js';
+import type { ObjectRef, Ref, Resolver } from './resolve.js';
 
 export type Mode = 'read' | 'write';
+
+/** What the code says about one access beyond the object: operation, fields, filter, values, nearest comment. */
+export type AccessInfo = Omit<AccessDetail, 'file' | 'line' | 'via'>;
 
 export interface Access {
   /** Object name as written (singular or plural). */
   name: string;
   mode: Mode;
   site: Evidence;
+  detail?: AccessInfo;
 }
 
 export interface RouteCall {
@@ -54,11 +60,56 @@ const VERBS = new Map([
 const NAME = /^[a-z][A-Za-z0-9]*$/;
 const lowerFirst = (s: string): string => s[0].toLowerCase() + s.slice(1);
 
-export function recordVerb(callee: string): Mode | undefined {
+function recordVerbWord(callee: string): string | undefined {
   if (/source|remote/i.test(callee) || NOT_A_REQUEST.test(callee)) return undefined;
-  const verb = RECORD_HELPER.exec(callee)?.[1]?.toLowerCase();
+  return RECORD_HELPER.exec(callee)?.[1]?.toLowerCase();
+}
+
+export function recordVerb(callee: string): Mode | undefined {
+  const verb = recordVerbWord(callee);
   if (!verb) return undefined;
   return READ_VERBS.has(verb) ? 'read' : 'write';
+}
+
+/** The operation a record helper name stands for: `createTwentyRecord` is create, `listTwentyRecords` is find. */
+export function recordOp(callee: string): AccessOp | undefined {
+  const verb = recordVerbWord(callee);
+  if (!verb) return undefined;
+  if (READ_VERBS.has(verb)) return 'find';
+  if (/^(create|insert|add)$/.test(verb)) return 'create';
+  if (verb === 'upsert') return 'upsert';
+  if (/^(delete|destroy|remove)$/.test(verb)) return 'delete';
+  return 'update';
+}
+
+const mutationOp = (prefix: string): AccessOp => (prefix === 'create' ? 'create' : prefix === 'upsert' ? 'upsert' : prefix === 'delete' || prefix === 'destroy' ? 'delete' : 'update');
+const methodOp = (method: string | undefined): AccessOp | undefined =>
+  method === 'GET' ? 'find' : method === 'POST' ? 'create' : method === 'PUT' || method === 'PATCH' ? 'update' : method === 'DELETE' ? 'delete' : undefined;
+
+/** Connection plumbing in a GenQL selection, not record fields. */
+const CONNECTION = new Set(['__args', '__typename', 'edges', 'pageInfo', 'totalCount']);
+const VALUE_MAX = 40;
+const sortedList = (xs: Iterable<string>): string[] => Array.from(new Set(xs)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+/** Only the parts that have something to say; the rest stay absent. */
+function accessInfo(op: AccessOp | undefined, parts: { fields?: Iterable<string>; where?: Iterable<string>; set?: ReadonlyMap<string, string | undefined>; dynamic?: boolean; why?: string } = {}): AccessInfo {
+  const out: AccessInfo = {};
+  if (op) out.op = op;
+  const fields = sortedList(parts.fields ?? []);
+  if (fields.length) out.fields = fields;
+  const where = sortedList(parts.where ?? []);
+  if (where.length) out.where = where;
+  const set = sortedList(parts.set?.keys() ?? []).filter((k) => parts.set!.get(k) !== undefined);
+  if (set.length) out.set = Object.fromEntries(set.map((k) => [k, parts.set!.get(k)!]));
+  if (parts.dynamic) out.dynamic = true;
+  if (parts.why) out.why = parts.why;
+  return out;
+}
+
+/** Fields written by one `data` argument; undefined values are decided at run time. */
+interface Written {
+  fields: Map<string, string | undefined>;
+  dynamic: boolean;
 }
 
 /** The path of a URL whose origin may be literal, an env var or unknown. */
@@ -237,6 +288,126 @@ export class DataScanner {
     return name;
   }
 
+  /** The value the code states for a field: a short literal, or undefined when it depends on the run. */
+  private literalText(ref: Ref): string | undefined {
+    const t = this.t;
+    const text = this.resolver.string(ref);
+    if (text !== undefined) return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : text;
+    const e = this.resolver.deref(ref).node;
+    if (t.isNumericLiteral(e)) return e.text;
+    if (t.isPrefixUnaryExpression(e) && e.operator === t.SyntaxKind.MinusToken && t.isNumericLiteral(e.operand)) return `-${e.operand.text}`;
+    if (e.kind === t.SyntaxKind.TrueKeyword) return 'true';
+    if (e.kind === t.SyntaxKind.FalseKeyword) return 'false';
+    if (e.kind === t.SyntaxKind.NullKeyword) return 'null';
+    return undefined;
+  }
+
+  /** Fields written by an object literal, or an array of them. A spread of something unknown, or a computed key, makes the list incomplete. */
+  private written(ref: Ref, into: Written, depth = 0): void {
+    const t = this.t;
+    const d = this.resolver.deref(ref);
+    const node = d.node;
+    if (depth > 4) {
+      into.dynamic = true;
+      return;
+    }
+    if (t.isArrayLiteralExpression(node)) {
+      for (const el of node.elements) {
+        if (t.isSpreadElement(el)) into.dynamic = true;
+        else this.written({ ...d, node: el }, into, depth + 1);
+      }
+      return;
+    }
+    if (!t.isObjectLiteralExpression(node)) {
+      into.dynamic = true;
+      return;
+    }
+    for (const p of node.properties) {
+      if (t.isSpreadAssignment(p)) {
+        this.written({ ...d, node: p.expression }, into, depth + 1);
+        continue;
+      }
+      const name = t.isComputedPropertyName(p.name) ? this.resolver.string({ ...d, node: p.name.expression }) : this.resolver.propName(p.name);
+      if (!name) {
+        into.dynamic = true;
+        continue;
+      }
+      const value = t.isPropertyAssignment(p) ? this.literalText({ ...d, node: p.initializer }) : t.isShorthandPropertyAssignment(p) ? this.literalText({ ...d, node: p.name }) : undefined;
+      if (!into.fields.has(name)) into.fields.set(name, value);
+      else if (into.fields.get(name) !== value) into.fields.set(name, undefined);
+    }
+  }
+
+  /** Field names a filter object looks at: its top level, and one level inside and / or / not. */
+  private filterKeys(ref: Ref | undefined, into: Set<string>, depth = 0): void {
+    const obj = ref && depth < 3 ? this.resolver.object(ref) : undefined;
+    if (!obj) return;
+    for (const p of obj.node.properties) {
+      if (this.t.isSpreadAssignment(p)) continue;
+      const name = this.resolver.propName(p.name);
+      if (!name) continue;
+      if (name !== 'and' && name !== 'or' && name !== 'not') {
+        into.add(name);
+        continue;
+      }
+      const value = this.resolver.prop(obj, name);
+      if (!value) continue;
+      for (const el of this.resolver.array(value)) this.filterKeys(el, into, depth + 1);
+      this.filterKeys(value, into, depth + 1);
+    }
+  }
+
+  private queryInfo(rel: string, sf: ts.SourceFile, value: ts.ObjectLiteralExpression, why: string | undefined): AccessInfo {
+    const root = this.resolver.object({ rel, sf, node: value })!;
+    const fields = new Set<string>();
+    const take = (o: ObjectRef) => {
+      for (const p of o.node.properties) {
+        if (this.t.isSpreadAssignment(p)) continue;
+        const name = this.resolver.propName(p.name);
+        if (name && !CONNECTION.has(name)) fields.add(name);
+      }
+    };
+    const edges = this.resolver.prop(root, 'edges');
+    if (!edges) take(root);
+    else {
+      const e = this.resolver.object(edges);
+      const node = e && this.resolver.prop(e, 'node');
+      const selected = node && this.resolver.object(node);
+      if (selected) take(selected);
+    }
+    const where = new Set<string>();
+    const args = this.resolver.prop(root, '__args');
+    const argsObj = args && this.resolver.object(args);
+    this.filterKeys(argsObj ? this.resolver.prop(argsObj, 'filter') : undefined, where);
+    return accessInfo('find', { fields, where, why });
+  }
+
+  private mutationInfo(rel: string, sf: ts.SourceFile, value: ts.ObjectLiteralExpression, prefix: string | undefined, why: string | undefined): AccessInfo {
+    const root = this.resolver.object({ rel, sf, node: value })!;
+    const args = this.resolver.prop(root, '__args');
+    const argsObj = args && this.resolver.object(args);
+    const data = argsObj && this.resolver.prop(argsObj, 'data');
+    const into: Written = { fields: new Map(), dynamic: false };
+    if (data) this.written(data, into);
+    return accessInfo(mutationOp(prefix ?? 'update'), { fields: into.fields.keys(), set: into.fields, dynamic: into.dynamic, why });
+  }
+
+  /** Record helper call: `createTwentyRecord('people', { name: 'x' })`, `listTwentyRecords('people', { city: 'y' })`. */
+  private recordInfo(rel: string, sf: ts.SourceFile, call: ts.CallExpression, op: AccessOp | undefined, why: string | undefined): AccessInfo {
+    const rest = call.arguments.slice(1);
+    const data = rest.map((a) => this.resolver.object({ rel, sf, node: a })).find((o): o is ObjectRef => !!o);
+    if (op === 'find') {
+      const where = new Set<string>();
+      if (data) this.filterKeys(data, where);
+      return accessInfo(op, { where, why });
+    }
+    if (op === 'delete') return accessInfo(op, { why });
+    const into: Written = { fields: new Map(), dynamic: false };
+    if (data) this.written(data, into);
+    else if (rest.length) into.dynamic = true;
+    return accessInfo(op, { fields: into.fields.keys(), set: into.fields, dynamic: into.dynamic, why });
+  }
+
   private selection(rel: string, sf: ts.SourceFile, kind: 'query' | 'mutation', arg: ts.Expression | undefined, out: Access[]): void {
     const obj = arg && this.resolver.object({ rel, sf, node: arg });
     if (!obj || obj.rel !== rel) return;
@@ -246,7 +417,10 @@ export class DataScanner {
       const value = this.resolver.unwrap(p.initializer);
       if (!key || !this.t.isObjectLiteralExpression(value)) continue;
       const name = kind === 'mutation' ? this.mutationObject(key) : this.isRecordQuery(key, value) ? key : undefined;
-      if (name) out.push({ name, mode: kind === 'query' ? 'read' : 'write', site: this.ctx.evidenceAt(sf, p) });
+      if (!name) continue;
+      const why = purposeOf(this.t, sf, p);
+      const detail = kind === 'query' ? this.queryInfo(rel, sf, value, why) : this.mutationInfo(rel, sf, value, MUTATION.exec(key)?.[1], why);
+      out.push({ name, mode: kind === 'query' ? 'read' : 'write', site: this.ctx.evidenceAt(sf, p), detail });
     }
   }
 
@@ -289,12 +463,14 @@ export class DataScanner {
       }
       i++;
     }
+    const why = fields.length ? purposeOf(this.t, sf, node) : undefined;
     for (const f of fields) {
       const record = this.registry.isKnown(f.name) || (/^\{\s*edges\b/.test(f.body) && !METADATA_NAMES.has(this.registry.singular(f.name)));
       const name = kind === 'mutation' ? this.mutationObject(f.name) : record ? f.name : undefined;
       if (!name || /^(find[A-Z]|current[A-Z])/.test(f.name)) continue;
       const line = sf.getLineAndCharacterOfPosition(start + f.at);
-      out.push({ name, mode: kind === 'query' ? 'read' : 'write', site: this.ctx.evidenceAtLine(rel, line.line + 1, line.character + 1) });
+      const op = kind === 'query' ? 'find' : mutationOp(MUTATION.exec(f.name)?.[1] ?? 'update');
+      out.push({ name, mode: kind === 'query' ? 'read' : 'write', site: this.ctx.evidenceAtLine(rel, line.line + 1, line.character + 1), detail: accessInfo(op, { why }) });
     }
   }
 
@@ -337,7 +513,10 @@ export class DataScanner {
     };
     if (record) {
       const object = literal(0);
-      if (object && NAME.test(object)) facts.accesses.push({ name: object, mode: record, site: this.ctx.evidenceAt(sf, node.arguments[0]) });
+      if (object && NAME.test(object)) {
+        const detail = this.recordInfo(rel, sf, node, recordOp(name), purposeOf(t, sf, node));
+        facts.accesses.push({ name: object, mode: record, site: this.ctx.evidenceAt(sf, node.arguments[0]), detail });
+      }
       return;
     }
     const helper = PATH_HELPER.exec(name)?.[1];
@@ -345,7 +524,10 @@ export class DataScanner {
       const path = urlPath(literal(0) ?? '');
       const segments = path?.split('/').filter(Boolean);
       const object = segments && restObject(segments[0] === 'rest' ? segments.slice(1) : segments);
-      if (object) facts.accesses.push({ name: object, mode: helper === 'Get' ? 'read' : 'write', site: this.ctx.evidenceAt(sf, node.arguments[0]) });
+      if (object) {
+        const detail = accessInfo(methodOp(helper.toUpperCase()), { why: purposeOf(t, sf, node) });
+        facts.accesses.push({ name: object, mode: helper === 'Get' ? 'read' : 'write', site: this.ctx.evidenceAt(sf, node.arguments[0]), detail });
+      }
       return;
     }
     const wrapper = this.wrapperFor(rel, sf, node.expression);
@@ -354,7 +536,11 @@ export class DataScanner {
       else {
         const object = literal(wrapper.index);
         if (object && NAME.test(object)) {
-          for (const mode of Array.from(wrapper.modes).sort()) facts.accesses.push({ name: object, mode, site: this.ctx.evidenceAt(sf, node.arguments[wrapper.index]) });
+          const why = purposeOf(t, sf, node);
+          for (const mode of Array.from(wrapper.modes).sort()) {
+            const detail = accessInfo(mode === 'read' ? 'find' : undefined, { why });
+            facts.accesses.push({ name: object, mode, site: this.ctx.evidenceAt(sf, node.arguments[wrapper.index]), detail });
+          }
         }
       }
       return;
@@ -372,7 +558,10 @@ export class DataScanner {
       const site = this.ctx.evidenceAt(sf, arg);
       if (rest) {
         const object = restObject(path.split('/').filter(Boolean).slice(1));
-        if (object) facts.accesses.push({ name: object, mode: method === 'GET' || method === '*' ? 'read' : 'write', site });
+        if (object) {
+          const detail = accessInfo(methodOp(method), { why: purposeOf(t, sf, node) });
+          facts.accesses.push({ name: object, mode: method === 'GET' || method === '*' ? 'read' : 'write', site, detail });
+        }
       } else facts.routeCalls.push({ path, site, ...(method === '*' ? {} : { method }) });
       return;
     }
