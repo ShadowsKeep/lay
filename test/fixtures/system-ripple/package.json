@@ -1,0 +1,5 @@
+{
+  "name": "ripple-sample",
+  "private": true,
+  "workspaces": ["apps/*"]
+}

@@ -25,6 +25,10 @@ export interface DetailActions {
   /** Select one link (shows its evidence). */
   pickLink: (id: string) => void;
   openCode?: (entityId: string) => void;
+  /** Open the ripple page of a function. */
+  openFunction?: (functionId: string) => void;
+  /** Open the field table of an object. */
+  openFields?: (objectId: string) => void;
 }
 
 interface Ctx {
@@ -213,6 +217,16 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
           {node.entity && actions.openCode ? (
             <button class="btn btn-xs" title={node.entity} onClick={() => actions.openCode!(node.entity!)}>
               open code
+            </button>
+          ) : null}
+          {node.kind === 'function' && actions.openFunction ? (
+            <button class="btn btn-xs" title="what it changes, who feels it, what it sends out" onClick={() => actions.openFunction!(node.id)}>
+              ripple page
+            </button>
+          ) : null}
+          {node.kind === 'object' && actions.openFields ? (
+            <button class="btn btn-xs" title="who writes, reads and is woken by each field" onClick={() => actions.openFields!(node.id)}>
+              fields of this object
             </button>
           ) : null}
         </div>

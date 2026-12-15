@@ -1,0 +1,8 @@
+{
+  "name": "acme-billing",
+  "version": "1.0.0",
+  "dependencies": {
+    "twenty-client-sdk": "2.0.0",
+    "twenty-sdk": "2.0.0"
+  }
+}

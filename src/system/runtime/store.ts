@@ -5,6 +5,7 @@
  */
 import type { Evidence } from '../../model/types.js';
 import { compareEvidence, compareStrings } from '../../model/types.js';
+import { DETAIL_ATTR } from '../access-detail.js';
 import type { AttrValue, KindStyle, PackEmitter, SystemIssue, SystemLink, SystemNode, SystemSnapshot } from '../types.js';
 import { canonicalEvidence, isEvidence, safeRel, sortedUnique, toPosix } from './util.js';
 
@@ -55,7 +56,7 @@ export function cleanAttrs(attrs: Record<string, AttrValue> | undefined): Record
   return n ? out : undefined;
 }
 
-/** Existing keys win; "host" is unioned (string, or sorted string[] once there are several). */
+/** Existing keys win; "host" is unioned (string, or sorted string[] once there are several); "detail" (one entry per code site) is a sorted union. */
 export function mergeAttrs(
   into: Record<string, AttrValue> | undefined,
   from: Record<string, AttrValue> | undefined,
@@ -69,6 +70,9 @@ export function mergeAttrs(
       const list = (x: AttrValue) => (Array.isArray(x) ? x : [String(x)]);
       const all = sortedUnique([...list(out[k]), ...list(v)]);
       out[k] = all.length === 1 ? all[0] : all;
+    } else if (k === DETAIL_ATTR) {
+      const list = (x: AttrValue) => (Array.isArray(x) ? x : [String(x)]);
+      out[k] = sortedUnique([...list(out[k]), ...list(v)]);
     }
   }
   return out;

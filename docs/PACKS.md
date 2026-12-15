@@ -148,6 +148,30 @@ The live-traffic layer matches on these, so use them exactly:
 | `external` | `host` (string, or string[] after merging) |
 | `function` | `universalIdentifier` when the framework has one |
 
+### Field detail on `reads` and `writes` links
+
+A `reads` or `writes` link from a function to a data object can say what the code does at each site, so
+the Functions page can show which fields a function changes, with what value and what for. Put it in the
+link attribute `detail`: a list of JSON strings, one per code site. Build each string with
+`encodeDetail()` from `src/system/access-detail.ts`; readers use `detailOf()`.
+
+| Key | Meaning |
+| --- | --- |
+| `file`, `line` | the site (required) |
+| `op` | `find`, `create`, `update`, `upsert` or `delete` |
+| `fields` | fields selected (reads) or written (writes) |
+| `where` | fields used in the filter |
+| `set` | written field to the value the code states; leave a field out when its value depends on the run |
+| `dynamic` | `true` when some fields are decided at run time (spread data, computed keys) |
+| `why` | the nearest comment in the source; never write one yourself |
+| `via` | the helpers the function went through to reach the site, outermost first |
+
+Links that merge keep the union of their sites, sorted. A function that reaches a helper can be credited
+with the helper's effects: emit the link from the function with `confidence: 'inferred'` and put the
+helper names in `via`. For an outbound `http` link credited the same way, use the link attribute
+`through` (the key `via` already holds the library name there). Calls a pack could not follow belong in
+the function node's `notFollowed` attribute (a list of names), so the page says so instead of guessing.
+
 ## The context (`ctx`)
 
 | Need | Use |
