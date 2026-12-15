@@ -6,10 +6,11 @@ import { type FSWatcher, realpathSync, watch as fsWatch } from 'node:fs';
 import * as path from 'node:path';
 import type { Model } from '../model/types.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
-import { type ProjectOptions, loadProject, scanSystem } from './project.js';
+import { type ProjectOptions, loadProject } from './project.js';
 import { CONFIG_FILE } from './runtime/config.js';
 import { SKIPPED_CODE_PREFIX, UNTRUSTED_CODE_PREFIX } from './runtime/load.js';
 import { createIgnore } from './runtime/util.js';
+import { type SystemScanner, inThreadScanner } from './threaded.js';
 import type { SystemModel } from './types.js';
 
 export interface SystemSessionOptions extends ProjectOptions {
@@ -18,6 +19,11 @@ export interface SystemSessionOptions extends ProjectOptions {
   log: (line: string) => void;
   /** A scan asked for with `announce` produced a different model. */
   onChange?: (files: string[]) => void;
+  /**
+   * What runs the scans. Default: this thread, which a server cannot answer from while a scan runs; a
+   * server gives it a thread of its own (src/system/threaded.ts). The session stops it when it is closed.
+   */
+  scanner?: SystemScanner;
 }
 
 /** Everything but the two volatile fields: equal fingerprints mean nothing changed. */
@@ -72,11 +78,9 @@ export class SystemSession {
       const project = loadProject(this.options);
       for (const w of project.warnings) log(`warning: ${w}`);
       // said once, and again when the list of skipped files changes
-      const system = await scanSystem(project, this.model, {
-        onProgress: (m) => {
-          if (m.startsWith(SKIPPED_CODE_PREFIX) && m !== this.skipped) log((this.skipped = m));
-          if (m.startsWith(UNTRUSTED_CODE_PREFIX) && m !== this.untrusted) log((this.untrusted = m));
-        },
+      const system = await (this.options.scanner ?? inThreadScanner).scan(project, this.model, (m) => {
+        if (m.startsWith(SKIPPED_CODE_PREFIX) && m !== this.skipped) log((this.skipped = m));
+        if (m.startsWith(UNTRUSTED_CODE_PREFIX) && m !== this.untrusted) log((this.untrusted = m));
       });
       const fingerprint = systemFingerprint(system);
       const changed = this.current !== undefined && fingerprint !== this.fingerprint;
@@ -89,6 +93,7 @@ export class SystemSession {
       await saveSystem(this.options.outDir, system).catch((err: unknown) => log(`could not save the System model: ${(err as Error).message}`));
       if (changed && announced) this.options.onChange?.(files);
     } catch (err) {
+      if (this.closed) return; // a scan stopped on purpose is not a failure
       log(`system scan failed: ${(err as Error).message}`);
     }
   }
@@ -103,8 +108,10 @@ export class SystemSession {
     return this.tail;
   }
 
+  /** Stops at once: a scan that is running is not waited for. */
   close(): Promise<void> {
     this.closed = true;
+    this.options.scanner?.dispose();
     return this.tail;
   }
 }
