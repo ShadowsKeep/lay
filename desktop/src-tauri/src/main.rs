@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod opening;
 mod screen;
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
@@ -35,6 +36,10 @@ use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOG_LINES: usize = 40;
 const RECENT_MAX: usize = 8;
+/// The longest the window waits for lay's page after lay says it is ready (a large project can keep lay busy for
+/// minutes), before lay is stopped and the start page says so.
+const OPEN_LIMIT: Duration = Duration::from_secs(300);
+const NOT_ANSWERING: &str = "lay is running but did not show its page within 5 minutes, so it was stopped. Open the project again, or add a settings file that limits what is scanned.";
 /// The most heap lay asks for, in MB (MAX_HEAP_MB in src/cli-main.ts).
 const MAX_HEAP_MB: u64 = 16384;
 /// Where Tauri serves the bundled start page. Not read from the window: asked straight after the window is
@@ -95,6 +100,8 @@ struct Inner {
     generation: u64,
     project: Option<Project>,
     port: Option<u16>,
+    /// lay is ready and the window is waiting for its page to answer (the start page shows a loader).
+    opening: bool,
     started: Option<Instant>,
     log: VecDeque<String>,
     error: Option<String>,
@@ -119,11 +126,21 @@ struct Status {
     error: Option<String>,
 }
 
+/// What the start page shows: "scanning" while lay reads the code, "opening" once lay is ready and its page is
+/// being waited for, "idle" when nothing is running or lay's own page is on screen.
+fn state_name(running: bool, opening: bool, showing: bool) -> &'static str {
+    match (running, showing, opening) {
+        (false, _, _) | (_, true, _) => "idle",
+        (true, false, true) => "opening",
+        (true, false, false) => "scanning",
+    }
+}
+
 #[tauri::command]
 fn status(shared: tauri::State<'_, Shared>) -> Status {
     let inner = shared.lock();
     Status {
-        state: if inner.server.is_some() && inner.port.is_none() { "scanning" } else { "idle" },
+        state: state_name(inner.server.is_some(), inner.opening, inner.port.is_some()),
         project: inner.project.clone(),
         seconds: inner.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
         log: inner.log.iter().cloned().collect(),
@@ -180,6 +197,7 @@ fn stop(inner: &mut Inner) {
     inner.generation += 1;
     inner.server = None;
     inner.port = None;
+    inner.opening = false;
     inner.started = None;
 }
 
@@ -456,18 +474,38 @@ fn keep(shared: &Shared, generation: u64, line: String) {
     inner.log.push_back(line);
 }
 
-/// lay is listening: move the window from the start page to lay's page.
+/// lay is ready. The window moves from the start page to lay's page once the server answers: lay can stay busy for a
+/// long while after it listens, and the start page (which says "opening") is a better place to wait than a page
+/// that does not load. Not before: a window sent to a server that is busy or has been stopped meanwhile ends on
+/// the browser's own "refused to connect" page.
 fn show(app: &AppHandle, shared: &Shared, generation: u64, url: Url) {
+    let Some(port) = url.port() else { return };
     {
         let mut inner = shared.lock();
         if inner.generation != generation {
             return;
         }
-        inner.port = url.port();
+        inner.opening = true;
     }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.navigate(url);
-    }
+    let (app, shared) = (app.clone(), shared.clone());
+    thread::spawn(move || {
+        let outcome = opening::wait_for_answer(port, OPEN_LIMIT, || shared.lock().generation == generation);
+        let mut inner = shared.lock();
+        if inner.generation != generation {
+            return; // stopped, replaced or ended meanwhile: whoever did that looks after the window
+        }
+        if outcome != opening::Wait::Answered {
+            stop(&mut inner);
+            inner.error = Some(NOT_ANSWERING.to_string());
+            return;
+        }
+        inner.opening = false;
+        inner.port = Some(port);
+        drop(inner);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.navigate(url);
+        }
+    });
 }
 
 /// lay stopped on its own. Go back to the start page and say why.
@@ -844,6 +882,18 @@ mod tests {
             assert!(same_folder("/home/a/App", "/home/a/App"));
             assert!(!same_folder("/home/a/App", "/home/a/app"));
         }
+    }
+
+    #[test]
+    fn the_start_page_is_told_what_lay_is_doing() {
+        assert_eq!(state_name(false, false, false), "idle");
+        assert_eq!(state_name(true, false, false), "scanning");
+        // lay is ready but its page is not shown yet: the start page stays, with its loader
+        assert_eq!(state_name(true, true, false), "opening");
+        // lay's own page is on screen
+        assert_eq!(state_name(true, false, true), "idle");
+        // nothing running, nothing to wait for
+        assert_eq!(state_name(false, true, false), "idle");
     }
 
     #[test]

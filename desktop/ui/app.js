@@ -314,17 +314,31 @@ function stageOf(log) {
   return stage;
 }
 
+// While "opening", lay is ready and the window waits for its page. The window stays here until the page answers:
+// sent there earlier it keeps showing this screen as if nothing happened, and the browser's own error page
+// takes its place if the project is opened again meanwhile.
+const HINTS = {
+  scanning: 'A large folder can take many minutes. A settings file that limits what is scanned is much faster.',
+  opening: 'lay is ready and is getting its page ready. A large project can take a minute or more.',
+};
+const TITLES = { scanning: 'Scanning', opening: 'Opening the map' };
+
 async function refresh() {
   const status = await invoke('status');
   const was = scanning;
-  scanning = status.state === 'scanning';
+  const opening = status.state === 'opening';
+  scanning = status.state === 'scanning' || opening;
   $('scanning').hidden = !scanning;
   document.querySelector('nav').inert = scanning;
   if (scanning) {
+    const phase = opening ? 'opening' : 'scanning';
+    $('scanning-title').textContent = TITLES[phase];
+    if ($('scanning-status').textContent !== TITLES[phase]) $('scanning-status').textContent = TITLES[phase];
+    $('scanning-hint').textContent = HINTS[phase];
     $('scanning-folder').textContent = status.project?.folder ?? '';
     $('elapsed').textContent = `${status.seconds} s`;
     $('log').textContent = status.log.slice(-12).join('\n');
-    const now = stageOf(status.log);
+    const now = opening ? STAGE_LINES.length : stageOf(status.log);
     [...$('stages').children].forEach((item, index) => {
       item.className = index < now ? 'done' : index === now ? 'now' : '';
     });

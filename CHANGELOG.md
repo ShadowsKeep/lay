@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Desktop app: after a project is opened the window waits on the start page, which now says "Opening the map" and shows a loader, until lay's page answers. Before, it went to the page at once; on a large project lay can stay busy for a minute after it is ready, the old screen looked idle, and opening the project again meanwhile ended on the browser's "refused to connect" page. If lay's page has not answered after 5 minutes, lay is stopped and the start page says so.
+
 ## 0.2.0 (2026-12-15)
 
 - Functions page in the System view: search for a function, app, object or field and see what it changes field by field, which other functions that wakes or reads, what it sends out and what it relies on. Where the code does not say, the page says so instead of guessing.
