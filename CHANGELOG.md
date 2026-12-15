@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-12-15)
+
+- Functions page in the System view: search for a function, app, object or field and see what it changes field by field, which other functions that wakes or reads, what it sends out and what it relies on. Where the code does not say, the page says so instead of guessing.
+- Object field table: for each field of an object, which functions write it, read it, select on it and are woken by it.
+- Crons page: every scheduled function with its schedule in plain words and the pattern as written.
+- Twenty functions now include what the helpers they call read and write, marked as inferred, and name the calls that could not be followed.
+- Pack authors: `reads` and `writes` links carry per-site detail (see `docs/PACKS.md`).
+
 ## 0.1.1 (2026-12-15)
 
 - A project you opened before shows its saved map at once while the files are read again; the page says "updating" until that is done.
