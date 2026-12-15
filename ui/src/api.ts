@@ -96,6 +96,8 @@ export interface EdgeFilter {
   kinds?: readonly RelationKind[];
   externals?: boolean;
   hideTests?: boolean;
+  /** The Map's limit on drawn parts (0 = none): the edge is lifted onto the same parts the Map drew. */
+  maxNodes?: number;
   /**
    * The Map's expanded set. When given (even empty) it is always sent, so the server lifts
    * relations onto exactly the frontier that drew the edge (`total` matches the edge weight).
@@ -107,7 +109,7 @@ export interface EdgeFilter {
 
 /** GET /api/edge path. `expanded` is sent even when empty: its presence selects exact-frontier mode. */
 export function edgePath(from: EntityId, to: EntityId, f: EdgeFilter): string {
-  let q = qs({ from, to, kinds: f.kinds, externals: f.externals, hideTests: f.hideTests });
+  let q = qs({ from, to, kinds: f.kinds, externals: f.externals, hideTests: f.hideTests, maxNodes: f.maxNodes });
   if (f.expanded) {
     const v = `expanded=${encodeURIComponent(f.expanded.join(','))}`;
     q = q ? `${q}&${v}` : `?${v}`;

@@ -760,7 +760,7 @@ function viaOf(r: Relation, maxEvidence: number): { relationId: string; kind: Re
 // meta / tree
 // ---------------------------------------------------------------------------------------------
 
-export function meta(ix: ModelIndex, extra: { revision: number; watching: boolean; hasDiff: boolean }): MetaResponse {
+export function meta(ix: ModelIndex, extra: { revision: number; watching: boolean; hasDiff: boolean; refreshing?: boolean; refreshFailed?: string }): MetaResponse {
   const m = ix.model;
   const entityCounts = new Map<EntityKind, number>();
   for (const k of KIND_ORDER) entityCounts.set(k, ix.ofKind(k).length);
@@ -776,6 +776,8 @@ export function meta(ix: ModelIndex, extra: { revision: number; watching: boolea
     revision: extra.revision,
     watching: extra.watching,
     hasDiff: extra.hasDiff,
+    refreshing: extra.refreshing ?? false,
+    ...(extra.refreshFailed ? { refreshFailed: extra.refreshFailed } : {}),
     counts,
     relationCounts: kindCounts(RELATION_KINDS, relCounts) as MetaResponse['relationCounts'],
     diagnostics: m.diagnostics ?? [],
@@ -1006,10 +1008,22 @@ interface Frontier {
   visible: Map<EntityId, AggregateNode>;
   /** Nearest visible ancestor-or-self of an entity (externals: themselves when enabled), or null. */
   liftEnd: (id: EntityId) => EntityId | null;
+  /** Children left out because of `maxNodes`, and how many each container lost. */
+  dropped: Set<EntityId>;
+  /** The limit as a number: Infinity when there is none. */
+  max: number;
 }
 
+/** The limit of a request as a number: unset, 0 or anything that is not a positive number means no limit. */
+function nodeLimit(maxNodes: number | undefined): number {
+  return typeof maxNodes === 'number' && maxNodes > 0 && Number.isFinite(maxNodes) ? Math.floor(maxNodes) : Infinity;
+}
+
+/** Packages always shown when a limit is on, however full the map is. */
+const MIN_EXTERNALS = 20;
+
 /** The Map's visible frontier for a request plus the lifting function (shared by aggregate and edgeDetail). */
-function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: EntityId[]; externals?: boolean; hideTests?: boolean }): Frontier {
+function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: EntityId[]; externals?: boolean; hideTests?: boolean; maxNodes?: number }): Frontier {
   const rootId = req?.root || PROJECT_ID;
   ix.require(rootId);
   const externals = !!req?.externals;
@@ -1018,11 +1032,44 @@ function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: Entity
   const hidden = (e: Entity): boolean => hideTests && ix.isTest(e.id);
   const visibleKids = (id: EntityId): Entity[] => ix.childrenRaw(id).filter((c) => !hidden(c));
 
+  // 0. With a limit, choose what is drawn level by level, so the parts near the top always come first; inside a
+  //    container the ones with broken links come before the rest. Without a limit everything is drawn.
+  const max = nodeLimit(req?.maxNodes);
+  const dropped = new Set<EntityId>();
+  const lost = new Map<EntityId, number>();
+  const drawn = new Map<EntityId, Set<EntityId>>();
+  if (max !== Infinity) {
+    let used = 0;
+    for (let level: EntityId[] = [rootId]; level.length > 0; ) {
+      const next: EntityId[] = [];
+      for (const parentId of level) {
+        const kids = visibleKids(parentId);
+        let take = kids;
+        if (used + kids.length > max) {
+          const room = Math.max(0, max - used);
+          const ranked = kids
+            .map((c, i) => ({ c, i, broken: badgeCounts(ix.issueCounts(c.id, { excludeTests: hideTests })) ? 0 : 1 }))
+            .sort((a, b) => a.broken - b.broken || a.i - b.i)
+            .slice(0, room);
+          const keep = new Set(ranked.map((r) => r.c.id));
+          take = kids.filter((c) => keep.has(c.id));
+          for (const c of kids) if (!keep.has(c.id)) dropped.add(c.id);
+          if (take.length < kids.length) lost.set(parentId, kids.length - take.length);
+        }
+        used += take.length;
+        drawn.set(parentId, new Set(take.map((c) => c.id)));
+        for (const c of take) if (expandedSet.has(c.id) && visibleKids(c.id).length > 0) next.push(c.id);
+      }
+      level = next;
+    }
+  }
+  const drawnKids = (id: EntityId): Entity[] => (max === Infinity ? visibleKids(id) : visibleKids(id).filter((c) => drawn.get(id)?.has(c.id)));
+
   // 1. Visible frontier, depth-first in tree order (containers before their children).
   const nodes: AggregateNode[] = [];
   const visible = new Map<EntityId, AggregateNode>();
   const addChildren = (parentId: EntityId, container: EntityId | undefined): void => {
-    for (const c of visibleKids(parentId)) {
+    for (const c of drawnKids(parentId)) {
       const kids = visibleKids(c.id);
       const expanded = kids.length > 0 && expandedSet.has(c.id);
       const s = ix.stats(c.id, { excludeTests: hideTests });
@@ -1041,6 +1088,8 @@ function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: Entity
       if (container !== undefined) node.container = container;
       const badge = badgeCounts(ix.issueCounts(c.id, { excludeTests: hideTests }));
       if (badge) node.issues = badge;
+      const left = lost.get(c.id);
+      if (left) node.hiddenChildren = left;
       nodes.push(node);
       visible.set(c.id, node);
       if (expanded) addChildren(c.id, c.id);
@@ -1059,6 +1108,7 @@ function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: Entity
     let result: EntityId | null = null;
     const seen = new Set<EntityId>();
     while (cur !== undefined) {
+      if (dropped.has(cur)) break; // not drawn: neither is anything inside it, and nothing stands in for it
       if (visible.has(cur)) {
         result = cur;
         break;
@@ -1083,11 +1133,11 @@ function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: Entity
     if (hideTests && ix.isTest(id)) return null;
     return rep(id);
   };
-  return { rootId, nodes, visible, liftEnd };
+  return { rootId, nodes, visible, liftEnd, dropped, max };
 }
 
 export function aggregate(ix: ModelIndex, req: AggregateRequest): AggregateGraph {
-  const { rootId, nodes, visible, liftEnd } = buildFrontier(ix, req);
+  const { rootId, nodes, visible, liftEnd, dropped, max } = buildFrontier(ix, req);
   const kinds = new Set<RelationKind>(req?.kinds && req.kinds.length ? req.kinds : DEFAULT_AGGREGATE_KINDS);
 
   interface Acc {
@@ -1113,6 +1163,20 @@ export function aggregate(ix: ModelIndex, req: AggregateRequest): AggregateGraph
     x.evidenceCount += r.evidence.length;
     if (!visible.has(a)) extUsed.add(a);
     if (!visible.has(b)) extUsed.add(b);
+  }
+
+  // 2b. With a limit, only the most used packages are drawn (at least MIN_EXTERNALS); links to the rest go too.
+  let hiddenExternals = 0;
+  const room = Math.max(MIN_EXTERNALS, max - nodes.length);
+  if (max !== Infinity && extUsed.size > room) {
+    const use = new Map<EntityId, number>();
+    for (const x of acc.values()) for (const end of [x.from, x.to]) if (extUsed.has(end)) use.set(end, (use.get(end) ?? 0) + x.weight);
+    const keep = new Set([...extUsed].sort((a, b) => (use.get(b) ?? 0) - (use.get(a) ?? 0) || compareStrings(a, b)).slice(0, room));
+    for (const [key, x] of acc) {
+      if ((extUsed.has(x.from) && !keep.has(x.from)) || (extUsed.has(x.to) && !keep.has(x.to))) acc.delete(key);
+    }
+    hiddenExternals = extUsed.size - keep.size;
+    for (const id of [...extUsed]) if (!keep.has(id)) extUsed.delete(id);
   }
 
   // 3. Externals as a synthetic top-level container.
@@ -1169,7 +1233,8 @@ export function aggregate(ix: ModelIndex, req: AggregateRequest): AggregateGraph
     visible.get(ed.from)!.degreeOut++;
     visible.get(ed.to)!.degreeIn++;
   }
-  return { root: rootId, nodes, edges };
+  const hidden = dropped.size + hiddenExternals;
+  return { root: rootId, nodes, edges, ...(hidden > 0 ? { hidden } : {}) };
 }
 
 /** Subtree (incl. self) of an endpoint; the externals group stands for every external. */
@@ -1203,7 +1268,7 @@ export function edgeDetail(
   let accept: (r: Relation) => boolean;
   if (req?.expanded !== undefined) {
     const isExtSide = (id: EntityId): boolean => id === EXTERNALS_GROUP_ID || ix.get(id)?.kind === 'external';
-    const frontier = buildFrontier(ix, { root: req.root, expanded: req.expanded, hideTests, externals: !!req.externals || isExtSide(from) || isExtSide(to) });
+    const frontier = buildFrontier(ix, { root: req.root, expanded: req.expanded, hideTests, externals: !!req.externals || isExtSide(from) || isExtSide(to), maxNodes: req.maxNodes });
     const matches = (lifted: EntityId | null, target: EntityId): boolean =>
       target === EXTERNALS_GROUP_ID && !ix.has(target) ? lifted !== null && ix.get(lifted)?.kind === 'external' : lifted === target;
     accept = (r) => matches(frontier.liftEnd(r.from), from) && matches(frontier.liftEnd(r.to), to);

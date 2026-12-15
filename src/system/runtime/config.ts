@@ -53,7 +53,7 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
 
   const config: LayConfig = {};
   const base = path.dirname(file);
-  for (const key of ['include', 'packInclude', 'packs', 'disable', 'exclude'] as const) {
+  for (const key of ['include', 'packInclude', 'packs', 'disable', 'exclude', 'ignorePackages'] as const) {
     if (raw[key] === undefined) continue;
     const list = stringArray(raw[key]);
     if (!list) {
@@ -61,6 +61,10 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
       continue;
     }
     config[key] = key === 'packs' ? list.map((p) => absPosix(path.resolve(base, p))) : list;
+  }
+  if (raw.maxFiles !== undefined) {
+    if (typeof raw.maxFiles === 'number' && Number.isInteger(raw.maxFiles) && raw.maxFiles >= 0) config.maxFiles = raw.maxFiles;
+    else warnings.push(`${label}: ignoring "maxFiles" (expected a whole number, 0 for no limit)`);
   }
   if (raw.declarativePacks !== undefined) {
     if (Array.isArray(raw.declarativePacks)) {

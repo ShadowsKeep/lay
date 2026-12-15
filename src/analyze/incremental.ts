@@ -59,7 +59,20 @@ export interface AnalyzeOptions {
    * directory gets its own program discovery (multi-repo); nothing outside becomes part of the model.
    */
   include?: string[];
+  /**
+   * Package names or patterns (`@scope/*`, `*`) whose issues are never marked as broken, from lay.config.json
+   * "ignorePackages": see ./ignore-packages.ts.
+   */
+  ignorePackages?: string[];
+  /**
+   * The most source files one scan reads (lay.config.json "maxFiles"); a project with more is refused with a
+   * message that says how to narrow it, instead of drawing a map of part of it. 0 = no limit. Default 50,000.
+   */
+  maxFiles?: number;
 }
+
+/** The default of AnalyzeOptions.maxFiles: far above an ordinary project, below what would exhaust a computer. */
+export const DEFAULT_MAX_FILES = 50_000;
 
 /** Tool version recorded in models (src/version.ts). */
 export const ANALYZER_TOOL_VERSION = VERSION;
@@ -131,6 +144,19 @@ export class IncrementalAnalyzer {
     this.excludes = normalizeExcludes(options.exclude);
     this.mode = options.typecheck ?? 'auto';
     this.scope = createScope(options.include);
+  }
+
+  /** Refuse a project with more source files than the limit, before the compiler reads any of them. */
+  private checkFileLimit(discovery: Discovery): void {
+    const max = this.options.maxFiles ?? DEFAULT_MAX_FILES;
+    if (!(max > 0)) return;
+    const files = new Set<string>();
+    for (const spec of discovery.specs) for (const f of spec.rootNames) files.add(relKey(f));
+    if (files.size <= max) return;
+    throw new Error(
+      `This project has ${files.size.toLocaleString('en-US')} source files, more than the ${max.toLocaleString('en-US')} lay reads at once. ` +
+        `Narrow what is scanned with "include" or "exclude" in lay.config.json, or raise the limit with "maxFiles" there (0 for no limit).`,
+    );
   }
 
   private progress(message: string): void {
@@ -228,6 +254,7 @@ export class IncrementalAnalyzer {
   /** Discover + build programs, ownership, package/workspace indexes and the typecheck decision. */
   private prepare(old?: BuiltProgram[]): RunContext {
     const discovery = discoverPrograms(this.rootAbs, this.options.tsconfig, this.excludes, this.scope);
+    this.checkFileLimit(discovery);
     if (!this.model) this.progress(`building ${discovery.specs.length} program(s): ${discovery.specs.map((s) => s.key).join(', ')}`);
     // Apps found in sub folders are type-checked with 'on' only (see typecheckEligible).
     if (this.mode !== 'on') for (const spec of discovery.specs) spec.shareGlobalTypes = spec.nestedDir !== undefined;
@@ -405,6 +432,7 @@ export class IncrementalAnalyzer {
       globalDiagnostics: this.globalDiagnostics(ctx),
       typecheck: typecheckInfo(ctx.decision, files),
       dependenciesInstalled: ctx.depsInstalled,
+      ...(this.options.ignorePackages?.length ? { ignorePackages: this.options.ignorePackages } : {}),
     });
   }
 

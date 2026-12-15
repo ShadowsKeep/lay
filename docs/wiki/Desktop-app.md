@@ -30,3 +30,10 @@ If the app does not find Node, set `LAY_NODE` to the full path of `node`.
 4. **Packs** imports and exports kits: see [Packs and kits](Packs-and-kits).
 5. **Connect AI** shows the line that connects your AI tool: see [AI access](AI-access). On Linux this needs
    the `.deb`: an AppImage moves each time it runs.
+6. **Project, Open in browser** shows the same map in your own browser, at `http://lay.localhost:<port>/`.
+   Browsers know `.localhost` names without any set-up. The port is 4777, or the next free one.
+
+A project you opened before shows its saved map at once while the files are read again; the page says
+"updating" until that is done. To keep a big project from slowing the computer, lay runs below normal
+priority and stops when it would use too much memory: see
+[lay.config.json](https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md#layconfigjson).

@@ -4,6 +4,7 @@
  */
 import type { Diagnostic, Entity, EntityId, Issue, Model, Relation, TypecheckInfo } from '../model/types.js';
 import { MODEL_VERSION, compareIssues, compareStrings } from '../model/types.js';
+import { compilePackageIgnore, packageOfIssue } from './ignore-packages.js';
 import { canonicalIssue } from './issues.js';
 import { PackageIndex, entryFiles, routeOf } from './routes.js';
 import { basename, dirname, sortedUnique } from './util.js';
@@ -47,6 +48,8 @@ export interface AssembleInput {
   globalDiagnostics: Diagnostic[];
   typecheck: TypecheckInfo;
   dependenciesInstalled: boolean;
+  /** lay.config.json "ignorePackages": issues about these packages are left out. */
+  ignorePackages?: string[];
   generatedAt?: string;
 }
 
@@ -216,14 +219,31 @@ export function assembleModel(input: AssembleInput): Model {
   }
 
   // Issues: `scope` always exists (file or own symbol); keep `related` only when it names an entity.
+  // Packages listed in "ignorePackages" are never marked as broken; the model says how many were left out.
+  const ignored = compilePackageIgnore(input.ignorePackages);
+  const byId = ignored ? new Map(entities.map((e) => [e.id, e] as const)) : undefined;
+  let leftOut = 0;
   const finalIssues = issues
     .filter((i) => ids.has(i.scope))
+    .filter((i) => {
+      const pkg = ignored && byId ? packageOfIssue(i, byId) : undefined;
+      if (pkg === undefined || !ignored?.(pkg)) return true;
+      leftOut++;
+      return false;
+    })
     .map((i) => {
       if (i.related === undefined || ids.has(i.related)) return canonicalIssue(i);
       const { related: _dropped, ...rest } = i;
       return canonicalIssue(rest as Issue);
     })
     .sort(compareIssues);
+
+  if (leftOut > 0) {
+    diagnostics.push({
+      level: 'info',
+      message: `${leftOut} issue${leftOut === 1 ? '' : 's'} about packages ${leftOut === 1 ? 'is' : 'are'} left out because of "ignorePackages" in lay.config.json`,
+    });
+  }
 
   const typecheck: TypecheckInfo = { enabled: input.typecheck.enabled };
   if (input.typecheck.reason !== undefined) typecheck.reason = input.typecheck.reason;

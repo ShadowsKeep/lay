@@ -34,6 +34,10 @@ export const RELATION_KINDS: readonly RelationKind[] = [
 ];
 
 /** Default kinds lifted by the Map (matches AggregateRequest default: everything but exports). */
+/** The most parts the Map draws at once at first; "show more" raises it by MAP_LIMIT_STEP, "show all" removes it. */
+export const DEFAULT_MAP_LIMIT = 250;
+export const MAP_LIMIT_STEP = 250;
+
 export const DEFAULT_MAP_KINDS: readonly RelationKind[] = [
   'imports',
   'calls',

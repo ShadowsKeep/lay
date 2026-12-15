@@ -46,6 +46,8 @@ import type {
   TableSortKey,
 } from './model/api.js';
 import type { AnalyzeOptions } from './analyze/index.js';
+import { ThreadedAnalyzer } from './analyze/threaded.js';
+import { lowerPriority, memoryCeilingMb } from './guards.js';
 import { type GitAnalyzeOptions, diffModels } from './diff/index.js';
 import type { LiveCliDeps, LiveCliIO, LiveHandler, LiveListener } from './live/types.js';
 import { LIVE_USAGE } from './live/usage.js';
@@ -134,6 +136,20 @@ function parseTypecheck(v: string | undefined): TypecheckMode | undefined {
   if (v === undefined) return undefined;
   if (!(TYPECHECK_MODES as readonly string[]).includes(v)) throw new CliError(`--typecheck must be auto, on or off (got "${v}")`);
   return v as TypecheckMode;
+}
+
+/**
+ * The incremental analyzer for `serve --watch`. The real one runs on its own thread, so the server keeps
+ * answering while the code is read (it shows the saved scan meanwhile). Where the thread's file is not
+ * there (running from source, tests) or a test supplies its own analyzer, it runs in this thread.
+ */
+function openIncremental(mod: AnalyzerLike, options: AnalyzeOptionsV2, real: boolean): IncrementalLike {
+  const here = new mod.IncrementalAnalyzer(options);
+  const entry = new URL('./analyze/worker.js', import.meta.url);
+  if (!real || !existsSync(fileURLToPath(entry))) return here;
+  const constrained = (process as { constrainedMemory?: () => number }).constrainedMemory?.();
+  const memoryLimitMb = memoryCeilingMb({ env: process.env, totalMemBytes: os.totalmem(), ...(constrained ? { constrainedMemBytes: constrained } : {}) });
+  return new ThreadedAnalyzer(options, here, { entry, memoryLimitMb });
 }
 
 async function loadAnalyzer(): Promise<AnalyzerModule> {
@@ -948,7 +964,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
   let backgroundInit = false;
   if (o.watch) {
     const mod = await getAnalyzer();
-    incremental = new mod.IncrementalAnalyzer(analyzeOpts);
+    incremental = openIncremental(mod, analyzeOpts, o.analyzer === undefined);
     if (!model) {
       if (!mismatched) log(o.rescan ? `scanning ${o.root}` : `no model at ${modelPath(o.outDir)}; scanning ${o.root}`);
       const t0 = performance.now();
@@ -1002,8 +1018,15 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
   const ownLive = o.live ? undefined : await openWorkbenchLive(o, () => system.get());
   const live = o.live ?? ownLive?.handler;
 
+  /** A scan saved earlier is being served while the files are read again (watch mode only). */
+  let refreshing = backgroundInit;
+  /** Why the background read failed; the page says so next to the saved scan it keeps showing. */
+  let refreshFailed: string | undefined;
+
   const server = await startServer({
     ...(live ? { live } : {}),
+    refreshing: () => refreshing,
+    refreshFailed: () => refreshFailed,
     getSystem: () => system.get(),
     port: o.port ?? DEFAULT_PORT,
     host: o.host ?? DEFAULT_HOST,
@@ -1041,6 +1064,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       const t0 = performance.now();
       try {
         const fresh = await inc.init();
+        refreshing = false;
         if (stopped) return;
         const changed = changedFilesBetween(stale, fresh);
         if (changed.length > 0 || factsKey(stale) !== factsKey(fresh)) {
@@ -1050,10 +1074,14 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
           current = fresh;
           index = new ModelIndex(fresh, { rules });
           rediff();
+          server.notify({ revision, changedFiles: [], generatedAt: fresh.generatedAt }); // the page drops its "updating" note
           log(`[${clock()}] initial analysis: saved model is current · ${formatMs(performance.now() - t0)}`);
         }
         await saveScan(o.outDir, fresh, wanted).catch((err: unknown) => log(`could not save ${modelPath(o.outDir)}: ${errorMessage(err)}`));
       } catch (err) {
+        refreshing = false;
+        refreshFailed = errorMessage(err);
+        if (!stopped) server.notify({ revision, changedFiles: [], generatedAt: current.generatedAt });
         log(`initial analysis failed: ${errorMessage(err)} (serving the saved model; live updates may not work)`);
         throw err;
       }
@@ -2409,6 +2437,7 @@ function respawnWithHeap(plan: HeapRespawnPlan): Promise<boolean> {
 // ---------------------------------------------------------------------------------------------
 
 function runMainProcess(): void {
+  lowerPriority({ env: process.env }); // reading the code must not make the rest of the computer slow
   process.stdout.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EPIPE') process.exit(0);
   });

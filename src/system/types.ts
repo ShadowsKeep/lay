@@ -410,6 +410,17 @@ export interface LayConfig {
    * relative to the scan root; "packs" paths are relative to the config file's directory.
    */
   include?: string[];
+  /**
+   * Packages that are never marked as broken: npm package names or patterns ("react", "@scope/*", "*" for all),
+   * which also cover the project's own workspace packages. Issues about them (undeclared dependency, workspace
+   * package without such an entry, missing export) are left out of the scan.
+   */
+  ignorePackages?: string[];
+  /**
+   * The most source files one scan reads; a project with more is refused with a message that says how to narrow it.
+   * Default 50,000; 0 = no limit.
+   */
+  maxFiles?: number;
   /** Extra root-relative dirs/globs packs may READ (ctx.glob/readText) beyond include, e.g. deploy/ or a server's source. */
   packInclude?: string[];
   /** Extra local pack modules or declarative pack JSON files. */

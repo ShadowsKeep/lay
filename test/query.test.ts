@@ -121,6 +121,11 @@ describe('ModelIndex', () => {
 });
 
 describe('meta', () => {
+  it('says whether the served scan is still being read again, and not by default', () => {
+    expect(meta(ix, { revision: 0, watching: true, hasDiff: false, refreshing: true }).refreshing).toBe(true);
+    expect(meta(ix, { revision: 0, watching: true, hasDiff: false }).refreshing).toBe(false);
+  });
+
   it('reports counts, relation counts and passthrough fields', () => {
     const m = meta(ix, { revision: 7, watching: true, hasDiff: false });
     expect(m).toMatchObject({

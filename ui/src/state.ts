@@ -7,7 +7,7 @@ import type { MetaResponse, TableSortKey } from '../../src/model/api';
 import type { EntityId, IssueKind, IssueSeverity, RelationKind } from '../../src/model/types';
 import { decodeHash, encodeHash, normalizeKinds, selectionEquals, type Selection, type Tab } from './hash';
 import { DEFAULT_SEVERITIES, SEVERITIES } from './issues';
-import { DEFAULT_FLOW_KINDS, DEFAULT_MAP_KINDS } from './util';
+import { DEFAULT_FLOW_KINDS, DEFAULT_MAP_KINDS, DEFAULT_MAP_LIMIT } from './util';
 
 export type { Selection, Tab } from './hash';
 
@@ -60,6 +60,8 @@ export interface AppState {
   mapKinds: RelationKind[];
   externals: boolean;
   hideTests: boolean;
+  /** Map: the most parts drawn at once, to keep a big project quick (0 = all; the Map offers "show more"). */
+  mapLimit: number;
   /** Map: dim nodes without error/warn issues. */
   mapIssuesOnly: boolean;
   /** Root of the last aggregate graph the Map drew (sent to /api/edge with the expanded set). */
@@ -141,6 +143,7 @@ function initialState(): AppState {
     mapKinds: fromHash.kinds ?? [...DEFAULT_MAP_KINDS],
     externals: fromHash.externals ?? false,
     hideTests: fromHash.hideTests ?? false,
+    mapLimit: DEFAULT_MAP_LIMIT,
     mapIssuesOnly: fromHash.issuesOnly ?? false,
     mapRoot: null,
     diffOverlay: false,
