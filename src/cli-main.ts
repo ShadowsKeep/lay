@@ -75,6 +75,7 @@ import { type Project, type ProjectOptions, loadProject, scanSystem } from './sy
 import { CONFIG_FILE } from './system/runtime/config.js';
 import { type ScanScope, scanAge, scanLimits, scanMismatch, scanScopeOf, withScanScope } from './system/scan-scope.js';
 import { type InputWatcher, SystemSession, watchPackInputs } from './system/session.js';
+import { type SystemScanner, ThreadedScanner } from './system/threaded.js';
 import type { SystemModel } from './system/types.js';
 import { SYSTEM_USAGE } from './system/usage.js';
 import { VERSION } from './version.js';
@@ -147,9 +148,24 @@ function openIncremental(mod: AnalyzerLike, options: AnalyzeOptionsV2, real: boo
   const here = new mod.IncrementalAnalyzer(options);
   const entry = new URL('./analyze/worker.js', import.meta.url);
   if (!real || !existsSync(fileURLToPath(entry))) return here;
+  return new ThreadedAnalyzer(options, here, { entry, memoryLimitMb: memoryLimitMb() });
+}
+
+/** The most memory, in MB, lay may use while it reads the code (src/guards.ts). */
+function memoryLimitMb(): number {
   const constrained = (process as { constrainedMemory?: () => number }).constrainedMemory?.();
-  const memoryLimitMb = memoryCeilingMb({ env: process.env, totalMemBytes: os.totalmem(), ...(constrained ? { constrainedMemBytes: constrained } : {}) });
-  return new ThreadedAnalyzer(options, here, { entry, memoryLimitMb });
+  return memoryCeilingMb({ env: process.env, totalMemBytes: os.totalmem(), ...(constrained ? { constrainedMemBytes: constrained } : {}) });
+}
+
+/**
+ * The System scan for `serve`: on its own thread, so the server keeps answering while thousands of files are
+ * read (a scan in the server's thread held the first page back for tens of seconds). Undefined where the thread's
+ * file is not there (running from source, tests): the scan then runs in this thread.
+ */
+function openSystemScanner(): SystemScanner | undefined {
+  const entry = new URL('./system/worker.js', import.meta.url);
+  if (!existsSync(fileURLToPath(entry))) return undefined;
+  return new ThreadedScanner({ entry, memoryLimitMb: memoryLimitMb() });
 }
 
 async function loadAnalyzer(): Promise<AnalyzerModule> {
@@ -882,6 +898,8 @@ export interface ServeOptions {
   debounceMs?: number;
   /** Test hook: analyzer module override (structurally what src/analyze/index.ts exports). */
   analyzer?: AnalyzerLike;
+  /** Test hook: what runs the System scans (default: a thread of their own, or this one where there is none). */
+  systemScanner?: SystemScanner;
 }
 
 /** The incremental analyzer surface serve/watch uses. */
@@ -1002,9 +1020,12 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
   }
 
   // The System model: recomputed after model changes; /api/system waits for a scan in progress.
+  // a test's own analyzer means the thread's file is not wanted either
+  const scanner = o.systemScanner ?? (o.analyzer === undefined ? openSystemScanner() : undefined);
   const system = new SystemSession({
     ...projectOptions,
     outDir: o.outDir,
+    ...(scanner ? { scanner } : {}),
     log: (line) => log(`  ${line}`),
     onChange: (files) => {
       revision++;
