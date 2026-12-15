@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-15)
 
 - Desktop app: after a project is opened the window waits on the start page, which now says "Opening the map" and shows a loader, until lay's page answers. Before, it went to the page at once; on a large project lay can stay busy for a minute after it is ready, the old screen looked idle, and opening the project again meanwhile ended on the browser's "refused to connect" page. If lay's page has not answered after 5 minutes, lay is stopped and the start page says so.
-
 - Opening a large project: after lay says it is ready, its page now answers in under a second. The System scan used to run in the same thread as the page and held it back for tens of seconds on a project of thousands of files; it now runs on a thread of its own, and the System part of the page fills in when it is done.
 
 ## 0.2.0 (2026-12-15)
