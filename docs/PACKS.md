@@ -328,12 +328,35 @@ All fields are optional. Comments and trailing commas are allowed.
   "packs": ["./tools/lay-packs"],     // relative to this file
   "declarativePacks": [],
   "disable": ["compose"],
-  "packOptions": { "node-cron": {} }
+  "packOptions": { "node-cron": {} },
+  "ignorePackages": ["react", "@acme/*"], // never marked as broken; "*" means every package
+  "maxFiles": 50000                       // the most source files one scan reads; 0 = no limit
 }
 ```
 
 `include`, `packInclude` and `exclude` are relative to the scan root, even when the file lives
 elsewhere (`loadConfig(root, configPath)`).
+
+### Packages that are never marked as broken
+
+`ignorePackages` lists npm package names and your own workspace packages. A name may use `*`
+(`@acme/*`, `lodash.*`), and `"*"` alone means every package. Issues about a listed package are left
+out of the scan: an import of a package that `package.json` does not declare, an import of a workspace
+package that has no such entry, and a name the package should export but does not. The package stays on
+the map and keeps its links. A broken relative or alias import, and type errors, are your own code and
+stay. The scan says how many issues it left out. Changing the list makes the next scan run in full.
+
+### Guards against overloading the computer
+
+- **Memory.** While lay reads the code, it watches its own memory. It stops, and says what to do, when it
+  uses more than half of the computer's memory (at least 1.5 GB). Set `LAY_MAX_MEMORY_MB` to choose your own
+  ceiling (256 or more). The map that was saved earlier stays on screen.
+- **Priority.** lay runs below normal priority, so other programs stay quick. Set `LAY_PRIORITY=normal` to
+  turn this off.
+- **Files.** A scan of more than `maxFiles` source files (default 50,000) is refused, with a message that
+  says to narrow it with `include` / `exclude`. Set `"maxFiles": 0` for no limit.
+- **Map size.** The window draws at most 250 parts at first, parts with broken links first, and says how
+  many it left out. "show 250 more" and "show all" draw more.
 
 ## The builtin compose pack
 

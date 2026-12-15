@@ -13,18 +13,23 @@ export interface ScanScope {
   exclude: string[];
   /** --tsconfig, absolute; null when lay found the tsconfig files itself. */
   tsconfig: string | null;
+  /** "ignorePackages": only present when some are listed, so that earlier scans stay current. */
+  ignorePackages?: string[];
 }
 
 type Recorded = Model & { scanScope?: ScanScope };
 
 const sorted = (list: readonly string[]): string[] => [...new Set(list)].sort();
 
-export function scanScopeOf(scope: { include?: string[]; exclude?: string[] }, tsconfig?: string): ScanScope {
-  return {
+export function scanScopeOf(scope: { include?: string[]; exclude?: string[]; ignorePackages?: string[] }, tsconfig?: string): ScanScope {
+  const out: ScanScope = {
     include: sorted(createScope(scope.include)?.patterns ?? []),
     exclude: sorted(normalizeExcludes(scope.exclude)),
     tsconfig: tsconfig ? pathKey(absPosix(tsconfig)) : null,
   };
+  const ignored = sorted((scope.ignorePackages ?? []).map((p) => p.trim()).filter((p) => p !== ''));
+  if (ignored.length) out.ignorePackages = ignored;
+  return out;
 }
 
 /** The model as it is saved. */
@@ -54,7 +59,8 @@ export function scanMismatch(model: Model, root: string, wanted: ScanScope): str
   const recorded = recordedScope(model);
   if (recorded && folder(model.root) !== folder(root)) return 'the saved scan is of another folder';
   const had = recorded ?? scanScopeOf({});
-  const differing = (['include', 'exclude', 'tsconfig'] as const).filter((key) => JSON.stringify(had[key]) !== JSON.stringify(wanted[key]));
+  const value = (s: ScanScope, key: 'include' | 'exclude' | 'tsconfig' | 'ignorePackages') => (key === 'ignorePackages' ? (s.ignorePackages ?? []) : s[key]);
+  const differing = (['include', 'exclude', 'tsconfig', 'ignorePackages'] as const).filter((key) => JSON.stringify(value(had, key)) !== JSON.stringify(value(wanted, key)));
   if (!differing.length) return undefined;
   return recorded ? `the saved scan was made with a different ${differing.join(' and ')}` : `the saved scan does not say which ${differing.join(' and ')} it was made with`;
 }
@@ -78,5 +84,6 @@ export function scanLimits(model: Model): string | undefined {
   if (s.include.length) parts.push(`include ${some(s.include)}`);
   if (s.exclude.length) parts.push(`exclude ${some(s.exclude)}`);
   if (s.tsconfig) parts.push(`tsconfig ${s.tsconfig}`);
+  if (s.ignorePackages?.length) parts.push(`ignore packages ${some(s.ignorePackages)}`);
   return parts.join('; ');
 }

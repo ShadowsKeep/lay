@@ -637,13 +637,114 @@ describe('serve', () => {
       let meta = (await (await fetch(session.url + '/api/meta')).json()) as MetaResponse;
       expect(meta.revision).toBe(0);
       expect(meta.generatedAt).toBe(sampleModel().generatedAt);
+      expect(meta.refreshing).toBe(true);
       release();
       await session.ready;
       meta = (await (await fetch(session.url + '/api/meta')).json()) as MetaResponse;
       expect(meta.revision).toBe(1);
       expect(meta.generatedAt).toBe(sampleModelChanged().generatedAt);
+      expect(meta.refreshing).toBe(false);
       expect(fileId(P.USERS)).toBeTruthy();
     } finally {
+      await session.stop();
+    }
+  });
+
+  it('watch with a saved model: a refresh that fails leaves the saved map up and says it was not updated', async () => {
+    const wroot = path.join(tmp, 'watch bg fails');
+    mkdirSync(wroot, { recursive: true });
+    const outDir = defaultOutDir(wroot);
+    await saveModel(outDir, sampleModel());
+    class FailingIncremental {
+      constructor(readonly options: AnalyzeOptions) {}
+      async init(): Promise<Model> {
+        throw new Error('lay ran out of memory reading the code');
+      }
+      isRelevant(): boolean {
+        return false;
+      }
+      async update(): Promise<{ model: Model; changedFiles: string[] }> {
+        return { model: sampleModel(), changedFiles: [] };
+      }
+      dispose(): void {}
+    }
+    const session = await runServe({
+      root: wroot,
+      outDir,
+      uiDir,
+      port: 0,
+      watch: true,
+      log: () => undefined,
+      analyzer: { analyze: async () => sampleModel(), IncrementalAnalyzer: FailingIncremental },
+    });
+    try {
+      await session.ready.catch(() => undefined);
+      const meta = (await (await fetch(session.url + '/api/meta')).json()) as MetaResponse;
+      expect(meta.refreshing).toBe(false);
+      expect(meta.refreshFailed).toBe('lay ran out of memory reading the code');
+      expect(meta.generatedAt).toBe(sampleModel().generatedAt); // the saved map is still what is served
+      expect((await fetch(session.url + `/api/entity?id=${encodeURIComponent(sym(P.CLIENT, 'fetchJson'))}`)).status).toBe(200);
+    } finally {
+      await session.stop();
+    }
+  });
+
+  it('watch with a saved model: the page is told when the background analysis ends, even if nothing changed', async () => {
+    const wroot = path.join(tmp, 'watch bg same');
+    mkdirSync(wroot, { recursive: true });
+    const outDir = defaultOutDir(wroot);
+    await saveModel(outDir, sampleModel());
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    class SameIncremental {
+      constructor(readonly options: AnalyzeOptions) {}
+      async init(): Promise<Model> {
+        await gate;
+        return sampleModel();
+      }
+      isRelevant(): boolean {
+        return false;
+      }
+      async update(): Promise<{ model: Model; changedFiles: string[] }> {
+        return { model: sampleModel(), changedFiles: [] };
+      }
+      dispose(): void {}
+    }
+    const session = await runServe({
+      root: wroot,
+      outDir,
+      uiDir,
+      port: 0,
+      watch: true,
+      log: () => undefined,
+      analyzer: { analyze: async () => sampleModel(), IncrementalAnalyzer: SameIncremental },
+    });
+    const ac = new AbortController();
+    try {
+      const reader = (await fetch(session.url + '/api/events', { signal: ac.signal })).body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      while (!text.includes(': connected')) text += decoder.decode((await reader.read()).value, { stream: true });
+      const metaNow = async () => (await (await fetch(session.url + '/api/meta')).json()) as MetaResponse;
+      expect((await metaNow()).refreshing).toBe(true);
+      release();
+      await session.ready;
+      const deadline = Date.now() + 4000;
+      let pending: Promise<ReadableStreamReadResult<Uint8Array>> | undefined; // never abandon a read()
+      while (!text.includes('event: model')) {
+        if (Date.now() > deadline) throw new Error('the page was not told that the analysis ended');
+        pending ??= reader.read();
+        const chunk = await Promise.race([pending, sleep(100).then(() => null)]);
+        if (!chunk) continue;
+        pending = undefined;
+        if (chunk.done) throw new Error('SSE stream ended');
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+      const after = await metaNow();
+      expect(after.refreshing).toBe(false);
+      expect(after.revision).toBe(0);
+    } finally {
+      ac.abort();
       await session.stop();
     }
   });

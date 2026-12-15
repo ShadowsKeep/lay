@@ -31,6 +31,7 @@ import {
   isSyntheticNode,
   kindGlyph,
   kindsSummary,
+  MAP_LIMIT_STEP,
 } from '../util';
 import { EMPTY_OVERLAY, computeDiffOverlay, type DiffOverlay } from './diffOverlay';
 import { LayoutSuperseded, runElk } from './elk';
@@ -72,6 +73,7 @@ export function MapView({ active }: { active: boolean }) {
   const kinds = useStore((s) => s.mapKinds);
   const externals = useStore((s) => s.externals);
   const hideTests = useStore((s) => s.hideTests);
+  const mapLimit = useStore((s) => s.mapLimit);
   const diffOverlay = useStore((s) => s.diffOverlay);
   const issuesOnly = useStore((s) => s.mapIssuesOnly);
   const hasDiff = useStore((s) => !!s.meta?.hasDiff);
@@ -81,8 +83,8 @@ export function MapView({ active }: { active: boolean }) {
   const flash = useStore((s) => s.flash);
 
   const req: AggregateRequest = useMemo(
-    () => ({ expanded, kinds, externals, hideTests }),
-    [expanded, kinds, externals, hideTests],
+    () => ({ expanded, kinds, externals, hideTests, maxNodes: mapLimit }),
+    [expanded, kinds, externals, hideTests, mapLimit],
   );
   const reqKey = JSON.stringify(req);
   const agg = useAsync(() => api.aggregate(req), reqKey, effRev);
@@ -484,6 +486,21 @@ export function MapView({ active }: { active: boolean }) {
           </span>
         </span>
       </div>
+      {graph?.hidden ? (
+        <div class="map-limit" role="status">
+          <span>
+            {fmtNum(graph.hidden)} more {graph.hidden === 1 ? 'part is' : 'parts are'} not drawn, so a big project stays quick. Parts with broken links are drawn first.
+          </span>
+          {graph.hidden > MAP_LIMIT_STEP ? (
+            <button class="btn" onClick={() => store.set({ mapLimit: mapLimit + MAP_LIMIT_STEP })}>
+              show {fmtNum(MAP_LIMIT_STEP)} more
+            </button>
+          ) : null}
+          <button class="btn" onClick={() => store.set({ mapLimit: 0 })} title="draw every part: a big project can take a while">
+            show all
+          </button>
+        </div>
+      ) : null}
       <div class="map-canvas" ref={wrapRef}>
         {body}
         {layout && layout.nodes.length ? (

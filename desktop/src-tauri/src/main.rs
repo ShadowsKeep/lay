@@ -163,7 +163,7 @@ async fn pick_config(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 fn open(app: AppHandle, project: Project) -> Result<(), String> {
-    start(&app, project)
+    start(&app, project, false)
 }
 
 #[tauri::command]
@@ -338,8 +338,10 @@ fn ready_url(line: &str) -> Option<Url> {
     Url::parse(url).ok().filter(|u| u.port().is_some())
 }
 
-/// Every open scans the code as it is now: a map left over from an earlier day would mislead.
-fn start(app: &AppHandle, project: Project) -> Result<(), String> {
+/// An open shows the scan saved last time at once, while lay reads the code again behind it (`--watch`): the page
+/// says "updating" until that is done and then follows the files. A folder with no usable saved scan, or one made
+/// with other settings, is scanned first, as lay always does. `rescan` (Project > Scan again) reads everything first.
+fn start(app: &AppHandle, project: Project, rescan: bool) -> Result<(), String> {
     app.state::<Shared>().lock().error = None; // whatever goes wrong below replaces the last message
     // Full paths only: node runs in another folder than this app, and a bare "-x" would read as an option.
     let folder = PathBuf::from(&project.folder);
@@ -372,7 +374,10 @@ fn start(app: &AppHandle, project: Project) -> Result<(), String> {
         command.arg(format!("--max-old-space-size={mb}")).env("LAY_NO_RESPAWN", "1");
     }
     // No --port: lay takes its usual 4777 (or the next free one), which is where live traffic reporters send.
-    command.arg(&cli).arg("serve").arg(&folder).arg("--rescan");
+    command.arg(&cli).arg("serve").arg(&folder).arg("--watch");
+    if rescan {
+        command.arg("--rescan");
+    }
     if let Some(config) = &project.config {
         command.arg("--config").arg(config);
     }
@@ -559,6 +564,49 @@ fn editor_link(url: &Url) -> bool {
     url.scheme() == "vscode" && url.host_str() == Some("file")
 }
 
+/// The page of the server this app started, for a browser: `lay.localhost` is a name that browsers on this
+/// computer resolve to this computer by themselves, so nothing has to be installed or changed for it.
+fn browser_url(port: u16) -> String {
+    format!("http://lay.localhost:{port}/")
+}
+
+/// Hands a link to the system's own opener (the default browser, or the editor for a vscode: link). Only
+/// text this app built is passed here, never a page's own link. Started from "/" so that a relative PATH entry
+/// cannot name a program in a project.
+#[cfg(unix)]
+fn open_with_system(target: &str) {
+    let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+    let started = Command::new(opener)
+        .arg(target)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Ok(mut child) = started {
+        thread::spawn(move || child.wait()); // reap it
+    }
+}
+
+/// On Windows rundll32 is started by its full path, from the system folder, so that nothing in PATH or in a
+/// project can stand in for it.
+#[cfg(windows)]
+fn open_with_system(target: &str) {
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32");
+    let started = Command::new(system.join("rundll32.exe"))
+        .arg("url.dll,FileProtocolHandler")
+        .arg(target)
+        .current_dir(&system)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    if let Ok(mut child) = started {
+        thread::spawn(move || child.wait()); // reap it
+    }
+}
+
 /// WebView2 hands a vscode: link to Windows by itself.
 #[cfg(windows)]
 fn opened_outside(_url: &Url) -> bool {
@@ -573,18 +621,7 @@ fn opened_outside(url: &Url) -> bool {
         return false;
     }
     if editor_link(url) {
-        let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
-        // From "/", so that a relative PATH entry cannot name a program in a project.
-        let started = Command::new(opener)
-            .arg(url.as_str())
-            .current_dir("/")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        if let Ok(mut child) = started {
-            thread::spawn(move || child.wait()); // reap it
-        }
+        open_with_system(url.as_str());
     }
     true
 }
@@ -611,11 +648,18 @@ fn menu_event(app: &AppHandle, id: &str) {
             let project = shared.lock().project.clone();
             if let Some(project) = project {
                 go_to_start_page(app);
-                if let Err(e) = start(app, project) {
+                if let Err(e) = start(app, project, true) {
                     let mut inner = shared.lock();
                     stop(&mut inner); // the old map is no longer on screen
                     inner.error = Some(e);
                 }
+            }
+        }
+        "browser" => {
+            // Nothing is served while the start page shows: there is no page to open.
+            let port = shared.lock().port;
+            if let Some(port) = port {
+                open_with_system(&browser_url(port));
             }
         }
         "quit" => app.exit(0),
@@ -638,8 +682,9 @@ fn main() {
             let handle = app.handle();
             let open_item = MenuItem::with_id(handle, "open", "Open another project", true, None::<&str>)?;
             let rescan_item = MenuItem::with_id(handle, "rescan", "Scan again", true, None::<&str>)?;
+            let browser_item = MenuItem::with_id(handle, "browser", "Open in browser", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
-            let project_menu = Submenu::with_items(handle, "Project", true, &[&open_item, &rescan_item, &quit_item])?;
+            let project_menu = Submenu::with_items(handle, "Project", true, &[&open_item, &rescan_item, &browser_item, &quit_item])?;
             // macOS needs its app and Edit menus, or Cmd+Q, Cmd+C and Cmd+V do nothing.
             #[cfg(target_os = "macos")]
             let menu = {
@@ -669,7 +714,7 @@ fn main() {
             }
 
             if let Some(project) = project_from_args(std::env::args().skip(1)) {
-                if let Err(e) = start(app.handle(), project) {
+                if let Err(e) = start(app.handle(), project, false) {
                     app.state::<Shared>().lock().error = Some(e);
                 }
             }
@@ -714,6 +759,13 @@ mod tests {
         assert!(editor("vscode://file/home/a/b.ts:1:2"));
         assert!(!editor("vscode://publisher.extension/run"));
         assert!(!editor("https://file/a.ts"));
+    }
+
+    #[test]
+    fn the_browser_address_names_this_computer_and_this_apps_port() {
+        assert_eq!(browser_url(4777), "http://lay.localhost:4777/");
+        let url = Url::parse(&browser_url(53124)).unwrap();
+        assert_eq!((url.scheme(), url.host_str(), url.port()), ("http", Some("lay.localhost"), Some(53124)));
     }
 
     #[test]

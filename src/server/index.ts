@@ -63,6 +63,10 @@ export interface ServerOptions {
   /** The live traffic routes. The caller owns the handler and closes it. */
   live?: LiveHandler<http.IncomingMessage, http.ServerResponse>;
   watching?: boolean;
+  /** True while a scan saved earlier is served and the files are being read again behind it. */
+  refreshing?: () => boolean;
+  /** Why the background read of the files failed, if it did (shown next to the saved scan that is still served). */
+  refreshFailed?: () => string | undefined;
   /** SSE keep-alive comment interval in ms (default 25000). */
   pingIntervalMs?: number;
   /** Where unexpected (500) errors are reported. Default: stderr. */
@@ -367,6 +371,10 @@ export function parseAggregateRequest(body: unknown): AggregateRequest {
     if (typeof v !== 'boolean') throw badRequest(`${key} must be a boolean`);
     req[key] = v;
   }
+  if (b.maxNodes !== undefined && b.maxNodes !== null) {
+    if (typeof b.maxNodes !== 'number' || !Number.isInteger(b.maxNodes) || b.maxNodes < 0) throw badRequest('maxNodes must be a whole number, 0 or more');
+    req.maxNodes = b.maxNodes;
+  }
   return req;
 }
 
@@ -518,7 +526,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const routes: Record<string, Route> = {
     '/api/meta': {
       method: 'GET',
-      handler: ({ ix }) => meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.() }),
+      handler: ({ ix }) => meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
     },
     '/api/tree': { method: 'GET', handler: ({ ix, params }) => tree(ix(), params.str('id')) },
     '/api/entity': { method: 'GET', handler: ({ ix, params }) => entityDetail(ix(), params.required('id')) },
@@ -561,6 +569,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (kinds) req.kinds = kinds;
         if (externals !== undefined) req.externals = externals;
         if (hideTests !== undefined) req.hideTests = hideTests;
+        const maxNodes = params.int('maxNodes');
+        if (maxNodes !== undefined) req.maxNodes = maxNodes;
         // Optional exact mode (same frontier as the aggregate request that drew the edge).
         if (params.has('expanded')) req.expanded = params.list('expanded');
         const root = params.str('root');

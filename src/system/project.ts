@@ -30,7 +30,7 @@ export interface Project {
   localCode: boolean;
   installedPacks: boolean;
   /** What to pass to analyze(): only the keys that restrict something. */
-  analyzeScope: { include?: string[]; exclude?: string[] };
+  analyzeScope: { include?: string[]; exclude?: string[]; ignorePackages?: string[]; maxFiles?: number };
 }
 
 /** Throws when an explicit --config is missing or invalid (scanning the wrong thing would be worse). */
@@ -42,6 +42,8 @@ export function loadProject(options: ProjectOptions): Project {
   const analyzeScope: Project['analyzeScope'] = {};
   if (config.include?.length) analyzeScope.include = config.include;
   if (exclude.length) analyzeScope.exclude = exclude;
+  if (config.ignorePackages?.length) analyzeScope.ignorePackages = config.ignorePackages;
+  if (config.maxFiles !== undefined) analyzeScope.maxFiles = config.maxFiles;
   return {
     root: options.root,
     config,

@@ -173,6 +173,9 @@ describe('api paths', () => {
       '/edge?from=chunk%3Aa&to=chunk%3Ab&kinds=imports&externals=false&hideTests=true&expanded=&root=project%3A.',
     );
     expect(edgePath('a', 'b', { expanded: ['chunk:x', 'chunk:y'] })).toBe('/edge?from=a&to=b&expanded=chunk%3Ax%2Cchunk%3Ay');
+    // the Map's limit travels too, so the edge is lifted onto the same parts the Map drew (0 = no limit is sent as well)
+    expect(edgePath('a', 'b', { maxNodes: 250, expanded: [] })).toBe('/edge?from=a&to=b&maxNodes=250&expanded=');
+    expect(edgePath('a', 'b', { maxNodes: 0 })).toBe('/edge?from=a&to=b&maxNodes=0');
     expect(edgePath('a', 'b', {})).toBe('/edge?from=a&to=b');
   });
 });

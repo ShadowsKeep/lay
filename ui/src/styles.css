@@ -1876,6 +1876,18 @@ table.grid td.c-name {
   background: var(--bg-1);
   flex: 0 0 auto;
 }
+.map-limit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: 12px;
+  flex: 0 0 auto;
+}
 .map-tools .kinds {
   display: inline-flex;
   flex-wrap: wrap;

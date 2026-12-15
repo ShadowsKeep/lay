@@ -285,9 +285,25 @@ function LiveBadge() {
   const live = useStore((s) => s.live);
   const hasMeta = useStore((s) => !!s.meta);
   const watching = useStore((s) => !!s.meta?.watching);
+  const refreshing = useStore((s) => !!s.meta?.refreshing);
+  const refreshFailed = useStore((s) => s.meta?.refreshFailed);
   const rev = useStore((s) => Math.max(s.serverRevision, s.meta?.revision ?? 0));
   if (!hasMeta) {
     return <span class="live live-static">◌ {live === 'offline' ? 'offline' : 'connecting'}</span>;
+  }
+  if (refreshing) {
+    return (
+      <span class="live live-off" title="This is the scan saved last time. The files are being read again, and this page updates when that is done.">
+        ◌ updating
+      </span>
+    );
+  }
+  if (refreshFailed) {
+    return (
+      <span class="live live-off" title={`This is the scan saved last time: the files could not be read again. ${refreshFailed}`}>
+        ◌ not updated
+      </span>
+    );
   }
   if (!watching) {
     return (

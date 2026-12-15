@@ -38,6 +38,10 @@ export interface MetaResponse {
   revision: number;
   watching: boolean;
   hasDiff: boolean;
+  /** True while the files are being read again behind a scan that was saved earlier (shown at once, replaced when done). */
+  refreshing: boolean;
+  /** Why the files could not be read again (the scan saved earlier is still what is shown). Absent when they could. */
+  refreshFailed?: string;
   counts: Partial<Record<EntityKind, number>> & { relations: number };
   relationCounts: Partial<Record<RelationKind, number>>;
   diagnostics: Diagnostic[];
@@ -144,6 +148,13 @@ export interface AggregateRequest {
   externals?: boolean;
   /** Hide test files (tag 'test'). Default false. */
   hideTests?: boolean;
+  /**
+   * The most parts of the project drawn at once (0 or unset = all). The parts nearest the top come first, and
+   * within one container the ones with broken links come before the rest. What is left out is counted in
+   * `AggregateGraph.hidden`; links to it are left out too. Packages (externals) are kept to the most used ones,
+   * at least 20.
+   */
+  maxNodes?: number;
 }
 
 export interface AggregateNode {
@@ -164,6 +175,8 @@ export interface AggregateNode {
   issues?: IssueCounts;
   /** True for synthetic grouping nodes (EXTERNALS_GROUP_ID) that are not entities: not selectable as entities, not expandable. */
   synthetic?: true;
+  /** How many of its children are not drawn because of `AggregateRequest.maxNodes`. Absent when none. */
+  hiddenChildren?: number;
 }
 
 export interface AggregateEdge {
@@ -185,6 +198,8 @@ export interface AggregateGraph {
   root: EntityId;
   nodes: AggregateNode[];
   edges: AggregateEdge[];
+  /** How many parts are not drawn because of `AggregateRequest.maxNodes`. Absent when all are drawn. */
+  hidden?: number;
 }
 
 /** GET /api/edge?from=&to=&kinds=&externals=&hideTests= — the underlying relations of one aggregate edge (max 500, sorted by evidenceCount desc). */

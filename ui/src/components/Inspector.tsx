@@ -393,12 +393,13 @@ function EdgeInspector({ from, to }: { from: string; to: string }) {
   const kinds = useStore((s) => s.mapKinds);
   const externals = useStore((s) => s.externals);
   const hideTests = useStore((s) => s.hideTests);
+  const mapLimit = useStore((s) => s.mapLimit);
   // Same frontier as the Map that drew the edge, so `total` matches the edge weight.
   const expanded = useStore((s) => s.expanded);
   const root = useStore((s) => s.mapRoot);
-  const key = JSON.stringify([from, to, kinds, externals, hideTests, expanded, root]);
+  const key = JSON.stringify([from, to, kinds, externals, hideTests, mapLimit, expanded, root]);
   const st = useAsync(
-    () => api.edge(from, to, { kinds, externals, hideTests, expanded, root: root ?? undefined }),
+    () => api.edge(from, to, { kinds, externals, hideTests, maxNodes: mapLimit, expanded, root: root ?? undefined }),
     key,
     rev,
   );
