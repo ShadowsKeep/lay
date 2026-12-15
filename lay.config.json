@@ -1,0 +1,5 @@
+{
+  // The tests and demos in this repo ship sample projects that are broken on purpose.
+  // Leaving them out means opening this folder in lay shows lay itself.
+  "exclude": ["test/fixtures", "examples"],
+}
