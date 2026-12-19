@@ -197,6 +197,19 @@ function npmEntry(dir) {
   };
 }
 
+/** The grammar files in grammars/: copied out of npm packages, so no node_modules folder lists them. */
+function grammarEntries(dir) {
+  const list = JSON.parse(readFileSync(path.join(dir, 'grammars.json'), 'utf8'));
+  return Object.entries(list).map(([language, { package: name, version, license }]) => ({
+    name,
+    version,
+    licence: license,
+    source: `https://www.npmjs.com/package/${name}/v/${version}`,
+    notes: [`Only its grammar file, grammars/${language}.wasm, is in the app.`],
+    texts: [{ name: `${language}.LICENSE`, text: readFileSync(path.join(dir, `${language}.LICENSE`), 'utf8').replace(/\r\n/g, '\n').trimEnd() }],
+  }));
+}
+
 function tool(command, args) {
   try {
     return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -296,7 +309,8 @@ export function writeNotices({ lay, out, manifest }) {
     ...BUILD_HELPERS.map((name) => path.join(lay, 'node_modules', name)),
   ]);
   // A package can be both copied whole and bundled: list it once
-  const npm = [...new Map([...dirs].map(npmEntry).map((one) => [`${one.name}@${one.version}`, one])).values()].sort(byName);
+  const listed = [...[...dirs].map(npmEntry), ...grammarEntries(path.join(out, 'grammars'))];
+  const npm = [...new Map(listed.map((one) => [`${one.name}@${one.version}`, one])).values()].sort(byName);
   const rust = rustEntries(manifest).sort(byName);
 
   const bare = [...npm, ...rust].filter((one) => !one.licence && !one.texts.some((text) => /licen[cs]e|copying/i.test(text.name)));

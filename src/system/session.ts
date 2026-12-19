@@ -123,6 +123,8 @@ export class SystemSession {
 /** Non-source files some pack reads (compose, env examples, manifests, content pages, schemas). */
 const PACK_INPUT = /\.(json|jsonc|ya?ml|toml|astro|mdx?|html|prisma|graphql|gql|sql)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Caddyfile)[^/]*$|^lay-packs\//i;
 const SOURCE = /\.[cm]?[jt]sx?$/i;
+/** Languages packs parse (runtime/parsers.ts), and Go's manifest. */
+const PARSED = /\.(php|py|rb|go|java|cs|rs|kts?)$|(^|\/)go\.mod$/i;
 
 export interface InputWatcherOptions {
   root: string;
@@ -139,12 +141,12 @@ export interface InputWatcher {
 }
 
 export function isPackInput(rel: string): boolean {
-  return PACK_INPUT.test(rel) || SOURCE.test(rel);
+  return PACK_INPUT.test(rel) || SOURCE.test(rel) || PARSED.test(rel);
 }
 
 export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
   const root = path.resolve(options.root);
-  const ignore = createIgnore(undefined);
+  const ignore = createIgnore(undefined, root);
   const own = [SYSTEM_FILE, 'model.ndjson', '.gitignore'].map((f) => path.join(path.resolve(options.outDir), f).toLowerCase());
   const pending = new Set<string>();
   let timer: NodeJS.Timeout | undefined;

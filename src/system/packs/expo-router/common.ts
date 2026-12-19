@@ -80,6 +80,8 @@ export interface NavigateOptions {
   relativeTo?: string;
   /** The attribute may not be a link at all: match as inferred, never report. */
   weak?: boolean;
+  /** Match as usual, never report: the app has redirects lay cannot see. */
+  quiet?: boolean;
 }
 
 function joinRelative(base: string, href: string): string {
@@ -110,7 +112,7 @@ export function navigate(emit: PackEmitter, opts: NavigateOptions): void {
         if (from) emit.link({ kind: 'navigates', from, to, evidence: [site], confidence });
         else emit.linkFromSite({ kind: 'navigates', to, site, evidence: [site], confidence });
       }
-    } else if (found.kind === 'unknown' && !relative && !opts.weak) {
+    } else if (found.kind === 'unknown' && !relative && !opts.weak && !opts.quiet) {
       issueAt(emit, site, 'unknown-route', opts.severity, found.target, `${opts.via} to "${printable(v.shown ?? v.href)}" matches no route`, from);
     }
   }

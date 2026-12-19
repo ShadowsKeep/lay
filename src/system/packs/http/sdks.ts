@@ -3,7 +3,7 @@
  * is not a runtime dependency and says nothing.
  */
 import type ts from 'typescript';
-import { SERVICES, type Service, serviceFor } from './services.js';
+import { SERVICES, type Service, serviceFor } from '../../runtime/services.js';
 import type { FileScope, Sources } from './sources.js';
 
 export interface SdkUse {

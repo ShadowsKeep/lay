@@ -13,7 +13,7 @@ import { parse } from 'yaml';
 import { compareEvidence, compareStrings } from '../../../model/types.js';
 import { DETAIL_ATTR, encodeDetail } from '../../access-detail.js';
 import { type AttrValue, type Evidence, type PackContext, type PackEmitter, type PackageInfo, definePack } from '../../types.js';
-import { serviceIdFor, serviceNode } from '../http/services.js';
+import { serviceIdFor, serviceNode } from '../../runtime/services.js';
 import { DataScanner, type FileFacts, TWENTY_ENV } from './data.js';
 import { type Definitions, type ExtensionDef, type FunctionDef, emptyDefinitions, readDefinitions } from './manifest.js';
 import { ObjectRegistry, pluralOf } from './names.js';

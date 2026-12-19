@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import ts from 'typescript';
 import { validateDeclarativePack } from '../declarative.js';
 import { isRecord, parseJsonLenient } from '../runtime/util.js';
+import { VERSION } from '../../version.js';
 import type { DeclarativePack } from '../types.js';
 
 export const KIT_FORMAT = 'lay-kit-1';
@@ -20,6 +21,9 @@ export const MAX_REGEX = 200;
 const MAX_VERSION = 100;
 const MAX_DESCRIPTION = 2000;
 const MAX_DEPTH = 32;
+
+/** What a pack may ask of lay with `requires`; grows as the pack API does. */
+const LAY_FEATURES: readonly string[] = ['parsers'];
 
 export type KitErrorCode = 'usage' | 'not-found' | 'exists' | 'invalid' | 'reserved-name' | 'not-portable' | 'hash-mismatch' | 'refused';
 
@@ -53,6 +57,8 @@ export interface PackMeta {
   name: string;
   version?: string;
   description?: string;
+  /** Features of lay the pack cannot do without. */
+  requires?: string[];
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -166,6 +172,10 @@ export function readCodeMeta(label: string, source: string): PackMeta {
   if (exported && ts.isObjectLiteralExpression(exported)) {
     for (const property of exported.properties) {
       const key = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : undefined;
+      if (key === 'requires' && ts.isPropertyAssignment(property) && ts.isArrayLiteralExpression(property.initializer)) {
+        found.requires = property.initializer.elements.filter(ts.isStringLiteralLike).map((e) => e.text);
+        continue;
+      }
       if (key !== 'name' && key !== 'version' && key !== 'description') continue;
       if (ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.initializer)) found[key] = property.initializer.text;
       else delete found[key];
@@ -208,6 +218,11 @@ export function assertPortable(label: string, source: string): void {
 
 export function checkCode(label: string, source: string): PackMeta {
   const meta = readCodeMeta(label, source);
+  const missing = (meta.requires ?? []).filter((feature) => !LAY_FEATURES.includes(feature));
+  if (missing.length) {
+    const what = missing.map((feature) => feature.slice(0, 40)).slice(0, 3).join(', ');
+    throw new KitError('invalid', `${label}: needs a newer lay, one with ${what}; this is lay ${VERSION}, so update lay and try again`);
+  }
   assertPortable(label, source);
   return meta;
 }

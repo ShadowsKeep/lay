@@ -11,6 +11,7 @@ The contract is `src/system/types.ts`. This page explains how to use it.
 | Source | Location | Replaces |
 | --- | --- | --- |
 | builtin | `src/system/packs/<name>/index.ts` (found by folder, no registry) | |
+| library | ready packs lay ships in `library/`; [add one](#the-library) and it is installed like any kit | |
 | installed | the [kits](#kits) in `~/.lay/packs` (`LAY_HOME`). Rules are on; code runs only after `lay kit trust` | nothing: it may not take a builtin's name |
 | local module | `<root>/lay-packs/*.mjs` or `*.js`, default export is a pack. Runs only with `--local-packs` | builtin or installed of the same name |
 | declarative | `<root>/lay-packs/*.json` | builtin or installed of the same name |
@@ -80,6 +81,10 @@ written as `export default { name: '...', ... }` with a literal name. Settings a
 and `packOptions`. Limits: 2 MiB, 50 packs, 500 rules per pack, 200 characters per regex, 32 levels of
 nesting in a definition or in settings. Unknown keys are refused.
 
+**Needing a newer lay.** A code pack can say `requires: ['parsers']` in its default export, as a literal
+list. A lay without one of the features refuses to import it and says why. Releases up to 0.2.1 do not know
+`requires`, so also check in `detect` (`typeof ctx.parse !== 'function'`) and give that as the `reason`.
+
 **What installing does.** Every installed kit applies to every scan until you remove it; `detect` keeps a
 pack to the repositories it is about. Kits are read in name order, after the builtins and before the
 project's own packs, which may replace an installed pack. A kit's `disable` adds to the project's, and the
@@ -102,6 +107,27 @@ change nothing until you delete it.
 
 With `--json`, every `lay kit` command prints one object: `{"ok": true, ...}` (exit 0), or
 `{"ok": false, "error": {"code", "message"}}` (exit 2).
+
+## The library
+
+lay ships ready packs, one file each, so adding one needs no network:
+
+```sh
+lay kit library                  # what is there, and whether you have it
+lay kit add php                  # --dry-run to read it first, --replace to take lay's newer copy
+lay kit trust php/php --sha256 <hex>
+```
+
+The desktop app lists them on its **Packs** page. A library pack is a kit like any other: its code is off
+until you allow it.
+
+| Pack | Reads |
+| --- | --- |
+| `php` | PHP and Laravel: routes, Inertia and Blade pages, Ziggy `route()` calls, Eloquent reads and writes, jobs, listeners, mail, commands, the schedule, outside services and settings. A PHP project without Laravel gets its apps, services and settings. It does not read inside Blade templates, and it gives no link for a name the code builds at run time. |
+| `expo` | Expo apps: name, scheme, bundle id and build profiles; the push service; web pages the app opens and third-party sign-in; links from the back end into the app (`scheme://` addresses and universal or app link files). Screens come from the built-in `expo-router` pack. It never runs `app.config.ts`, and it links through an address in a variable only when something says that variable is yours. |
+
+A library pack is built from `library-src/<name>/` with `npm run build:library`; the built file in
+`library/` is committed.
 
 ## Concepts
 
@@ -179,6 +205,8 @@ the function node's `notFollowed` attribute (a list of names), so the page says 
 | TS/JS files in the code model | `ctx.sourceFiles` |
 | Any file (YAML, `.astro`, `.env.example`) | `ctx.glob(patterns)`, `ctx.readText`, `ctx.readJson`, `ctx.readYaml` |
 | A syntax tree | `ctx.ast(rel)`, `ctx.walk(sf, visit)`, `ctx.ts` |
+| A tree of another language | `ctx.parse(rel, grammar)` ([below](#other-languages)) |
+| An outside service | `ctx.service(hostOrPackage)` gives the node every pack uses for it |
 | Values | `ctx.staticString(sf, expr)`, `ctx.envVarName(expr)`, `ctx.calleeText(call)` |
 | Packages | `ctx.packages`, `ctx.packageFor(rel)`, `ctx.hasDependency(name)` |
 | Evidence | `ctx.evidenceAt(sf, node)`, `ctx.evidenceAtLine(rel, line, col)` |
@@ -252,6 +280,49 @@ export default {
 const site = ctx.evidenceAt(sf, call);
 emit.linkFromSite({ kind: 'http', to: apiNodeId, site, evidence: [site] });
 ```
+
+## Other languages
+
+lay ships [tree-sitter](https://tree-sitter.github.io/) grammars for `php`, `python`, `ruby`, `go`,
+`java`, `csharp`, `rust` and `kotlin`, so a pack for one of them needs no parser of its own.
+
+```js
+export default {
+  name: 'python-env',
+  version: '1.0.0',
+  requires: ['parsers'],
+  detect: (ctx) => typeof ctx.parse === 'function' && ctx.glob('**/*.py').length > 0,
+
+  extract(ctx, emit) {
+    for (const file of ctx.glob('**/*.py')) {
+      const tree = ctx.parse(file, 'python'); // undefined when it cannot be read or is over 1 MB
+      if (!tree) continue;
+      for (const call of tree.rootNode.descendantsOfType('call')) {
+        if (call.childForFieldName('function')?.text !== 'os.getenv') continue;
+        const [name, fallback] = call.childForFieldName('arguments')?.namedChildren ?? [];
+        if (name?.type !== 'string') continue;
+        const at = call.startPosition;
+        emit.envRead({
+          name: name.text.slice(1, -1),
+          site: ctx.evidenceAtLine(file, at.row + 1, at.column + 1),
+          hasDefault: !!fallback,
+        });
+      }
+    }
+  },
+};
+```
+
+- **The tree** is web-tree-sitter's own: rows and columns are 0-based, evidence lines are 1-based. lay keeps
+  the trees until the scan ends and frees them; do not delete or edit one. A file with syntax errors still
+  gives a tree, with `ERROR` nodes where it is broken.
+- **Your own grammar.** For any other language, put the bytes of a tree-sitter `.wasm` inside your pack (as
+  base64, say) and pass `ctx.parse(file, { name: 'swift', wasm })`. A pack is still limited to 2 MiB.
+- **Settings.** `emit.envRead()` in `extract` hands a read to the builtin env pack, which reports the ones
+  no env example declares. `hasDefault` marks a read the code gives a value for.
+- **A pack that depends on others.** `detectLate(ctx, system)` is asked after every `extract` when
+  `detect` said no; say yes there to run `extract` and `finalize` after all.
+- **Dependency folders.** A `vendor/` folder beside a `composer.json` or `go.mod` is not scanned.
 
 ## A declarative (JSON) pack
 
@@ -357,6 +428,20 @@ All fields are optional. Comments and trailing commas are allowed.
   "maxFiles": 50000                       // the most source files one scan reads; 0 = no limit
 }
 ```
+
+Two packs take an `apiEnv` list, the variables that hold this codebase's own address:
+
+```jsonc
+{
+  "packOptions": {
+    "http": { "apiEnv": ["EXPO_PUBLIC_API_URL"] }, // only these are matched against your endpoints
+    "expo": { "apiEnv": ["EXPO_PUBLIC_WEB_URL"] }  // pages opened through these are your pages
+  }
+}
+```
+
+Without `http.apiEnv` any variable may be yours. `expo` links a page through a variable only when the
+variable is listed or another part of the project binds it.
 
 `include`, `packInclude` and `exclude` are relative to the scan root, even when the file lives
 elsewhere (`loadConfig(root, configPath)`).

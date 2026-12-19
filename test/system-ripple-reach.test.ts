@@ -83,7 +83,7 @@ describe('effects credited through the helpers a function calls', () => {
     expect(attrsOf('opaque-sync')!.notFollowed).toEqual(['handler']);
   });
 
-  it('leaves the credit the app already had', () => {
-    expect(system.links.some((l) => l.kind === 'http' && l.from === 'twenty:app:acme-billing')).toBe(true);
+  it('does not credit the app too for a call every user of the helper carries', () => {
+    expect(system.links.some((l) => l.kind === 'http' && l.from === 'twenty:app:acme-billing')).toBe(false);
   });
 });

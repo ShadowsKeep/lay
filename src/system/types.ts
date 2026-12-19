@@ -178,6 +178,15 @@ export interface SystemIssue {
   scope?: EntityId;
 }
 
+/** A file parsed by ctx.parse(): tree-sitter's own tree and nodes (web-tree-sitter). */
+export type { Node as ParsedNode, Tree as ParsedTree } from 'web-tree-sitter';
+
+/** A grammar a pack brings itself: the bytes of a tree-sitter .wasm file. */
+export interface PackGrammar {
+  name: string;
+  wasm: Uint8Array;
+}
+
 /** Display hints a pack declares for its kinds. Colors are CSS colors; the UI adapts them to the theme. */
 export interface KindStyle {
   label: string;
@@ -257,6 +266,14 @@ export interface PackContext {
   readYaml<T = unknown>(rel: string): T | undefined;
   /** Parser-only AST of a TS/JS/TSX file (also works for files outside the code model), cached per file. */
   ast(rel: string): import('typescript').SourceFile | undefined;
+  /**
+   * The tree of a file in another language: one lay ships ("php", "python", "ruby", "go", "java", "csharp",
+   * "rust", "kotlin") or one the pack brings. undefined when the file cannot be read, is too large, or the
+   * grammar cannot be loaded. A file with syntax errors gives a tree with ERROR nodes where it is broken.
+   * Positions are 0-based rows and UTF-16 columns. The tree is shared and lives until the scan ends: a pack
+   * must not delete or edit it.
+   */
+  parse(rel: string, grammar: string | PackGrammar): import('web-tree-sitter').Tree | undefined;
   /** Evidence for a node in a parsed file (line/col of node start, trimmed line text). */
   evidenceAt(sf: import('typescript').SourceFile, node: import('typescript').Node): Evidence;
   /** Evidence for a 1-based line/col in any text file. */
@@ -274,6 +291,11 @@ export interface PackContext {
    * read or same-file const, else `*`. undefined if not static at all.
    */
   staticString(sf: import('typescript').SourceFile, expr: import('typescript').Expression): string | undefined;
+  /**
+   * The node of an outside service, by host ("api.stripe.com"), package or name ("stripe"), under the id
+   * every pack uses for it: emit it with emit.node() and link to its id.
+   */
+  service(hostOrPackage: string): { id: string; kind: 'external'; name: string; attrs?: { host: string } };
   /** Env var name when expr reads one: process.env.X, process.env['X'], import.meta.env.X, Deno.env.get('X'), Bun.env.X. */
   envVarName(expr: import('typescript').Expression): string | undefined;
   /** Name text of a call's callee: "fetch", "axios.get", "client.people.findMany", "router.push". */
@@ -308,8 +330,18 @@ export interface PackEmitter {
   bindEnv(name: string, nodeId: string, evidence?: Evidence): void;
   /** Register an endpoint other packs' HTTP calls can be matched against (method '*' = any). */
   endpoint(ep: { nodeId: string; method: string; path: string; baseEnv?: string[]; host?: string }): void;
+  /** Report a setting being read; the env pack counts it. Call it from extract(). */
+  envRead(read: EnvReadInput): void;
   nodeStyle(kind: SystemNodeKind, style: KindStyle): void;
   linkStyle(kind: SystemLinkKind, style: KindStyle): void;
+}
+
+/** A setting a pack saw being read, in code the env pack does not read itself. */
+export interface EnvReadInput {
+  name: string;
+  site: Evidence;
+  /** The code gives a value for when it is not set, so nothing has to declare it. */
+  hasDefault?: boolean;
 }
 
 /** Read-only view handed to finalize(): everything emitted by all packs so far (owner links resolved). */
@@ -318,6 +350,8 @@ export interface SystemSnapshot {
   readonly links: readonly SystemLink[];
   readonly issues: readonly SystemIssue[];
   readonly envBindings: ReadonlyMap<string, { nodeId: string; evidence?: Evidence }>;
+  /** What packs reported with envRead(), sorted by site. */
+  readonly envReads: readonly EnvReadInput[];
   readonly endpoints: readonly { nodeId: string; method: string; path: string; baseEnv?: string[]; host?: string }[];
   node(id: string): SystemNode | undefined;
 }
@@ -327,10 +361,17 @@ export interface LayPack {
   name: string;
   version?: string;
   description?: string;
+  /** Features of lay the pack cannot do without ("parsers"); lay refuses to import it when it lacks one. */
+  requires?: string[];
   /** Packs that must run before this one (their nodes/bindings are visible in finalize). */
   after?: string[];
   /** Cheap check: does this pack apply to the repo? */
   detect(ctx: PackContext): boolean | { applies: boolean; reason?: string };
+  /**
+   * A second chance for a pack whose detect() said no: asked after every pack's extract(), with what they
+   * emitted. A yes runs this pack's extract() and finalize().
+   */
+  detectLate?(ctx: PackContext, system: SystemSnapshot): boolean | { applies: boolean; reason?: string };
   /** Emit nodes/links/issues. Must be deterministic. */
   extract(ctx: PackContext, emit: PackEmitter): void | Promise<void>;
   /** Optional cross-pack pass after every pack's extract (e.g. match HTTP calls to endpoints, flag unknown objects). */

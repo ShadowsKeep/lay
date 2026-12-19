@@ -157,8 +157,6 @@ describe('twenty pack on a workspace with three SDK generations', () => {
       'extends app:acme-shipping -> object:person',
       'http component:acme-shipping/shipping-panel -> endpoint:acme-shipping/GET /s/shipping/status',
       // calls made inside the shared REST client helper, credited to the functions that use it
-      'http function:acme-processes/intake-shopify -> compose:service:twenty-server ?',
-      'http function:acme-processes/sync -> compose:service:twenty-server ?',
       // data access in src/lib belongs to the app, not to the functions that call it
       'reads app:acme-processes -> object:person',
       'reads function:acme-processes/intake-shopify -> object:person',
@@ -269,7 +267,11 @@ describe('twenty pack on a workspace with three SDK generations', () => {
     expect(snapshot.envBindings.has('TWENTY_URL')).toBe(false);
     // so the http pack sends REST calls made with that variable to the server container
     expect(system.links.filter((l) => l.pack === 'http' && l.attrs?.env === 'TWENTY_API_URL').map(linkLine)).toEqual([
-      'http app:acme-processes -> compose:service:twenty-server',
+      // inferred: the REST helper's own report is now drawn at its callers
+      'http app:acme-processes -> compose:service:twenty-server ?',
+      // found through the REST helper, the same links the twenty pack draws for its own helpers
+      'http function:acme-processes/intake-shopify -> compose:service:twenty-server ?',
+      'http function:acme-processes/sync -> compose:service:twenty-server ?',
       'http function:acme-shipping/stripe-draft -> compose:service:twenty-server',
     ]);
   });

@@ -2,6 +2,7 @@
  * Small shared helpers for the analyzer: paths, hashing, text, ignore rules.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { compareStrings } from '../model/types.js';
 
@@ -194,16 +195,25 @@ export function normalizeExcludes(exclude: string[] | undefined): string[] {
   return out;
 }
 
+/** A vendor/ folder holds other people's code where one of these lies beside it (PHP, Go). */
+const VENDOR_MANIFESTS = ['composer.json', 'go.mod'];
+
+/** Whether the folder segs[i] is one that a package manager filled. */
+export function isVendorDir(rootAbs: string, segs: readonly string[], i: number): boolean {
+  return segs[i] === 'vendor' && VENDOR_MANIFESTS.some((m) => existsSync(path.join(rootAbs, ...segs.slice(0, i), m)));
+}
+
 /**
  * True if a root-relative POSIX path is in an ignored location (never analyzed as a model file).
  * `excludes` are dir names (matched as any segment) or path prefixes (contain a "/").
  */
-export function isIgnoredRel(rel: string, excludes: string[]): boolean {
+export function isIgnoredRel(rel: string, excludes: string[], rootAbs?: string): boolean {
   if (rel === '' || rel.startsWith('../') || rel === '..') return true;
   const segs = rel.split('/');
   for (let i = 0; i < segs.length - 1; i++) {
     const s = segs[i];
     if (IGNORED_DIR_NAMES.has(s)) return true;
+    if (rootAbs !== undefined && isVendorDir(rootAbs, segs, i)) return true;
     for (const [a, b] of IGNORED_DIR_PAIRS) {
       if (s === a && segs[i + 1] === b && i + 1 < segs.length - 1) return true;
     }
@@ -234,9 +244,9 @@ export function isExcluded(rel: string, excludes: string[]): boolean {
 }
 
 /** True if a directory (root-relative) should not be descended into. */
-export function isIgnoredDirRel(relDir: string, excludes: string[]): boolean {
+export function isIgnoredDirRel(relDir: string, excludes: string[], rootAbs?: string): boolean {
   if (relDir === '') return false;
-  return isIgnoredRel(relDir + '/x', []) || isExcludedDir(relDir, excludes);
+  return isIgnoredRel(relDir + '/x', [], rootAbs) || isExcludedDir(relDir, excludes);
 }
 
 /** Directory form of isExcluded: true when nothing under the directory is wanted. */

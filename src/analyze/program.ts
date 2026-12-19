@@ -269,7 +269,7 @@ export function expandWorkspaceGlobs(rootAbs: string, patterns: string[], exclud
         walk(relDir, i + 1, depth);
         for (const name of listDirs(absDir)) {
           const child = relDir ? `${relDir}/${name}` : name;
-          if (name.startsWith('.') || isIgnoredDirRel(child, excludes)) continue;
+          if (name.startsWith('.') || isIgnoredDirRel(child, excludes, rootAbs)) continue;
           walk(child, i, depth + 1);
         }
         return;
@@ -278,7 +278,7 @@ export function expandWorkspaceGlobs(rootAbs: string, patterns: string[], exclud
         const re = globSegmentRegex(seg);
         for (const name of listDirs(absDir)) {
           const child = relDir ? `${relDir}/${name}` : name;
-          if (name.startsWith('.') || isIgnoredDirRel(child, excludes)) continue;
+          if (name.startsWith('.') || isIgnoredDirRel(child, excludes, rootAbs)) continue;
           if (re.test(name)) walk(child, i + 1, depth + 1);
         }
         return;
@@ -290,7 +290,7 @@ export function expandWorkspaceGlobs(rootAbs: string, patterns: string[], exclud
     for (const f of found) (neg ? exclude : include).add(f);
   }
   return Array.from(include)
-    .filter((d) => !exclude.has(d) && !isIgnoredDirRel(d, excludes))
+    .filter((d) => !exclude.has(d) && !isIgnoredDirRel(d, excludes, rootAbs))
     .sort();
 }
 
@@ -329,16 +329,16 @@ export function walkSourceFiles(rootAbs: string, excludes: string[], start = '')
     for (const e of entries) {
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (isIgnoredDirRel(rel, excludes)) continue;
+        if (isIgnoredDirRel(rel, excludes, rootAbs)) continue;
         walk(rel);
       } else if (e.isFile()) {
         if (!hasSourceExtension(e.name)) continue;
-        if (isIgnoredRel(rel, excludes)) continue;
+        if (isIgnoredRel(rel, excludes, rootAbs)) continue;
         out.push(`${rootAbs}/${rel}`);
       }
     }
   };
-  if (start === '' || !isIgnoredDirRel(start, excludes)) walk(start);
+  if (start === '' || !isIgnoredDirRel(start, excludes, rootAbs)) walk(start);
   return out;
 }
 
@@ -370,7 +370,7 @@ function nestedConfigDirs(rootAbs: string, excludes: string[]): string[] {
     }
     for (const e of entries) {
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
-      if (!e.isDirectory() || isIgnoredDirRel(rel, excludes)) continue;
+      if (!e.isDirectory() || isIgnoredDirRel(rel, excludes, rootAbs)) continue;
       if (fs.existsSync(`${rootAbs}/${rel}/tsconfig.json`)) out.push(rel);
       walk(rel);
     }
@@ -400,7 +400,7 @@ export function expandIncludeDirs(rootAbs: string, scope: Scope, excludes: strin
       if (depth > 10) return;
       for (const name of listDirs(abs(relDir))) {
         const child = relDir ? `${relDir}/${name}` : name;
-        if (isIgnoredDirRel(child, excludes)) continue;
+        if (isIgnoredDirRel(child, excludes, rootAbs)) continue;
         if (re.test(child)) {
           out.add(child);
           matched = true;
@@ -423,7 +423,7 @@ export function scopedPackageDirs(rootAbs: string, dirs: string[], excludes: str
     if (dir && fs.existsSync(`${abs}/package.json`)) out.add(dir);
     for (const ws of discoverWorkspacePackages(abs, [])) {
       const full = dir ? `${dir}/${ws}` : ws;
-      if (!isIgnoredDirRel(full, excludes)) out.add(full);
+      if (!isIgnoredDirRel(full, excludes, rootAbs)) out.add(full);
     }
   }
   return Array.from(out).sort();
@@ -442,7 +442,7 @@ function discoverScoped(rootAbs: string, explicitTsconfig: string | undefined, e
   const added = new Map<string, ProgramSpec[]>();
   const inScope = (abs: string): boolean => {
     const rel = relativeTo(rootAbs, abs);
-    return rel !== undefined && scope.file(rel) && !isIgnoredRel(rel, excludes);
+    return rel !== undefined && scope.file(rel) && !isIgnoredRel(rel, excludes, rootAbs);
   };
   /** Specs a config contributes (itself and its references), each added once. */
   const addConfig = (configAbs: string): ProgramSpec[] => {
@@ -499,7 +499,7 @@ function discoverScoped(rootAbs: string, explicitTsconfig: string | undefined, e
     }
     for (const ws of discoverWorkspacePackages(dir ? `${rootAbs}/${dir}` : rootAbs, [])) {
       const full = dir ? `${dir}/${ws}` : ws;
-      if (!isIgnoredDirRel(full, excludes) && fs.existsSync(at(full, 'tsconfig.json'))) addConfig(at(full, 'tsconfig.json'));
+      if (!isIgnoredDirRel(full, excludes, rootAbs) && fs.existsSync(at(full, 'tsconfig.json'))) addConfig(at(full, 'tsconfig.json'));
     }
     const coveredByProject = !!projectSpecs?.some((s) => s.rootNames.some((f) => under(dir, f)));
     if (!ownConfig && !coveredByProject && !explicit) needsInferred.push(dir);

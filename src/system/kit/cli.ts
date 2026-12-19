@@ -1,5 +1,5 @@
 /**
- * `lay kit`: export, import, list, show, trust, untrust and remove kits of packs. Nothing here imports
+ * `lay kit`: export, import, list, show, trust, untrust and remove kits of packs, and add the library's. Nothing here imports
  * pack code: only a scan does, and only for code that was allowed. With --json, stdout is exactly one
  * object (the desktop app reads it). Exit codes: 0 ok, 2 refused or could not run.
  */
@@ -33,6 +33,7 @@ import {
   serializeKit,
   sha256,
 } from './format.js';
+import { libraryKit, libraryState, readLibrary } from './library.js';
 import { type InstalledKit, installKit, kitExists, notInstalled, packsDir, readKit, readKits, readTrust, removeKit, setTrust, writeFileAtomic } from './store.js';
 
 export interface KitCliIO {
@@ -256,7 +257,10 @@ async function show([ref]: string[], values: Values, io: KitCliIO): Promise<void
 // ---------------------------------------------------------------------------------------------
 
 async function importKit([file]: string[], values: Values, io: KitCliIO): Promise<void> {
-  const { kit, text } = readImport(path.resolve(io.cwd, file));
+  await install(readImport(path.resolve(io.cwd, file)), values, io);
+}
+
+async function install({ kit, text }: { kit: Kit; text: string }, values: Values, io: KitCliIO): Promise<void> {
   if (Buffer.byteLength(text) > MAX_KIT_BYTES) throw new KitError('invalid', 'as a kit this pack would be larger than 2 MiB');
   await assertNotBuiltin(kit.packs);
   const home = packsDir();
@@ -280,6 +284,30 @@ async function importKit([file]: string[], values: Values, io: KitCliIO): Promis
   io.stdout(`imported ${kit.name} (${kit.packs.map((p) => p.name).join(', ')})${replaced ? ', replacing the one before' : ''}\n`);
   for (const line of settingsLines(kit.settings)) io.stdout(`${line}\n`);
   if (off.length) io.stdout(`switched off until you allow it: ${off.join(', ')}\nread the code first: lay kit show ${kit.name}\n`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// library
+// ---------------------------------------------------------------------------------------------
+
+async function library(_args: string[], values: Values, io: KitCliIO): Promise<void> {
+  const home = packsDir();
+  const { kits, problems } = readLibrary();
+  const installed = new Map(readKits(home).kits.map((k) => [k.kit.name, k]));
+  const entries = kits.map((entry) => ({ ...incomingView(entry.kit, false), state: libraryState(entry, installed.get(entry.kit.name)) }));
+  if (values.json) return send(io, { ok: true, kits: entries, problems });
+  const lines = entries.length ? ['packs lay ships, ready to add (lay kit add <name>)'] : ['the library is empty'];
+  for (const entry of entries) {
+    const state = entry.state === 'not-added' ? 'not added' : entry.state === 'added' ? 'added' : `added, and the library's copy differs (lay kit add ${entry.name} --replace)`;
+    lines.push('', `${headLine(entry)}`, `  ${state}`);
+  }
+  lines.push('', ...problems.map((p) => `problem: ${oneLine(p)}`));
+  io.stdout(lines.join('\n').trimEnd() + '\n');
+}
+
+async function add([name]: string[], values: Values, io: KitCliIO): Promise<void> {
+  assertName(name, 'kit');
+  await install(libraryKit(name), values, io);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -515,6 +543,8 @@ const COMMANDS: Record<string, Command> = {
   list: { options: [], takes: '', run: list },
   show: { options: [], takes: '<kit>', run: show },
   import: { options: ['dry-run', 'replace'], takes: '<file>', run: importKit },
+  library: { options: [], takes: '', run: library },
+  add: { options: ['dry-run', 'replace'], takes: '<name>', run: add },
   export: { options: ['from', 'config', 'settings', 'name', 'description', 'out'], takes: '[<pack>...]', any: true, run: exportKit },
   trust: { options: ['sha256'], takes: '<kit>/<pack>', run: trust },
   untrust: { options: [], takes: '<kit>/<pack>', run: untrust },

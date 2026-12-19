@@ -1,0 +1,6 @@
+{
+  "name": "php",
+  "version": "1.0.0",
+  "description": "PHP and Laravel: routes, pages, models, jobs, schedules, outside services and settings",
+  "requires": ["parsers"]
+}

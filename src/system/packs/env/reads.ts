@@ -10,6 +10,8 @@ export interface EnvRead {
   site: Evidence;
   /** Read through import.meta.env, which has built-ins of its own. */
   meta: boolean;
+  /** The code gives a value for when it is not set. */
+  optional?: boolean;
 }
 
 /** Files that are not parsed as TypeScript but still read env vars. */
@@ -108,7 +110,7 @@ const SOURCE = /\.([cm]?[jt]sx?)$/i;
  * can be the real settings or credentials file that sits next to an example, and is never opened.
  */
 const MENTIONING = [
-  '**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs,sh,ps1,yml,yaml,toml,prisma,py,astro,vue,svelte}',
+  '**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs,sh,ps1,yml,yaml,toml,prisma,py,php,rb,go,rs,java,kt,cs,astro,vue,svelte}',
   '**/{package,app,vercel,project,nx,deno,firebase}.json',
   '**/Dockerfile*',
   '**/*.Dockerfile',

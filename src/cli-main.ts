@@ -27,6 +27,7 @@ import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
 import { parseArgs } from 'node:util';
+import { isVendorDir } from './analyze/util.js';
 import type { Entity, EntityKind, Evidence, Issue, IssueKind, IssueSeverity, Model, RelationKind, TypecheckInfo } from './model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS, compareIssues, compareStrings, isStructureKind } from './model/types.js';
 import type {
@@ -677,6 +678,7 @@ export function isIgnoredWatchPath(root: string, abs: string): boolean {
     const s = segs[i];
     const isLast = i === segs.length - 1;
     if (WATCH_IGNORED_DIRS.has(s)) return true;
+    if (!isLast && isVendorDir(path.resolve(root), segs, i)) return true;
     if (!isLast && ((s === 'ios' && segs[i + 1] === 'Pods') || (s === 'android' && segs[i + 1] === 'build'))) return true;
   }
   return false;

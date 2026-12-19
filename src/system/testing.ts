@@ -62,7 +62,7 @@ export async function lightModel(root: string, options: LightModelOptions = {}):
   const partitions: FilePartition[] = [];
   for (const fileName of Array.from(abs).sort()) {
     const rel = fileName.slice(rootAbs.endsWith('/') ? rootAbs.length : rootAbs.length + 1);
-    if (isIgnoredRel(rel, excludes) || (scope && !scope.file(rel))) continue;
+    if (isIgnoredRel(rel, excludes, rootAbs) || (scope && !scope.file(rel))) continue;
     let text: string;
     try {
       text = fs.readFileSync(fileName, 'utf8');
