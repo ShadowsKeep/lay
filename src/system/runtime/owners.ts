@@ -31,6 +31,17 @@ function manifestFor(core: ContextCore, file: string): PackageInfo | undefined {
   }
 }
 
+/**
+ * The innermost folder below `packageDir` that holds `file` and has an app of its own, which a pack made
+ * from another manifest (composer.json inside a package.json repository).
+ */
+export function appBetween(file: string, packageDir: string, has: (id: string) => boolean): string | undefined {
+  for (let d = dirname(file); d !== '' && d !== packageDir; d = dirname(d)) {
+    if (has(`code:app:${d}`)) return d;
+  }
+  return undefined;
+}
+
 export class OwnerResolver {
   private anchors = new Map<string, string>();
 
@@ -67,6 +78,8 @@ export class OwnerResolver {
   private fallback(site: Evidence): string {
     const pkg = manifestFor(this.core, site.file);
     const dir = pkg?.dir ?? '';
+    const inner = appBetween(site.file, dir, (id) => this.store.nodes.has(id));
+    if (inner !== undefined) return `code:app:${inner}`;
     const id = `code:app:${dir || '.'}`;
     if (!this.store.nodes.has(id)) {
       const node: SystemNode = { id, kind: 'app', name: pkg?.name ?? (dir ? basename(dir) : this.core.rootName), pack: FALLBACK_PACK, tags: ['fallback'] };

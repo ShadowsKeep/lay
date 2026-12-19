@@ -76,6 +76,20 @@ tools, and the skill: [docs/AI.md](docs/AI.md).
 A pack teaches lay a framework or library. A kit is a file of packs you can export and share. Code in an
 imported kit stays switched off until you trust it by its hash. See [docs/PACKS.md](docs/PACKS.md).
 
+Some packs come with lay, ready to add: **PHP and Laravel** (`php`) and **Expo** (`expo`). Each is added
+the same way:
+
+```sh
+node dist/cli.js kit add php
+node dist/cli.js kit show php                        # read it, copy its sha256
+node dist/cli.js kit trust php/php --sha256 <hex>
+```
+
+`expo` reads an app's settings, push, web pages, sign-in and the links from your back end into it.
+
+Packs for other languages can use the parsers lay ships for PHP, Python, Ruby, Go, Java, C#, Rust and
+Kotlin.
+
 ## Docs
 
 - [Wiki](https://github.com/ShadowsKeep/lay/wiki): guides

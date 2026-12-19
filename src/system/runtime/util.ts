@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Evidence } from '../../model/types.js';
-import { isExcluded, isExcludedDir, normalizeExcludes } from '../../analyze/util.js';
+import { isExcluded, isExcludedDir, isVendorDir, normalizeExcludes } from '../../analyze/util.js';
 import { compareStrings } from '../../model/types.js';
 import { isSecretFile } from './secrets.js';
 
@@ -322,12 +322,13 @@ export interface IgnoreRules {
  * Default ignores + user excludes. Excludes mean exactly what they mean to the analyzer: a bare
  * directory name (any depth), a path prefix ("src/legacy") or a glob ("*.gen.ts").
  */
-export function createIgnore(excludes: readonly string[] | undefined): IgnoreRules {
+export function createIgnore(excludes: readonly string[] | undefined, rootAbs?: string): IgnoreRules {
   const user = normalizeExcludes((excludes ?? []).filter((x): x is string => typeof x === 'string'));
   const segIgnored = (segs: string[], upto: number): boolean => {
     for (let i = 0; i < upto; i++) {
       const s = segs[i];
       if (DEFAULT_IGNORED_DIRS.has(s)) return true;
+      if (rootAbs !== undefined && isVendorDir(rootAbs, segs, i)) return true;
       for (const [a, b] of DEFAULT_IGNORED_PAIRS) if (s === a && segs[i + 1] === b && i + 1 < upto) return true;
     }
     return false;

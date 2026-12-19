@@ -7,10 +7,11 @@
  * code belongs to whatever owns that code (the app node unless another pack claims it): which screen
  * triggers it is not knowable from the call site.
  *
- * Not read: app.config.js/ts (only app.json, so a router root set there is not seen).
+ * The router root, redirects and rewrites come from app.json and app.config.ts|js, read and not run.
  */
 import { compareStrings } from '../../../model/types.js';
 import { definePack, type PackContext, type PackEmitter } from '../../types.js';
+import { type ConfigValue, readExpoConfig } from '../../runtime/expo-config.js';
 import {
   type App,
   HTTP_METHODS,
@@ -47,26 +48,38 @@ const PLATFORM = /\.(ios|android|web|native)$/;
 interface AppConfig {
   name?: string;
   root?: string;
-  /** Paths app.json redirects or rewrites: they work without a route file. */
-  sources: string[];
+  /** Redirects and rewrites; `to` only when written. */
+  redirects: Array<{ from: string; to?: string }>;
+  /** Some redirects cannot be seen: an href no route serves may still work. */
+  quiet: boolean;
+  /** The config file that decides, for evidence. */
+  file?: string;
 }
 
+const writtenText = (value: ConfigValue | undefined): string | undefined => (value?.kind === 'written' ? value.value : undefined);
+
 function appConfig(ctx: PackContext, app: App): AppConfig {
-  const json = ctx.readJson<Record<string, any>>(join(app.dir, 'app.json'));
-  const expo = (json?.expo ?? json) as Record<string, any> | undefined;
-  const out: AppConfig = { sources: [] };
-  if (!expo || typeof expo !== 'object') return out;
-  if (typeof expo.name === 'string') out.name = expo.name;
-  if (typeof expo.extra?.router?.root === 'string') out.root = expo.extra.router.root;
-  for (const plugin of Array.isArray(expo.plugins) ? expo.plugins : []) {
-    if (!Array.isArray(plugin) || plugin[0] !== 'expo-router' || !plugin[1]) continue;
-    const options = plugin[1] as Record<string, any>;
-    if (typeof options.root === 'string') out.root = options.root;
-    for (const list of [options.redirects, options.rewrites]) {
-      for (const entry of Array.isArray(list) ? list : []) if (typeof entry?.source === 'string') out.sources.push(entry.source);
-    }
+  const config = readExpoConfig(ctx, app.dir);
+  const out: AppConfig = { redirects: [], quiet: config.router.unreadable, file: config.files[config.files.length - 1] };
+  const name = writtenText(config.name);
+  const root = writtenText(config.router.root);
+  if (name !== undefined) out.name = name;
+  if (root !== undefined) out.root = root;
+  for (const redirect of config.router.redirects) {
+    const from = writtenText(redirect.source);
+    if (from === undefined) out.quiet = true;
+    else out.redirects.push({ from, to: writtenText(redirect.destination) });
   }
   return out;
+}
+
+/** A redirect out of the app: the app goes to that host. */
+function linkRedirect(ctx: PackContext, emit: PackEmitter, system: string, file: string | undefined, to: string): void {
+  const host = /^https?:\/\/([^/?#:]+)/i.exec(to)?.[1];
+  if (!host || !file) return;
+  const line = (ctx.readText(file)?.split('\n').findIndex((l) => l.includes(to)) ?? -1) + 1;
+  const id = emit.node(ctx.service(host.toLowerCase()));
+  emit.link({ kind: 'navigates', from: system, to: id, evidence: [ctx.evidenceAtLine(file, line || 1)], confidence: 'declared' });
 }
 
 /** The router directory: the configured one, else src/app, else app (as Expo CLI picks it). */
@@ -115,6 +128,8 @@ function discoverRoutes(ctx: PackContext, root: string): Route[] {
     const platform = PLATFORM.exec(name)?.[1];
     if (platform) name = name.slice(0, -(platform.length + 1));
     const api = name.endsWith('+api');
+    // Expo does not serve a platform variant of an API route
+    if (api && platform) continue;
     if (api) name = name.slice(0, -4);
     if (!api && name.startsWith('+') && name !== '+not-found') continue;
     const kind = api ? 'api' : name === '_layout' ? 'layout' : 'screen';
@@ -162,7 +177,13 @@ function extractApp(ctx: PackContext, emit: PackEmitter, found: Found, apps: rea
 
   const table = new RouteTable();
   table.addKnown(segmentsOf(['_sitemap']));
-  for (const source of config.sources) table.addKnown(segmentsOf(hrefSegments(source)));
+  for (const { from, to } of config.redirects) {
+    table.addKnown(segmentsOf(hrefSegments(from)));
+    if (to === undefined) continue;
+    if (to.startsWith('/') && !to.startsWith('//') && !`${from}${to}`.includes('[')) table.addRedirect(from, to);
+    else linkRedirect(ctx, emit, system, config.file, to);
+  }
+  if (config.quiet) ctx.log(`${app.dir || '.'}: redirects are computed; unknown routes are not reported for this app`);
   const publicDir = join(app.dir, 'public');
   for (const file of ctx.glob('**/*')) if (under(file, publicDir)) table.addKnownPath(file.slice(publicDir.length));
 
@@ -269,6 +290,7 @@ function extractApp(ctx: PackContext, emit: PackEmitter, found: Found, apps: rea
         values: site.values,
         table,
         severity: 'error',
+        quiet: config.quiet,
         // a platform variant is not the node's anchor, so name the source
         from: own && own.route.files[0] !== file ? own.id : undefined,
         fromGroups,

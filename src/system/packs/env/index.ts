@@ -8,9 +8,10 @@
  * "PREFIX_*" never reported), includeTests (default false).
  */
 import { compareStrings } from '../../../model/types.js';
+import { readEasProfiles } from '../../runtime/expo-config.js';
 import { type PackContext, type PackEmitter, type SystemSnapshot, definePack } from '../../types.js';
 import { ownerKeys, sortedSet } from '../http/group.js';
-import { isGenerated } from '../http/sources.js';
+import { isGenerated, isTestFile } from '../http/sources.js';
 import { type DeclarationFile, type DeclarationType, EXAMPLE_ENV_FILE, findDeclarations } from './declarations.js';
 import { ENV_HINT, type EnvRead, findReads, mentioned } from './reads.js';
 
@@ -118,6 +119,11 @@ export default definePack({
     return reader ? { applies: true, reason: `environment variables read, e.g. in ${reader}` } : { applies: false, reason: 'no environment variables' };
   },
 
+  detectLate(_ctx, system) {
+    const [first] = system.envReads;
+    return first ? { applies: true, reason: `environment variables read, e.g. in ${first.site.file}` } : false;
+  },
+
   extract(ctx, emit) {
     const declarations = findDeclarations(ctx, ctx.options<Options>().files ?? []);
     states.set(ctx, { declarations });
@@ -140,14 +146,25 @@ export default definePack({
     states.delete(ctx);
     const { declarations } = state;
     const options = ctx.options<Options>();
-    const reads = findReads(ctx, !!options.includeTests);
+    // and what other packs saw in languages this one does not read
+    const fromPacks = system.envReads.filter((r) => options.includeTests || !isTestFile(r.site.file));
+    const reads: EnvRead[] = [...findReads(ctx, !!options.includeTests), ...fromPacks.map((r) => ({ name: r.name, site: r.site, meta: false, optional: r.hasDefault }))];
     links(ctx, emit, system, declarations, reads);
 
     const reported = new Set<string>();
     const ignore = options.ignore ?? [];
+    const stored = new Map<string, boolean>();
+    // EAS keeps public variables on its servers when a build profile names an environment
+    const onEas = (read: EnvRead): boolean => {
+      if (!read.name.startsWith('EXPO_PUBLIC_')) return false;
+      const dir = ctx.packageFor(read.site.file)?.dir ?? '';
+      let found = stored.get(dir);
+      if (found === undefined) stored.set(dir, (found = readEasProfiles(ctx, dir).some((p) => !!p.environment)));
+      return found;
+    };
     for (const read of reads) {
       const key = `${read.site.file}\u0000${read.name}`;
-      if (reported.has(key) || isIgnored(ctx, read, ignore) || declarations.some((d) => declares(d, read.name))) continue;
+      if (read.optional || reported.has(key) || isIgnored(ctx, read, ignore) || declarations.some((d) => declares(d, read.name)) || onEas(read)) continue;
       reported.add(key);
       emit.issue({
         kind: 'env/undeclared',

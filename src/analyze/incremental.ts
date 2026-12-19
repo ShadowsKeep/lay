@@ -173,7 +173,7 @@ export class IncrementalAnalyzer {
     if (rel === undefined || rel === '') return false;
     if (!hasSourceExtension(rel)) return false;
     if (this.scope && !this.scope.file(rel)) return false;
-    return !isIgnoredRel(rel, this.excludes);
+    return !isIgnoredRel(rel, this.excludes, this.rootAbs);
   }
 
   dispose(): void {
@@ -193,7 +193,7 @@ export class IncrementalAnalyzer {
       for (const sf of b.program.getSourceFiles()) {
         if (!isCandidateSourceFile(b.program, sf)) continue;
         const rel = relativeTo(this.rootAbs, sf.fileName);
-        if (rel === undefined || isIgnoredRel(rel, this.excludes)) continue;
+        if (rel === undefined || isIgnoredRel(rel, this.excludes, this.rootAbs)) continue;
         if (this.scope && !this.scope.file(rel)) continue;
         if (wanted && !wanted(rel, sf.fileName)) continue;
         const key = relKey(rel);

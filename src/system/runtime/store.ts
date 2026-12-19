@@ -6,7 +6,7 @@
 import type { Evidence } from '../../model/types.js';
 import { compareEvidence, compareStrings } from '../../model/types.js';
 import { DETAIL_ATTR } from '../access-detail.js';
-import type { AttrValue, KindStyle, PackEmitter, SystemIssue, SystemLink, SystemNode, SystemSnapshot } from '../types.js';
+import type { AttrValue, EnvReadInput, KindStyle, PackEmitter, SystemIssue, SystemLink, SystemNode, SystemSnapshot } from '../types.js';
 import { canonicalEvidence, isEvidence, safeRel, sortedUnique, toPosix } from './util.js';
 
 export interface StoredLink {
@@ -176,6 +176,8 @@ export class SystemStore {
   pendingIssues: RawIssue[] = [];
   readonly envBindings = new Map<string, { nodeId: string; evidence?: Evidence }>();
   private readonly endpointMap = new Map<string, Endpoint>();
+  /** By site and name, so two packs that see one read report it once. */
+  readonly envReads = new Map<string, EnvReadInput>();
   readonly nodeStyles = new Map<string, KindStyle>();
   readonly linkStyles = new Map<string, KindStyle>();
 
@@ -250,6 +252,9 @@ export class SystemStore {
           .map((k) => [k, { ...this.envBindings.get(k)! }]),
       ),
       endpoints: this.endpoints().map((e) => ({ ...e })),
+      envReads: Array.from(this.envReads.values())
+        .sort((a, b) => compareEvidence(a.site, b.site) || compareStrings(a.name, b.name))
+        .map((r) => ({ ...r })),
       node: (id) => byId.get(id),
     };
   }
@@ -354,6 +359,13 @@ export function createEmitter(packName: string, store: SystemStore, entityAt: (f
       if (ep.baseEnv?.length) out.baseEnv = sortedUnique(ep.baseEnv);
       if (ep.host) out.host = ep.host;
       ops.push(() => store.addEndpoint(out));
+    },
+    envRead(read) {
+      const name = requireString(read.name, 'envRead name');
+      const out: EnvReadInput = { name, site: checkEvidence(read.site, `envRead ${name}`) };
+      if (read.hasDefault) out.hasDefault = true;
+      const key = `${out.site.file}\u0000${out.site.line}\u0000${out.site.col}\u0000${name}`;
+      ops.push(() => store.envReads.set(key, out));
     },
     nodeStyle(kind, style) {
       const copy = { ...style, color: safeColor(style.color, log) };

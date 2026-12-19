@@ -48,12 +48,24 @@ function propertyOf(obj: ts.ObjectLiteralExpression, name: string): ts.Expressio
   return undefined;
 }
 
-/** The literal texts one substitution or concatenation operand can have, or a single HOLE. */
-function pieces(sf: ts.SourceFile, expr: ts.Expression, depth: number): string[] {
+/**
+ * The literal texts one substitution or concatenation operand can have, or a single HOLE. `heads` is
+ * what stands before it and `next` what follows ('' at the end, undefined when unknown): an empty
+ * value that would leave a whole path segment empty is not one of them.
+ */
+function pieces(sf: ts.SourceFile, expr: ts.Expression, depth: number, heads: readonly string[], next: string | undefined): string[] {
   const e = unwrap(expr);
   if (ts.isNumericLiteral(e)) return [e.text];
   const values = hrefValues(sf, e, depth + 1);
-  return values.length ? values.map((v) => v.href) : [HOLE];
+  if (!values.length) return [HOLE];
+  if (next !== undefined && (next === '' || /^[/?#]/.test(next)) && heads.every((h) => h.endsWith('/'))) {
+    const filled = values.filter((v) => v.href !== '');
+    // the empty value was only one possibility: the value is otherwise a run-time one
+    const runtime = values.some((v) => v.href === '' && v.partial);
+    if (filled.length) return [...filled.map((v) => v.href), ...(runtime ? [HOLE] : [])];
+    if (runtime) return [HOLE];
+  }
+  return values.map((v) => v.href);
 }
 
 /** Every combination of two parts; beyond a small number the second part counts as unknown. */
@@ -73,13 +85,31 @@ export function hrefValues(sf: ts.SourceFile, expr: ts.Expression, depth = 0): H
   if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return [value(e.text)];
   if (ts.isTemplateExpression(e)) {
     let out = [e.head.text];
-    for (const span of e.templateSpans) out = combine(out, pieces(sf, span.expression, depth)).map((o) => o + span.literal.text);
+    e.templateSpans.forEach((span, i) => {
+      const text = span.literal.text;
+      const next = text !== '' || i === e.templateSpans.length - 1 ? text : undefined;
+      out = combine(out, pieces(sf, span.expression, depth, out, next)).map((o) => o + text);
+    });
     return uniqueValues(out.map(value));
   }
   if (ts.isBinaryExpression(e)) {
     const op = e.operatorToken.kind;
     if (op === ts.SyntaxKind.PlusToken) {
-      const out = combine(pieces(sf, e.left, depth), pieces(sf, e.right, depth));
+      const terms: ts.Expression[] = [];
+      const collect = (x: ts.Expression): void => {
+        const t = unwrap(x);
+        if (ts.isBinaryExpression(t) && t.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+          collect(t.left);
+          collect(t.right);
+        } else terms.push(t);
+      };
+      collect(e);
+      let out = pieces(sf, terms[0], depth, [], undefined);
+      for (let i = 1; i < terms.length; i++) {
+        const after = terms[i + 1];
+        const next = !after ? '' : ts.isStringLiteralLike(after) ? after.text : undefined;
+        out = combine(out, pieces(sf, terms[i], depth, out, next));
+      }
       return uniqueValues(out.filter((o) => o.split(HOLE).join('') !== '').map(value));
     }
     if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) {

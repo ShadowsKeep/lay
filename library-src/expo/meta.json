@@ -1,0 +1,6 @@
+{
+  "name": "expo",
+  "version": "1.0.0",
+  "description": "Expo apps: settings, build profiles, push, web pages, sign-in and links into the app",
+  "requires": ["parsers"]
+}

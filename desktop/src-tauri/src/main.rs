@@ -714,7 +714,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             status, recent, pick_folder, pick_config, open, cancel,
             screen::projects, screen::forget, screen::packs, screen::kit_preview, screen::kit_import, screen::kit_show, screen::kit_trust,
-            screen::kit_untrust, screen::kit_remove, screen::kit_export, screen::ai_setup, screen::save_skill
+            screen::kit_untrust, screen::kit_remove, screen::kit_export, screen::kit_library, screen::kit_add, screen::ai_setup, screen::save_skill
         ])
         .setup(|app| {
             let handle = app.handle();

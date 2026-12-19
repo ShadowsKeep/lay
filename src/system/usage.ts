@@ -1,6 +1,7 @@
 /** `lay kit`'s part of `lay help`, also printed by `lay kit help`. */
 export const KIT_USAGE = `  lay kit list | show <kit> | remove <kit>
   lay kit import <file> [--dry-run] [--replace]
+  lay kit library  |  lay kit add <name> [--dry-run] [--replace]     the packs lay ships, such as PHP
   lay kit export [<pack>...] [--from <dir>] [--config <file>] [--settings] [--name <kit>]
                  [--description <text>] [--out <file>]
   lay kit trust <kit>/<pack> --sha256 <hex>  |  lay kit untrust <kit>/<pack>

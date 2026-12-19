@@ -67,7 +67,8 @@ describe('expo-router pack', () => {
       '/onboard/pin -> /onboard/welcome declared app/onboard/pin.web.tsx:4:3',
       '/onboard/welcome -> /onboard/pin inferred app/onboard/welcome.tsx:4:3',
       '/settings -> layout:/memberships inferred app/(tabs)/settings.tsx:13:30',
-      '/settings -> /(tabs) declared app/(tabs)/settings.tsx:12:13',
+      // also '/old-home', which app.json redirects to "/"
+      '/settings -> /(tabs) declared app/(tabs)/settings.tsx:12:13 app/(tabs)/settings.tsx:21:30',
       '/settings -> /docs/[...path] inferred app/(tabs)/settings.tsx:9:13',
       '/settings -> /onboard/pin declared app/(tabs)/settings.tsx:14:30 app/(tabs)/settings.tsx:15:30',
       // both arms of a conditional inside a template

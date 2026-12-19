@@ -41,7 +41,7 @@ function align(call: readonly string[], declared: readonly Pattern[]): Array<[Pa
 }
 
 /** Higher is more specific; undefined = no match. */
-function score(call: readonly string[], declared: readonly string[]): { score: number; literal: boolean } | undefined {
+function score(call: readonly string[], declared: readonly string[], open: boolean): { score: number; literal: boolean } | undefined {
   const patterns = declared.map(pattern);
   const aligned = align(call, patterns);
   if (!aligned) return undefined;
@@ -53,6 +53,8 @@ function score(call: readonly string[], declared: readonly string[]): { score: n
       if (part !== p.v) return undefined;
       points += 2;
     } else {
+      // a value that may be a path is not one segment's worth of parameter
+      if (open && dynamic(part)) return undefined;
       points += 1;
       exact = false;
     }
@@ -68,18 +70,33 @@ export interface MatchResult {
 
 /**
  * The most specific endpoints serving `path` (several = ambiguous). Catch-alls with nothing fixed in
- * front of them ("*", "/[...slug]") are never matched: they would swallow every call.
+ * front of them ("*", "/[...slug]") are never matched: they would swallow every call. `open`: a
+ * parameter nobody bound supplies part of the path.
  */
-export function matchEndpoints(endpoints: readonly Endpoint[], path: string, method: string | undefined): MatchResult {
+export function matchEndpoints(endpoints: readonly Endpoint[], path: string, method: string | undefined, open = false): MatchResult {
   const call = segments(path);
   if (!call.length || call.every(dynamic)) return { matches: [], wrongMethod: false };
+  // "orders*": a word with something unknown glued to it, usually a query string
+  const word = /^([^*$]+)\*$/.exec(call[call.length - 1])?.[1];
+  if (word !== undefined) {
+    // unless that something may be a path of its own
+    if (open) return { matches: [], wrongMethod: false };
+    // the route written as the word wins over one that takes anything there
+    const named = endpoints.filter((e) => segments(e.path).at(-1) === word);
+    const written = best(named, [...call.slice(0, -1), word], method, false);
+    if (written.matches.length) return { matches: written.matches.map((m) => ({ ...m, literal: false })), wrongMethod: false };
+  }
+  return best(endpoints, call, method, open);
+}
+
+function best(endpoints: readonly Endpoint[], call: readonly string[], method: string | undefined, open: boolean): MatchResult {
   let wrongMethod = false;
-  let best = -1;
+  let top = -1;
   let matches: Match[] = [];
   for (const endpoint of endpoints) {
     const declared = segments(endpoint.path);
     if (declared.length && !declared.some((s) => pattern(s).t === 'lit')) continue;
-    const hit = score(call, declared);
+    const hit = score(call, declared, open);
     if (!hit) continue;
     const allowed = endpoint.method === '*' || method === undefined || endpoint.method === method || (method === 'HEAD' && endpoint.method === 'GET');
     if (!allowed) {
@@ -87,11 +104,11 @@ export function matchEndpoints(endpoints: readonly Endpoint[], path: string, met
       continue;
     }
     const points = hit.score * 2 + (endpoint.method === method ? 1 : 0);
-    if (points > best) {
-      best = points;
+    if (points > top) {
+      top = points;
       matches = [];
     }
-    if (points === best && !matches.some((m) => m.endpoint.nodeId === endpoint.nodeId)) matches.push({ endpoint, literal: hit.literal });
+    if (points === top && !matches.some((m) => m.endpoint.nodeId === endpoint.nodeId)) matches.push({ endpoint, literal: hit.literal });
   }
   return { matches, wrongMethod: wrongMethod && !matches.length };
 }

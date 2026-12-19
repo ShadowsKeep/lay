@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 (2026-12-19)
+
+- PHP and Laravel, as a pack you add (`lay kit add php`, or the desktop **Packs** page): routes, pages, Ziggy `route()` links, Eloquent reads and writes followed through your own classes, jobs, listeners, mail, commands, the schedule, outside services and settings.
+- Expo, as a pack you add (`lay kit add expo`): app settings and build profiles, the push service, web pages and sign-in the app opens, and links from your back end into the app.
+- The `php` pack knows the Composer packages that send Expo push messages.
+- Requests made through your own helper are drawn at the screens and hooks that call it, instead of at the helper when every use of it could be followed, and `tsconfig` path aliases and workspace package imports are followed.
+- Fixed: redirects and settings written in `app.config.ts`; paths with empty or built parts; a phone app's base address (from `eas.json`, `app.config` `extra` or a written default) counts as part of the path, and a phone app's relative request is no longer matched to another package's route on its own.
+- A library of ready packs: `lay kit library` and `lay kit add <name>`. Added code is off until you allow it.
+- Pack authors: `ctx.parse()` with grammars for PHP, Python, Ruby, Go, Java, C#, Rust and Kotlin (or your own), `ctx.service()`, `emit.envRead()`, `detectLate` and `requires` (see `docs/PACKS.md`).
+- A `vendor/` folder beside a `composer.json` or `go.mod` is no longer scanned, and code in a `composer.json` folder belongs to that folder's app.
+- Faster scans: a large file is no longer read again for every HTTP call in it.
+- The env report now also runs on a project with no JavaScript when a pack reports settings.
+
 ## 0.2.1 (2026-12-15)
 
 - Desktop app: after a project is opened the window waits on the start page, which now says "Opening the map" and shows a loader, until lay's page answers. Before, it went to the page at once; on a large project lay can stay busy for a minute after it is ready, the old screen looked idle, and opening the project again meanwhile ended on the browser's "refused to connect" page. If lay's page has not answered after 5 minutes, lay is stopped and the start page says so.

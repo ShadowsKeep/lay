@@ -138,6 +138,30 @@ pub async fn packs(app: AppHandle) -> Result<Value, String> {
     ask(&bundled(&app, None)?, &["kit", "list", "--json"])
 }
 
+/// The packs lay ships, and whether each is already added.
+#[tauri::command]
+pub async fn kit_library(app: AppHandle) -> Result<Value, String> {
+    ask(&bundled(&app, None)?, &["kit", "library", "--json"])
+}
+
+/// Adds a pack lay ships. Its code stays off until it is allowed. None when the person said no to
+/// replacing the one they have.
+#[tauri::command]
+pub async fn kit_add(app: AppHandle, kit: String) -> Result<Option<Value>, String> {
+    let kit = name(&kit)?.to_string();
+    let lay = bundled(&app, None)?;
+    let preview = ask(&lay, &["kit", "add", &kit, "--dry-run", "--json"])?;
+    let mut args = vec!["kit", "add", kit.as_str(), "--json"];
+    if preview["replaced"] == json!(true) {
+        let question = format!("Replace the kit {kit} on this computer with the copy lay ships?\n\nCode that changes is switched off until you allow it again.");
+        if !confirmed(&app, "Replace kit", question, "Replace") {
+            return Ok(None);
+        }
+        args.push("--replace");
+    }
+    ask(&lay, &args).map(Some)
+}
+
 /// The app's own copy of the kit being looked at.
 fn stash(app: &AppHandle, bytes: &[u8]) -> Result<String, String> {
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;

@@ -193,6 +193,22 @@ async function showPacks() {
   $('no-kits').hidden = kits.length > 0;
   $('kits').replaceChildren(...kits.map(kitRow));
   if (packs.problems?.length) fail(packs.problems.join('\n'));
+  const library = await run('kit_library');
+  if (library) $('library').replaceChildren(...(library.kits ?? []).map(libraryRow));
+}
+
+function libraryRow(kit) {
+  const title = el('span', {}, el('strong', { textContent: kit.name }), printable(` ${kit.version ?? ''} ${kit.description ?? ''}`));
+  const head = el('div', { className: 'kit-head' }, title);
+  if (kit.state === 'added') head.append(el('span', { className: 'muted', textContent: 'Added' }));
+  else {
+    const add = el('button', { textContent: kit.state === 'differs' ? 'Update…' : 'Add' });
+    add.addEventListener('click', async () => {
+      if (await run('kit_add', { kit: kit.name })) await showPacks();
+    });
+    head.append(add);
+  }
+  return el('li', { className: 'kit' }, head);
 }
 
 function packRow(kit, pack) {

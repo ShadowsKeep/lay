@@ -3,6 +3,24 @@
 A **pack** teaches lay a framework or library: which parts it has and how they connect. Some are built in.
 A **kit** is one file holding packs (and a few settings) that you can give to someone else.
 
+## Ready packs
+
+Some packs come with lay. In the desktop app, open **Packs**, press **Add** under **Library**, then read and
+allow the code. From a terminal:
+
+```sh
+node dist/cli.js kit library
+node dist/cli.js kit add php
+node dist/cli.js kit show php                        # read the code and copy its sha256
+node dist/cli.js kit trust php/php --sha256 <hex>
+```
+
+`php` reads PHP and Laravel projects: routes, pages, data, jobs, the schedule, outside services and
+settings.
+
+`expo` adds what the built-in router pack leaves out of an Expo app: its settings and build profiles,
+push, the web pages it opens, sign-in and the links from your back end into it. Add it the same way.
+
 ## Share
 
 ```sh

@@ -9,6 +9,7 @@ import { loadConfigDetailed } from './config.js';
 import { ContextCore } from './context.js';
 import { type LoadedPack, type PackFailure, SKIPPED_CODE_PREFIX, UNTRUSTED_CODE_PREFIX, discoverBuiltins, errorMessage, loadInstalledPacks, loadLocalPacks } from './load.js';
 import { OwnerResolver } from './owners.js';
+import { initParsers } from './parsers.js';
 import { SystemStore, canonicalLink, canonicalNode, createEmitter, finalizeIssues } from './store.js';
 import { DEFAULT_LINK_STYLES, DEFAULT_NODE_STYLES } from './styles.js';
 
@@ -127,14 +128,23 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
   };
 
   // ---- detect -------------------------------------------------------------------------------
+  try {
+    await initParsers();
+  } catch (err) {
+    progress(`the parsers cannot start: ${errorMessage(err, core.root)}`);
+  }
   interface Active {
     entry: LoadedPack;
     info: PackRunInfo;
     ms: number;
+    /** Place in the run order, which packs that join late keep. */
+    order: number;
   }
   const selected = Array.from(byName.values()).filter((e) => !only || only.has(e.pack.name));
   const active: Active[] = [];
-  for (const entry of orderPacks(selected, progress)) {
+  /** Said no, and may be asked again once every pack has extracted. */
+  const waiting: Active[] = [];
+  for (const [order, entry] of orderPacks(selected, progress).entries()) {
     const info = describe(entry);
     infos.push(info);
     const name = entry.pack.name;
@@ -148,7 +158,8 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
       const applies = typeof result === 'boolean' ? result : !!result?.applies;
       if (typeof result === 'object' && result?.reason) info.reason = result.reason;
       info.applied = applies;
-      if (applies) active.push({ entry, info, ms: 0 });
+      if (applies) active.push({ entry, info, ms: 0, order });
+      else if (entry.pack.detectLate) waiting.push({ entry, info, ms: 0, order });
     } catch (err) {
       info.error = `detect: ${errorMessage(err, core.root)}`;
       log(info.error);
@@ -179,20 +190,44 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
     }
     a.ms += performance.now() - t0;
   };
-  for (const a of active) {
+  // one context per pack for both phases, so a pack may key per-run state on it
+  const prepare = (a: Active) => {
     const log = (m: string) => progress(`[${a.entry.pack.name}] ${m}`);
-    // one context per pack for both phases, so a pack may key per-run state on it
     contexts.set(a, { ctx: core.forPack(a.entry.pack.name, log), log });
-  }
-  for (const a of active) {
-    progress(`pack ${a.entry.pack.name}: extract`);
-    await stage(a, 'extract');
-  }
-  owners.resolvePending();
-  for (const a of active) {
-    if (a.info.error || !a.entry.pack.finalize) continue;
-    await stage(a, 'finalize');
+  };
+  active.forEach(prepare);
+  try {
+    for (const a of active) {
+      progress(`pack ${a.entry.pack.name}: extract`);
+      await stage(a, 'extract');
+    }
     owners.resolvePending();
+    for (const a of waiting) {
+      prepare(a);
+      const { ctx, log } = contexts.get(a)!;
+      try {
+        const result = a.entry.pack.detectLate!(ctx, store.snapshot());
+        if (!(typeof result === 'boolean' ? result : result?.applies)) continue;
+        if (typeof result === 'object' && result.reason) a.info.reason = result.reason;
+      } catch (err) {
+        a.info.error = `detectLate: ${errorMessage(err, core.root)}`;
+        log(a.info.error);
+        continue;
+      }
+      a.info.applied = true;
+      active.push(a);
+      progress(`pack ${a.entry.pack.name}: extract`);
+      await stage(a, 'extract');
+      owners.resolvePending();
+    }
+    active.sort((a, b) => a.order - b.order);
+    for (const a of active) {
+      if (a.info.error || !a.entry.pack.finalize) continue;
+      await stage(a, 'finalize');
+      owners.resolvePending();
+    }
+  } finally {
+    core.parsers.dispose();
   }
 
   if (core.refused.size) {

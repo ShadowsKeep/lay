@@ -10,7 +10,9 @@ import { type Scope, createScope } from '../../analyze/scope.js';
 import type { Entity, EntityId, Evidence, Model } from '../../model/types.js';
 import { compareStrings } from '../../model/types.js';
 import type { LayConfig, PackageInfo, PackContext } from '../types.js';
+import { ParseSession } from './parsers.js';
 import { isSecretFile } from './secrets.js';
+import { serviceNode } from './services.js';
 import {
   LineTable,
   MAP_FILE_GLOBS,
@@ -298,6 +300,7 @@ export class ContextCore {
   private texts = new Map<string, { text: string | null; table?: LineTable }>();
   private textChars = 0;
   private asts = new Map<string, ts.SourceFile | null>();
+  readonly parsers = new ParseSession((rel) => this.readText(rel));
   private pkgs?: PackageInfo[];
   private pkgByDir?: Map<string, PackageInfo>;
   private symbolIndex?: Map<string, SymbolSpan[]>;
@@ -313,7 +316,7 @@ export class ContextCore {
     this.root = absPosix(root);
     this.rootName = model.rootName || basename(this.root) || this.root;
     this.config = config;
-    this.ignore = createIgnore(config.exclude);
+    this.ignore = createIgnore(config.exclude, this.root);
     const codeScope = createScope(config.include);
     this.readScope = config.include?.length ? createScope([...config.include, ...(config.packInclude ?? [])]) : undefined;
     this.model = codeScope ? scopedModel(model, codeScope) : model;
@@ -597,6 +600,8 @@ export class ContextCore {
       readJson: <T>(rel: string) => core.readJson<T>(rel),
       readYaml: <T>(rel: string) => core.readYaml<T>(rel, log),
       ast: (rel) => core.ast(rel),
+      parse: (rel, grammar) => core.parsers.parse(rel, grammar, log),
+      service: (hostOrPackage) => serviceNode(hostOrPackage),
       evidenceAt: (sf, node) => core.evidenceAt(sf, node),
       evidenceAtLine: (rel, line, col) => core.evidenceAtLine(rel, line, col),
       entityAt: (rel, line) => core.entityAt(rel, line),

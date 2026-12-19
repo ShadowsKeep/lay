@@ -5,16 +5,20 @@
  *  - env-prefixed URLs resolve through env bindings, else to a "$VAR" node tagged "unbound";
  *  - relative and env-prefixed paths are matched against the endpoints other packs registered,
  *    and an /api path nothing serves is an "http/unknown-endpoint" warning.
- * Options (packOptions.http): includeTests (default false).
+ * Options (packOptions.http): includeTests (default false); apiEnv: the variables that hold this
+ * codebase's own address, so that no other one is matched against its endpoints.
  */
 import { compareStrings } from '../../../model/types.js';
+import { isPhoneApp } from '../../runtime/expo-config.js';
 import { type Evidence, type PackContext, type PackEmitter, type SystemSnapshot, definePack } from '../../types.js';
-import { CALL_HINT, CallFinder, type HttpCall } from './calls.js';
+import { matchThroughBase } from './base.js';
+import { CALL_HINT, CallFinder, type Client, type HttpCall } from './calls.js';
+import { Follower } from './follow.js';
 import { ownerKeys, sortedSet, uniform } from './group.js';
 import { type Endpoint, couldServe, matchEndpoints } from './match.js';
 import { SDK_HINT, findSdkUses } from './sdks.js';
-import { serviceFor, serviceIdFor, serviceNode } from './services.js';
-import { Sources, isGenerated, isTestFile } from './sources.js';
+import { serviceFor, serviceIdFor, serviceNode } from '../../runtime/services.js';
+import { type FileScope, Sources, isGenerated, isTestFile } from './sources.js';
 import { type Target, isLocalHost, targetOf } from './target.js';
 import { type Alt, keyOf } from './values.js';
 
@@ -29,6 +33,10 @@ interface Draft {
   to: string;
   site: Evidence;
   inferred: boolean;
+  /** A parameter nobody bound supplies part of the path. */
+  open?: boolean;
+  unrouted?: boolean;
+  through?: string;
   method?: string;
   path?: string;
   env?: string;
@@ -37,6 +45,9 @@ interface Draft {
 }
 
 const states = new WeakMap<PackContext, State>();
+
+/** Calls may all go through a client built here and used by its imported name. */
+const BUILDS_CLIENT = /\b(?:axios|ky|got|ofetch)\s*\.\s*(?:create|extend)\s*\(/;
 
 const sourcesOf = (ctx: PackContext): string[] => {
   const tests = !!ctx.options<{ includeTests?: boolean }>().includeTests;
@@ -57,24 +68,64 @@ function collect(ctx: PackContext): State {
     for (const base of finder.axiosDefaults(file)) bases.set(dir, [...(bases.get(dir) ?? []), base]);
   }
 
+  const intercepted = new Set(
+    files.filter((rel) => /\baxios\.interceptors\.request\.use\s*\(/.test(ctx.readText(rel) ?? '')).map((rel) => ctx.packageFor(rel)?.dir ?? ''),
+  );
+
+  const defaultsOf = (rel: string): Client | undefined => {
+    const set = bases.get(ctx.packageFor(rel)?.dir ?? '');
+    if (!set) return undefined;
+    const same = new Set(set.map((alts) => alts.map((a) => keyOf(a.parts)).join('|'))).size === 1;
+    return same ? { lib: 'axios', base: set[0] } : { lib: 'axios', baseUnknown: true };
+  };
+  const add = (file: FileScope, found: HttpCall) => {
+    // for a followed call, the helper's package or the asking one may set the base later
+    const origin = found.origin?.getSourceFile();
+    const made = (origin && scanned.find((f) => f.sf === origin)?.rel) || file.rel;
+    const later = found.lib === 'axios' && [made, file.rel].some((rel) => intercepted.has(ctx.packageFor(rel)?.dir ?? ''));
+    const call = later ? { ...found, laterBase: true } : found;
+    state.calls.push({ call, site: ctx.evidenceAt(file.sf, call.node) });
+  };
+
   const state: State = { calls: [], sdks: [] };
+  const scanned: FileScope[] = [];
+  const direct: Array<{ file: FileScope; call: HttpCall }> = [];
   for (const rel of files) {
     const file = sources.file(rel);
     if (!file) continue;
-    const set = bases.get(ctx.packageFor(rel)?.dir ?? '');
-    let defaults;
-    if (set) {
-      const same = new Set(set.map((alts) => alts.map((a) => keyOf(a.parts)).join('|'))).size === 1;
-      defaults = same ? { lib: 'axios' as const, base: set[0] } : { lib: 'axios' as const, baseUnknown: true };
+    scanned.push(file);
+    for (const call of finder.find(file, defaultsOf(rel))) {
+      direct.push({ file, call });
+      add(file, call);
     }
-    for (const call of finder.find(file, defaults)) state.calls.push({ call, site: ctx.evidenceAt(file.sf, call.node) });
     const text = ctx.readText(rel);
     if (!text || !SDK_HINT.test(text)) continue;
     for (const use of findSdkUses(sources, file)) {
       for (const node of use.sites) state.sdks.push({ to: `http:external:${use.service.slug}`, package: use.package, site: ctx.evidenceAt(file.sf, node) });
     }
   }
+
+  // the same requests, drawn at whoever asks for them through a helper
+  const follower = new Follower(finder, direct, scanned);
+  for (const file of scanned) for (const call of follower.follow(file, defaultsOf)) add(file, call);
+  state.calls = state.calls.map((c) => (!c.call.through && follower.unrouted.has(c.call.node) ? { ...c, call: { ...c.call, unrouted: true } } : c));
+  state.calls = onlyWhereAsked(state.calls, follower);
   return state;
+}
+
+/**
+ * Drops the report inside a helper whose every use was followed, as long as the request is still drawn
+ * somewhere outside such helpers. One whose URL needs no parameter stays for its warning, without a link.
+ */
+function onlyWhereAsked(calls: State['calls'], follower: Follower): State['calls'] {
+  const covered = follower.covered();
+  const shown = new Set(calls.filter((c) => !!c.call.through && !covered(c.call.node)).map((c) => c.call.origin));
+  return calls.flatMap((c) => {
+    const origin = c.call.origin ?? c.call.node;
+    if (!covered(c.call.node) || follower.held.has(origin) || !shown.has(origin)) return [c];
+    const known = !c.call.through && !c.call.url.some((a) => a.parts.some((p) => p.t === 'any' && p.param));
+    return known ? [{ ...c, call: { ...c.call, linkless: true } }] : [];
+  });
 }
 
 /** External nodes for public hosts and SDK services, one emit per node with every host it has. */
@@ -140,22 +191,29 @@ class Resolver {
   }
 
   call(call: HttpCall, site: Evidence): void {
+    const drawn = this.drafts.length;
     for (const alt of call.url) {
       const target = targetOf(alt.parts);
       if (!target) continue;
+      // drawn at the callers: only a path of this codebase has something to warn about
+      if (call.linkless && target.kind !== 'relative') continue;
       const base: Omit<Draft, 'to'> = { kind: 'http', site, inferred: !!alt.inferred, via: call.lib };
+      if (alt.open) base.open = true;
+      if (call.unrouted) base.unrouted = true;
+      if (call.through) base.through = call.through.join(' > ');
       if (call.method) base.method = call.method;
       if (target.path) base.path = target.path;
       if (target.kind === 'public') this.publicHost(base, target);
       else if (target.kind === 'internal') this.internalHost(base, target);
       else if (target.kind === 'env') this.envPrefixed(base, target, alt);
-      else this.relative(base, target.path);
+      else this.relative(base, target.path, !!call.laterBase);
     }
+    if (call.linkless) this.drafts.length = drawn;
   }
 
   private toEndpoint(base: Omit<Draft, 'to'>, path: string | undefined, candidates: readonly Endpoint[], declared: boolean): boolean {
-    if (!path) return false;
-    const { matches } = matchEndpoints(candidates, path, base.method);
+    if (!path || base.unrouted) return false;
+    const { matches } = matchEndpoints(candidates, path, base.method, base.open);
     if (matches.length !== 1) {
       if (matches.length > 1) this.ctx.log(`${base.site.file}:${base.site.line}: ${path} matches ${matches.length} endpoints; not linked`);
       return false;
@@ -194,10 +252,9 @@ class Resolver {
     const binding = this.system.envBindings.get(target.env);
     const declaring = this.endpoints.filter((e) => e.baseEnv?.includes(target.env));
     if (declaring.length && this.toEndpoint(draft, target.path, declaring, true)) return;
-    const reachable = binding
-      ? this.endpoints.filter((e) => !e.baseEnv && this.isUnder(e.nodeId, binding.nodeId))
-      : this.endpoints.filter((e) => !e.baseEnv && !e.host);
-    if (this.toEndpoint(draft, target.path, reachable, !!binding)) return;
+    const apiEnv = this.ctx.options<{ apiEnv?: string[] }>().apiEnv;
+    const ours = !apiEnv || apiEnv.includes(target.env) || !!binding || declaring.length > 0;
+    if (ours && !draft.unrouted && target.path && this.throughBase(draft, target.env, target.path, alt, binding?.nodeId, declaring.length > 0)) return;
     if (binding) {
       this.drafts.push({ ...draft, to: binding.nodeId });
       return;
@@ -220,21 +277,39 @@ class Resolver {
     this.drafts.push({ ...draft, to });
   }
 
-  private relative(base: Omit<Draft, 'to'>, path: string): void {
-    const pkg = this.ctx.packageFor(base.site.file)?.dir ?? '';
+  /** An endpoint of this codebase behind the address in `env`, with the path that address carries. */
+  private throughBase(draft: Omit<Draft, 'to'>, env: string, callPath: string, alt: Alt, boundTo: string | undefined, declared: boolean): boolean {
+    const reachable = boundTo
+      ? this.endpoints.filter((e) => !e.baseEnv && this.isUnder(e.nodeId, boundTo))
+      : this.endpoints.filter((e) => !e.baseEnv && !e.host);
+    const info = this.ctx.packageFor(draft.site.file);
+    const guess = !boundTo && !declared && !!info && isPhoneApp(info);
+    const { match, path } = matchThroughBase(this.ctx, info?.dir ?? '', env, alt, callPath, draft.method, reachable, guess);
+    if (!match) return false;
+    this.drafts.push({ ...draft, path, to: match.endpoint.nodeId, inferred: draft.inferred || !boundTo || !match.literal });
+    return true;
+  }
+
+  private relative(base: Omit<Draft, 'to'>, path: string, laterBase: boolean): void {
+    if (base.unrouted) return;
+    const info = this.ctx.packageFor(base.site.file);
+    const pkg = info?.dir ?? '';
+    // a phone has no origin of its own: without a base set later it can only mean its own API routes
+    const own = !laterBase && !!info && isPhoneApp(info);
     const open = this.endpoints.filter((e) => !e.host);
     const same = open.filter((e) => this.packageOf(e.nodeId) === pkg);
-    const near = matchEndpoints(same, path, base.method);
+    const near = matchEndpoints(same, path, base.method, base.open);
     if (near.matches.length) {
       this.toEndpoint(base, path, same, true);
       return;
     }
-    const far = matchEndpoints(open, path, base.method);
+    const far = matchEndpoints(open, path, base.method, base.open);
     if (far.matches.length) {
-      if (!near.wrongMethod && this.toEndpoint(base, path, open, false)) return;
+      if (!near.wrongMethod && !own && this.toEndpoint(base, path, open, false)) return;
       if (!near.wrongMethod) return;
     }
-    if (!same.length || !path.startsWith('/api/')) return;
+    // the helper says what it has to say; its callers add no warning of their own
+    if (base.through || !same.length || !path.startsWith('/api/')) return;
     if (!near.wrongMethod && !far.wrongMethod && couldServe(open, path)) return;
     const wrong = near.wrongMethod || far.wrongMethod;
     this.emit.issue({
@@ -274,9 +349,9 @@ class Resolver {
     for (const list of groups.values()) {
       const attrs: Record<string, string | string[]> = {};
       if (list[0].kind === 'http') {
-        for (const k of ['method', 'path', 'env', 'via'] as const) {
+        for (const k of ['method', 'path', 'env', 'via', 'through'] as const) {
           const v = uniform(list.map((d) => d[k]));
-          if (v !== undefined) attrs[k] = v;
+          if (v !== undefined) attrs[k] = k === 'through' ? v.split(' > ') : v;
         }
         const requests = sortedSet(list.map((d) => `${d.method ?? '*'} ${d.path ?? '?'}`));
         if (requests.length > 1) attrs.requests = requests;
@@ -311,6 +386,7 @@ export default definePack({
       const file = calls || sdks ? sources.file(rel) : undefined;
       if (!file) continue;
       if (calls && finder.find(file).length) return { applies: true, reason: `outbound calls, e.g. in ${rel}` };
+      if (calls && BUILDS_CLIENT.test(text!)) return { applies: true, reason: `an HTTP client, in ${rel}` };
       if (sdks && findSdkUses(sources, file).length) return { applies: true, reason: `service SDK, e.g. in ${rel}` };
     }
     return { applies: false, reason: 'no outbound call or service SDK in the code' };

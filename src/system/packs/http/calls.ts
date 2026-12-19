@@ -4,7 +4,7 @@
  * made from it, or the global fetch), never by its name alone.
  */
 import type ts from 'typescript';
-import { type Alt, Evaluator, type Scope, concat, isUnknown, keyOf, scopeOf } from './values.js';
+import { type Alt, Evaluator, type Scope, concat, isOpen, isUnknown, keyOf, scopeOf, supplying } from './values.js';
 import type { FileScope, Sources } from './sources.js';
 
 export type Lib = 'fetch' | 'axios' | 'ky' | 'got' | 'ofetch' | 'superagent' | 'undici' | 'http';
@@ -16,13 +16,26 @@ export interface HttpCall {
   method?: string;
   /** The URL alternatives, base URL applied. */
   url: Alt[];
+  /** Its client gets a base address at run time: an interceptor, or `.defaults.baseURL`. */
+  laterBase?: boolean;
+  /** Parameters nobody bound that give the URL its path. */
+  supplied?: ts.ParameterDeclaration[];
+  /** The functions between `node` and the request, when it was followed. */
+  through?: string[];
+  /** A caller supplies the path: this report, as written, reaches no route. */
+  unrouted?: boolean;
+  /** The request as written, when `node` is a caller of it. */
+  origin?: ts.CallExpression;
+  /** Drawn at the callers instead: no link here, only the warning it raises. */
+  linkless?: boolean;
 }
 
-interface Client {
+export interface Client {
   lib: Lib;
   base?: Alt[];
   /** A base URL is set, but what it is cannot be known. */
   baseUnknown?: boolean;
+  laterBase?: boolean;
 }
 
 const CLIENT_MODULES: Record<string, Lib> = { axios: 'axios', ky: 'ky', 'ky-universal': 'ky', got: 'got', ofetch: 'ofetch', superagent: 'superagent' };
@@ -43,6 +56,9 @@ const VERBS = new Map([
   ['patchForm', 'PATCH'],
 ]);
 /** axios.post(url, data, config): the config is the third argument. */
+/** A file that gives its client a base address after building it. */
+const LATER_BASE = /\.interceptors\.request\.use\s*\(|\.defaults\.baseURL\s*=(?!=)/;
+
 const WITH_BODY = new Set(['post', 'put', 'patch', 'postForm', 'putForm', 'patchForm']);
 
 /** Words one of which a file must contain for any call to be found in it. */
@@ -57,6 +73,12 @@ function defaultOf(api: typeof import('typescript'), param: ts.ParameterDeclarat
 const startsAbsolute = (a: Alt): boolean => {
   const head = a.parts[0];
   return head?.t === 'env' || (head?.t === 'lit' && /^([a-z][a-z0-9+.-]*:\/\/|\/\/)/i.test(head.v));
+};
+
+/** Of the URL argument as written, before any base. */
+const suppliedBy = (alts: readonly Alt[]): { supplied?: ts.ParameterDeclaration[] } => {
+  const supplied = alts.flatMap((a) => supplying(a.parts));
+  return supplied.length ? { supplied } : {};
 };
 
 /** axios/ky/got/ofetch: an absolute URL wins, anything else is appended to the base. */
@@ -82,7 +104,7 @@ function combine(base: Alt[] | undefined, url: Alt[]): Alt[] {
 }
 
 export class CallFinder {
-  private readonly evaluator: Evaluator;
+  readonly evaluator: Evaluator;
 
   constructor(readonly sources: Sources) {
     this.evaluator = new Evaluator(sources);
@@ -97,7 +119,7 @@ export class CallFinder {
     const out: HttpCall[] = [];
     this.sources.ctx.walk(file.sf, (node) => {
       if (!ts.isCallExpression(node)) return;
-      const call = this.match(scopeOf(file), node, defaultAxiosBase);
+      const call = this.matchIn(scopeOf(file), node, defaultAxiosBase);
       if (call) out.push(call);
     });
     return out;
@@ -119,7 +141,8 @@ export class CallFinder {
     return out;
   }
 
-  private match(scope: Scope, call: ts.CallExpression, defaults?: Client): HttpCall | undefined {
+  /** The request `call` makes by itself, its URL worked out in `scope`. */
+  matchIn(scope: Scope, call: ts.CallExpression, defaults?: Client): HttpCall | undefined {
     const { ts, sources } = this;
     const callee = sources.unwrap(call.expression);
     const [a0, a1] = call.arguments;
@@ -215,16 +238,25 @@ export class CallFinder {
     return alts.length === 1 && alts[0].parts.length === 1 && alts[0].parts[0].t === 'lit' ? alts[0].parts[0].v : undefined;
   }
 
+  /** An options parameter the followed call passed nothing for. */
+  private notGiven(scope: Scope, expr: ts.Expression): boolean {
+    const e = this.sources.unwrap(expr);
+    if (!this.ts.isIdentifier(e)) return false;
+    const decl = this.sources.resolve(scope.file, e);
+    return decl?.kind === 'param' && decl.prop === undefined && !decl.param.initializer && !!scope.absent?.has(decl.param);
+  }
+
   /** The `method` of an options object: the fallback when it says nothing, undefined when it cannot be known. */
   private method(scope: Scope, options: ts.Expression | undefined, fallback: string): string | undefined {
     const { ts } = this;
-    if (!options || ts.isArrowFunction(options) || ts.isFunctionExpression(options)) return fallback;
+    if (!options || ts.isArrowFunction(options) || ts.isFunctionExpression(options) || this.notGiven(scope, options)) return fallback;
     const objects = this.evaluator.objects(scope, options);
     if (objects.length !== 1) return undefined;
     const lookup = (object: ts.ObjectLiteralExpression, at: Scope, depth: number): { value?: string } | undefined => {
       let result: { value?: string } | undefined;
       for (const p of object.properties) {
         if (ts.isSpreadAssignment(p)) {
+          if (this.notGiven(at, p.expression)) continue;
           const spread = depth < 3 ? this.evaluator.objects(at, p.expression) : [];
           if (spread.length === 1) result = lookup(spread[0].node, spread[0].scope, depth + 1) ?? result;
           // `...(cond ? { body } : {})` cannot change the method unless one side names it
@@ -257,7 +289,13 @@ export class CallFinder {
 
   private simple(scope: Scope, call: ts.CallExpression, lib: Lib, url: ts.Expression | undefined, method: string | undefined): HttpCall | undefined {
     if (!url) return undefined;
-    return { node: call, lib, url: this.evaluator.eval(scope, url), ...(method ? { method } : {}) };
+    const alts = this.urlOf(scope, url);
+    return { node: call, lib, url: alts, ...(method ? { method } : {}), ...suppliedBy(alts) };
+  }
+
+  /** The URL argument as written, before any base; `open` where a parameter may supply its path. */
+  private urlOf(scope: Scope, url: ts.Expression): Alt[] {
+    return this.evaluator.eval(scope, url).map((a) => (isOpen(a.parts) ? { ...a, open: true } : a));
   }
 
   private request(
@@ -270,10 +308,11 @@ export class CallFinder {
   ): HttpCall | undefined {
     const override = config ? this.baseFrom(scope, client.lib, config) : undefined;
     const base = override?.base ? override : client;
-    let alts = this.evaluator.eval(scope, url);
+    let alts = this.urlOf(scope, url);
+    const supplied = suppliedBy(alts);
     if (base.baseUnknown) alts = alts.filter(startsAbsolute);
     else alts = combine(base.base, alts);
-    return alts.length ? { node: call, lib: client.lib, url: alts, ...(method ? { method } : {}) } : undefined;
+    return alts.length ? { node: call, lib: client.lib, url: alts, ...(method ? { method } : {}), ...(client.laterBase ? { laterBase: true } : {}), ...supplied } : undefined;
   }
 
   /** axios(config) / axios.request(config). */
@@ -352,16 +391,17 @@ export class CallFinder {
       if (parent) {
         const config = e.arguments[0];
         const own = config && callee.name.text !== 'agent' ? this.baseFrom(scope, parent.lib, config) : undefined;
-        if (own?.base || own?.baseUnknown) return own;
-        return parent;
+        const built = own?.base || own?.baseUnknown ? own : parent;
+        return LATER_BASE.test(this.sources.ctx.readText(scope.file.rel) ?? '') ? { ...built, laterBase: true } : built;
       }
     }
     const clients = this.evaluator.inline(scope, e, 0).flatMap((r) => this.client(r.scope, r.expr, seen) ?? []);
     if (!clients.length || clients.some((c) => c.lib !== clients[0].lib)) return undefined;
     const lib = clients[0].lib;
-    if (clients.some((c) => c.baseUnknown)) return { lib, baseUnknown: true };
+    const later = clients.some((c) => c.laterBase) ? { laterBase: true } : {};
+    if (clients.some((c) => c.baseUnknown)) return { lib, baseUnknown: true, ...later };
     const bases = new Map(clients.flatMap((c) => c.base ?? []).map((a) => [keyOf(a.parts), a]));
-    return bases.size ? { lib, base: Array.from(bases.values()) } : { lib };
+    return bases.size ? { lib, base: Array.from(bases.values()), ...later } : { lib, ...later };
   }
 
   private clientNamed(scope: Scope, id: ts.Identifier, seen: Set<ts.Node>): Client | undefined {
@@ -376,7 +416,7 @@ export class CallFinder {
       const named = decl.imported === 'default' || decl.imported === '*' || decl.imported === lib || (lib === 'ofetch' && decl.imported === '$fetch');
       return lib && named ? { lib } : undefined;
     }
-    if (decl.kind === 'const') return this.client(decl.file === scope.file ? scope : scopeOf(decl.file), decl.init, seen);
+    if (decl.kind === 'const') return this.client(decl.file.rel === scope.file.rel ? scope : scopeOf(decl.file), decl.init, seen);
     if (decl.kind === 'prop') {
       for (const o of this.evaluator.objects(scope, decl.init)) {
         const value = this.evaluator.member(o.node, decl.prop);
@@ -393,12 +433,29 @@ export class CallFinder {
     }
     if (decl.kind !== 'opaque') return undefined;
     // `let client; ... client ??= axios.create()`: a lazily built singleton
-    let found: Client | undefined;
-    sources.ctx.walk(scope.file.sf, (n) => {
-      if (found || !ts.isBinaryExpression(n) || !ts.isIdentifier(n.left) || n.left.text !== id.text) return;
+    for (const value of this.assignments(scope.file.sf).get(id.text) ?? []) {
+      const found = this.client(scope, value, seen);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  private readonly assigned = new WeakMap<ts.SourceFile, Map<string, ts.Expression[]>>();
+
+  /** What is assigned to each name, in source order. Read once: this is asked on every call. */
+  private assignments(sf: ts.SourceFile): Map<string, ts.Expression[]> {
+    let found = this.assigned.get(sf);
+    if (found) return found;
+    const { ts } = this;
+    const byName = new Map<string, ts.Expression[]>();
+    this.assigned.set(sf, (found = byName));
+    this.sources.ctx.walk(sf, (n) => {
+      if (!ts.isBinaryExpression(n) || !ts.isIdentifier(n.left)) return;
       const op = n.operatorToken.kind;
       if (op !== ts.SyntaxKind.EqualsToken && op !== ts.SyntaxKind.QuestionQuestionEqualsToken && op !== ts.SyntaxKind.BarBarEqualsToken) return;
-      found = this.client(scope, n.right, seen);
+      const list = byName.get(n.left.text);
+      if (list) list.push(n.right);
+      else byName.set(n.left.text, [n.right]);
     });
     return found;
   }

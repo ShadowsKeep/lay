@@ -4,6 +4,7 @@
  */
 import type ts from 'typescript';
 import type { PackContext } from '../../types.js';
+import { joinRel, tsconfigCandidates, workspaceCandidates } from './aliases.js';
 
 export interface FileScope {
   rel: string;
@@ -37,18 +38,6 @@ export function isTestFile(rel: string): boolean {
 }
 
 const dirOf = (rel: string): string => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
-
-function joinRel(dir: string, spec: string): string | undefined {
-  const out = dir ? dir.split('/') : [];
-  for (const seg of spec.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') {
-      if (!out.length) return undefined;
-      out.pop();
-    } else out.push(seg);
-  }
-  return out.join('/');
-}
 
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
@@ -101,11 +90,14 @@ export class Sources {
       const joined = joinRel(dirOf(fromRel), spec);
       if (joined !== undefined) candidates.push(joined);
     } else {
+      candidates.push(...tsconfigCandidates(this.ctx, fromRel, spec));
       const alias = /^(?:@\/|~\/|src\/)(.*)$/.exec(spec);
-      if (!alias) return undefined;
-      const dir = this.ctx.packageFor(fromRel)?.dir ?? '';
-      const prefix = dir ? `${dir}/` : '';
-      candidates.push(`${prefix}src/${alias[1]}`, `${prefix}${alias[1]}`);
+      if (alias) {
+        const dir = this.ctx.packageFor(fromRel)?.dir ?? '';
+        const prefix = dir ? `${dir}/` : '';
+        candidates.push(`${prefix}src/${alias[1]}`, `${prefix}${alias[1]}`);
+      }
+      candidates.push(...workspaceCandidates(this.ctx, spec));
     }
     for (const c of candidates) {
       if (this.known.has(c)) return c;

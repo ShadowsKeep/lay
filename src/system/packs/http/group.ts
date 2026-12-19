@@ -5,7 +5,7 @@
  */
 import type { Evidence } from '../../../model/types.js';
 import { compareStrings } from '../../../model/types.js';
-import { NON_OWNER_KINDS } from '../../runtime/owners.js';
+import { NON_OWNER_KINDS, appBetween } from '../../runtime/owners.js';
 import type { PackContext, SystemSnapshot } from '../../types.js';
 
 export function ownerKeys(ctx: PackContext, system: SystemSnapshot): (site: Evidence) => string {
@@ -26,7 +26,7 @@ export function ownerKeys(ctx: PackContext, system: SystemSnapshot): (site: Evid
       const node = id === undefined ? undefined : anchors.get(id);
       if (node !== undefined) return node;
     }
-    return `package ${pkg}`;
+    return `package ${appBetween(site.file, pkg, (id) => system.node(id) !== undefined) ?? pkg}`;
   };
 }
 

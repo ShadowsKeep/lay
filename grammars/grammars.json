@@ -1,0 +1,50 @@
+{
+  "csharp": {
+    "package": "tree-sitter-c-sharp",
+    "version": "0.25.0",
+    "license": "MIT",
+    "sha256": "4be20411b807f72245e339ffafb8cfb9ffcc1e870221ed83f15bd1402c93b2b5"
+  },
+  "go": {
+    "package": "tree-sitter-go",
+    "version": "0.25.0",
+    "license": "MIT",
+    "sha256": "9504573f352b20be7f2f1911754d710622aedc15afff16d5ed8fb5645681aee7"
+  },
+  "java": {
+    "package": "tree-sitter-java",
+    "version": "0.23.5",
+    "license": "MIT",
+    "sha256": "4fdeac4ca6ca089f06c6f7e562abcac1733cd465728cc7031ebb73c2019122c4"
+  },
+  "kotlin": {
+    "package": "@tree-sitter-grammars/tree-sitter-kotlin",
+    "version": "1.1.0",
+    "license": "MIT",
+    "sha256": "7009d69453bc8735e438b2818a633efb21c88f99782769abba60dffedfab73f7"
+  },
+  "php": {
+    "package": "tree-sitter-php",
+    "version": "0.24.2",
+    "license": "MIT",
+    "sha256": "d4df6a6ff08c87c3ec4f9cbb785fe09998a0cb570e03f57d7b19b3acfb146aa7"
+  },
+  "python": {
+    "package": "tree-sitter-python",
+    "version": "0.25.0",
+    "license": "MIT",
+    "sha256": "16108b50df4ee9a30168794252ab55e7c93bfc5765d7fa0aa3e335752c515f47"
+  },
+  "ruby": {
+    "package": "tree-sitter-ruby",
+    "version": "0.23.1",
+    "license": "MIT",
+    "sha256": "09a96427d7c72f0613ed470cd9812223fc4a91d6a9c025c0235cc6bd59ff96f4"
+  },
+  "rust": {
+    "package": "tree-sitter-rust",
+    "version": "0.24.0",
+    "license": "MIT",
+    "sha256": "f65f354215611fd94ad34134b3427eb3d58cbb745df7b6509ba722184db73d57"
+  }
+}
