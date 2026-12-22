@@ -107,12 +107,26 @@ export function SystemView(props: SystemViewProps) {
   /** The function whose ripple page is open, and the object whose field table is open. */
   const [fnId, setFnId] = useState<string | undefined>(undefined);
   const [tableId, setTableId] = useState<string | undefined>(undefined);
+  /** The pages this one was reached from, for "back". */
+  const [fnTrail, setFnTrail] = useState<string[]>([]);
+  const selectFunction = (id: string | undefined) => {
+    setFnTrail((t) => (id && fnId && id !== fnId ? [...t, fnId] : id ? t : []));
+    setFnId(id);
+  };
+  const backFunction = () => {
+    setFnId(fnTrail[fnTrail.length - 1]);
+    setFnTrail(fnTrail.slice(0, -1));
+  };
   const openFunction = (id: string) => {
+    setFnTrail([]);
     setFnId(id);
     setTableId(undefined);
     setPageView('functions');
   };
+  /** A field table opened from the map: there is no function page to come back to. */
   const openFields = (id: string) => {
+    setFnTrail([]);
+    setFnId(undefined);
     setTableId(id);
     setPageView('functions');
   };
@@ -353,6 +367,8 @@ export function SystemView(props: SystemViewProps) {
     const t = e.target as HTMLElement;
     const typing = (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text') || t.tagName === 'TEXTAREA' || t.isContentEditable;
     if (e.defaultPrevented || typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    // the other pages have their own keys; these act on the map's selection, which is not on screen
+    if (pageView !== 'system') return;
     if (e.key === 'Escape' && sel) {
       e.stopPropagation();
       choose(undefined);
@@ -530,9 +546,15 @@ export function SystemView(props: SystemViewProps) {
         <CronPage model={model} onOpenFunction={openFunction} />
       ) : model && pageView === 'functions' ? (
         tableId ? (
-          <ObjectTablePage model={model} objectId={tableId} onBack={() => setTableId(undefined)} onOpenFunction={openFunction} />
+          <ObjectTablePage model={model} objectId={tableId} onBack={() => setTableId(undefined)}
+            onOpenFunction={(id) => {
+              // keep the way back to the page the table was opened from
+              selectFunction(id);
+              setTableId(undefined);
+            }}
+          />
         ) : (
-          <FunctionsPage model={model} selected={fnId} onSelect={setFnId} onOpenObject={openFields} />
+          <FunctionsPage model={model} selected={fnId} onSelect={selectFunction} onBack={fnTrail.length ? backFunction : undefined} onOpenObject={setTableId} />
         )
       ) : (
         <>

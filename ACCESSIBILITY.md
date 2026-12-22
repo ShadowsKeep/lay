@@ -11,6 +11,8 @@ this page does not claim that it meets WCAG or any other standard. It lists what
   Enter selects.
 - **The map is not the only way to read the facts.** The Table, Broken, Flow and Cycles views show the same
   things as rows and text. Evidence lines carry a `file:line` location.
+- **Function and route pages:** the diagram's facts are also under "Show as a list", as text with buttons and
+  code lines.
 - **Names and roles:** tabs, toolbars, buttons and status messages carry ARIA roles, and most controls have an
   accessible name.
 - **Themes:** a light and a dark theme, switched with a button.

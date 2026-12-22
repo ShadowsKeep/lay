@@ -1,19 +1,27 @@
 /**
- * Function pages: search for a function, then see its ripple. What it changes (field by field, with what
- * for), who else feels that, what it sends out and what it relies on. Every line comes from the scan;
- * where the scan knows nothing the page says so ("nothing in the scanned code", "decided at run time").
+ * Function and route pages: search for one, then see its ripple as a diagram. What starts it, what it
+ * reads and changes, what it sets off and sends out, and who else feels that. Every box comes from the
+ * scan; where the scan knows nothing the page says so ("nothing in the code", "decided at run time").
+ * A click on a record shows its values, comments and code lines; the same facts are under "Show as a
+ * list" for reading without the diagram.
  */
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { findFunctions, rippleFor, type Ripple, type Site } from '../../../src/system/ripple';
-import type { SystemModel } from '../../../src/system/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { findFunctions, rippleFor, subjects, type ChangeRow, type RelyRow, type Ripple, type Site, type Use, type WakeRow } from '../../../src/system/ripple';
+import type { SystemModel, SystemNode } from '../../../src/system/types';
 import { EditorLink } from './bits';
+import { Canvas } from './Canvas';
+import { columnLayout, sceneView } from './focus';
+import type { Selection, ViewGraph } from './graph';
+import { rippleScene, type Action } from './ripple-scene';
 import { howText, opText, valueText, wakeText, whyText } from './ripple-text';
 
 export interface FunctionsPageProps {
   model: SystemModel;
-  /** The function whose page is open. */
+  /** The function or route whose page is open. */
   selected?: string;
   onSelect: (id: string | undefined) => void;
+  /** Back to the page this one was reached from. */
+  onBack?: () => void;
   /** Open the field table of an object. */
   onOpenObject: (objectId: string) => void;
 }
@@ -62,7 +70,14 @@ function Sites({ root, sites }: { root: string; sites: Site[] }) {
 
 const MAX_LISTED = 50;
 
-export function FunctionsPage({ model, selected, onSelect, onOpenObject }: FunctionsPageProps) {
+/** "GET /a" sorts by its path, then its method. */
+const routeKey = (n: SystemNode) => {
+  const gap = n.name.indexOf(' ');
+  return `${n.name.slice(gap + 1)} ${n.name.slice(0, gap)}`;
+};
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject }: FunctionsPageProps) {
   const [q, setQ] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const names = useMemo(() => nameMap(model), [model]);
@@ -73,7 +88,8 @@ export function FunctionsPage({ model, selected, onSelect, onOpenObject }: Funct
 
   const found = useMemo(() => {
     if (q.trim()) return findFunctions(model, q, 5000);
-    return model.nodes.filter((n) => n.kind === 'function').sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const route = (n: SystemNode) => Number(n.kind === 'endpoint');
+    return subjects(model).sort((a, b) => route(a) - route(b) || (a.kind === 'endpoint' ? compare(routeKey(a), routeKey(b)) : compare(a.name, b.name)));
   }, [model, q]);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -81,6 +97,7 @@ export function FunctionsPage({ model, selected, onSelect, onOpenObject }: Funct
     const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
     if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
+      e.stopPropagation();
       if (selected) onSelect(undefined);
       else input.current?.focus();
     }
@@ -89,70 +106,213 @@ export function FunctionsPage({ model, selected, onSelect, onOpenObject }: Funct
   const ripple = useMemo(() => (selected ? rippleFor(model, selected) : undefined), [model, selected]);
 
   if (selected) {
-    return (
-      <div class="sv-page" onKeyDown={onKeyDown}>
+    return ripple ? (
+      // keyed: scroll, the open lists and the panel start fresh on every page
+      <RipplePage key={selected} model={model} ripple={ripple} names={names} onSelect={onSelect} onBack={onBack} onOpenObject={onOpenObject} onKeyDown={onKeyDown} />
+    ) : (
+      <div class="sv-page">
         <button class="sv-ref rp-back" onClick={() => onSelect(undefined)}>
           all functions
         </button>
-        {ripple ? (
-          <RippleView model={model} ripple={ripple} names={names} onSelect={onSelect} onOpenObject={onOpenObject} />
-        ) : (
-          <p class="sv-dim">This function is not in the scan any more. Re-scan, or pick another.</p>
-        )}
+        <p class="sv-dim">This function is not in the scan any more. Re-scan, or pick another.</p>
       </div>
     );
   }
 
-  const total = found.length;
-  const shown = found.slice(0, MAX_LISTED);
+  const groups = [
+    { key: 'functions', title: 'Functions', all: found.filter((n) => n.kind !== 'endpoint') },
+    { key: 'routes', title: 'Routes', all: found.filter((n) => n.kind === 'endpoint') },
+  ].filter((g) => g.all.length);
+  // the best match's group goes first, so it is the top row and what Enter opens
+  if (q.trim() && found[0]?.kind === 'endpoint') groups.reverse();
   return (
     <div class="sv-page" onKeyDown={onKeyDown}>
-      <h2 class="sv-page-h">Functions</h2>
-      <p class="sv-dim sv-page-sub">Search by function, app, object or field name. Press / to search from anywhere on this page.</p>
+      <h2 class="sv-page-h">Functions and routes</h2>
+      <p class="sv-dim sv-page-sub">Search by function, route path, app, object or field name. Press / to search from anywhere on this page.</p>
       <input
         ref={input}
         class="rp-search"
         type="text"
         value={q}
-        placeholder="function, app, object or field"
-        aria-label="search functions"
+        placeholder="function, route, app, object or field"
+        aria-label="search functions and routes"
         onInput={(e) => setQ((e.target as HTMLInputElement).value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') setQ('');
-          else if (e.key === 'Enter' && shown[0]) onSelect(shown[0].id);
+          else if (e.key === 'Enter' && found[0]) onSelect(found[0].id);
         }}
       />
-      {shown.length ? (
-        <ul class="rp-results">
-          {shown.map((n) => {
-            const r = rippleFor(model, n.id);
-            return (
-              <li key={n.id}>
-                <button class="rp-pick" onClick={() => onSelect(n.id)} title={n.id}>
-                  <span class="rp-name">{n.name}</span>
-                  <span class="sv-dim rp-app">{r?.app?.name ?? ''}</span>
-                  <span class="sv-dim rp-when">{r?.wake[0] ? wakeText(r.wake[0]) : ''}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p class="sv-dim">{q.trim() ? `No function, app, object or field matches "${q.trim()}".` : 'No functions found in this scan.'}</p>
-      )}
-      {total > shown.length ? (
-        <p class="sv-dim">
-          Showing {shown.length} of {total}. Type to narrow.
-        </p>
-      ) : null}
+      {groups.map((g) => (
+        <div key={g.key}>
+          {groups.length > 1 ? <h3 class="rp-h">{g.title}</h3> : null}
+          <ul class="rp-results">
+            {g.all.slice(0, MAX_LISTED).map((n) => {
+              const r = rippleFor(model, n.id);
+              return (
+                <li key={n.id}>
+                  <button class="rp-pick" onClick={() => onSelect(n.id)} title={n.id}>
+                    <span class="rp-name">{n.name}</span>
+                    <span class="sv-dim rp-app">{r?.app?.name ?? ''}</span>
+                    <span class="sv-dim rp-when">{r?.wake[0] ? wakeText(r.wake[0]) : ''}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {g.all.length > MAX_LISTED ? (
+            <p class="sv-dim">
+              Showing {MAX_LISTED} of {g.all.length}. Type to narrow.
+            </p>
+          ) : null}
+        </div>
+      ))}
+      {groups.length ? null : <p class="sv-dim">{q.trim() ? `No function, route, app, object or field matches "${q.trim()}".` : 'No functions or routes found in this scan.'}</p>}
     </div>
   );
 }
 
-function RippleView({ model, ripple, names, onSelect, onOpenObject }: { model: SystemModel; ripple: Ripple; names: Map<string, string>; onSelect: (id: string) => void; onOpenObject: (id: string) => void }) {
-  const { fn, app } = ripple;
+interface RowProps {
+  model: SystemModel;
+  ripple: Ripple;
+  names: Map<string, string>;
+  onSelect: (id: string) => void;
+  onOpenObject: (id: string) => void;
+}
+
+const NOT_READ = 'fields, values and comments are not read for this code';
+
+function ObjectButton({ id, name, onOpen }: { id: string; name: string; onOpen: (id: string) => void }) {
   return (
-    <div class="rp-page">
+    <button class="sv-ref rp-obj" onClick={() => onOpen(id)} title="open the fields of this object">
+      {name}
+    </button>
+  );
+}
+
+function FieldName({ field, unread }: { field?: string; unread: boolean }) {
+  if (field) return <span class="rp-field">.{field}</span>;
+  return <span class="sv-dim">{unread ? ' (whole record)' : ' (no field named in the code)'}</span>;
+}
+
+function UseList({ uses, self, names, onSelect }: { uses: Use[]; self: string; names: Map<string, string>; onSelect: (id: string) => void }) {
+  return (
+    <ul class="rp-others">
+      {uses.map((u) => (
+        <li key={u.fn}>
+          <span class="rp-how">{howText(u.how)}</span>
+          <FnList ids={[u.fn]} names={names} onOpen={u.fn === self ? undefined : onSelect} />
+          {u.fn === self ? <span class="sv-dim"> (itself)</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ChangeView({ c, model, ripple, names, onSelect, onOpenObject }: RowProps & { c: ChangeRow }) {
+  const unread = !c.why.length && ripple.undetailed.includes(c.objectId);
+  const whole = ripple.sameRecord.some((s) => s.objectId === c.objectId);
+  return (
+    <div class="rp-row">
+      <div class="rp-head">
+        <ObjectButton id={c.objectId} name={c.object} onOpen={onOpenObject} />
+        <FieldName field={c.field} unread={unread} />
+        {valueText(c) ? <span class="rp-val">{valueText(c)}</span> : null}
+        <span class="sv-dim rp-op">{opText(c)}</span>
+      </div>
+      <div class="sv-dim rp-why">{unread ? NOT_READ : `for: ${whyText(c.why)}`}</div>
+      {c.others.length ? (
+        <UseList uses={c.others} self={ripple.fn.id} names={names} onSelect={onSelect} />
+      ) : c.field ? (
+        <div class="sv-dim rp-none">
+          {whole ? 'no other use of this field was found; the same-record list has others that may be affected' : 'no other function or route in the scanned code uses it'}
+        </div>
+      ) : null}
+      <Sites root={model.root} sites={c.sites} />
+    </div>
+  );
+}
+
+function RelyView({ r, model, ripple, names, onSelect, onOpenObject }: RowProps & { r: RelyRow }) {
+  return (
+    <div class="rp-row">
+      <div class="rp-head">
+        <ObjectButton id={r.objectId} name={r.object} onOpen={onOpenObject} />
+        <FieldName field={r.field} unread={ripple.undetailed.includes(r.objectId)} />
+        <span class="sv-dim rp-op">
+          {r.field ? 'set by: ' : 'written by: '}
+          {r.setBy.length ? <FnList ids={r.setBy} names={names} onOpen={onSelect} /> : 'nothing in the scanned code'}
+          {r.alsoWrittenBy ? (
+            <>
+              ; fields not known for: <FnList ids={r.alsoWrittenBy} names={names} onOpen={onSelect} />
+            </>
+          ) : null}
+        </span>
+      </div>
+      <Sites root={model.root} sites={r.sites} />
+    </div>
+  );
+}
+
+function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: string | undefined) => void; onKeyDown: (e: KeyboardEvent) => void }) {
+  const { model, ripple, names, onSelect, onOpenObject, onBack, onKeyDown } = props;
+  const { fn, app } = ripple;
+  const page = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [picked, setPicked] = useState<Action | undefined>(undefined);
+  useEffect(() => {
+    page.current?.focus({ preventScroll: true });
+  }, []);
+
+  const { scene, actions } = useMemo(() => rippleScene(model, ripple, open), [model, ripple, open]);
+  const view = useMemo(() => sceneView(scene), [scene]);
+  const columns = useCallback((v: ViewGraph) => columnLayout(scene, v, model.styles), [scene, model.styles]);
+
+  // the panel takes the focus with it when it goes: put it back, so Escape and / still work
+  const closePanel = () => {
+    setPicked(undefined);
+    page.current?.focus({ preventScroll: true });
+  };
+
+  const onBox = (sel: Selection | undefined) => {
+    const action = sel?.type === 'node' ? actions.get(sel.id) : undefined;
+    if (!action) setPicked(undefined);
+    else if (action.type === 'open') {
+      if (action.id !== fn.id) onSelect(action.id);
+    } else if (action.type === 'more') {
+      const next = new Set(open);
+      if (!next.delete(action.key)) next.add(action.key);
+      setOpen(next);
+    } else setPicked(action);
+  };
+
+  const rows: RowProps = { model, ripple, names, onSelect, onOpenObject };
+  const twentyRescan = !ripple.hasDetail && fn.pack === 'twenty';
+
+  return (
+    <div
+      class="sv-page"
+      tabIndex={-1}
+      ref={page}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (picked) closePanel();
+          else if (onBack) onBack();
+          else onSelect(undefined);
+        } else onKeyDown(e);
+      }}
+    >
+      <div class="rp-nav">
+        {onBack ? (
+          <button class="sv-ref rp-back" onClick={onBack}>
+            back
+          </button>
+        ) : null}
+        <button class="sv-ref rp-back" onClick={() => onSelect(undefined)}>
+          all functions
+        </button>
+      </div>
       <h2 class="sv-page-h">{fn.name}</h2>
       <div class="sv-dim rp-meta">
         {app ? <span>app: {app.name}</span> : null}
@@ -166,98 +326,204 @@ function RippleView({ model, ripple, names, onSelect, onOpenObject }: { model: S
           </span>
         ) : null}
       </div>
-      <p class="rp-wake">
-        <span class="sv-dim">wakes on: </span>
-        {ripple.wake.length ? ripple.wake.map(wakeText).join('; ') : <span class="sv-dim">nothing in the scanned code (only code or the CRM itself can run it)</span>}
+
+      <div class="rp-diagram">
+        <Canvas
+          page
+          label={`what ${fn.name} starts from, changes and affects`}
+          view={view}
+          styles={model.styles}
+          textActive={false}
+          fitToken={0}
+          columns={columns}
+          onSelect={onBox}
+          onToggle={() => {}}
+          onEdge={() => true}
+        />
+      </div>
+
+      {picked ? <Picked {...rows} action={picked} onClose={closePanel} /> : <p class="sv-dim rp-hint">Click a box for its values, comments and code lines.</p>}
+
+      {ripple.undetailed.length ? (
+        <p class="rp-note">
+          Fields, values and comments are not read for some of this code, so those records are matched as a whole.{twentyRescan ? ' Re-scan to see them.' : ''}
+        </p>
+      ) : null}
+      {ripple.notFollowed.length ? (
+        <p class="rp-note">not followed: {ripple.notFollowed.join(', ')} (the scan could not follow {ripple.notFollowed.length === 1 ? 'this call' : 'these calls'}, so what {ripple.notFollowed.length === 1 ? 'it does' : 'they do'} is not shown)</p>
+      ) : null}
+      <p class="sv-dim rp-foot">Empty never means unused: a field may be set or read in the CRM or the database itself.</p>
+
+      <details class="rp-list">
+        <summary>Show as a list</summary>
+        <RippleList {...rows} />
+      </details>
+    </div>
+  );
+}
+
+function SameList({ uses, self, names, onSelect }: { uses: Use[]; self: string; names: Map<string, string>; onSelect: (id: string) => void }) {
+  return (
+    <>
+      <p class="sv-dim">These use the same record, or may be started when it is saved. Which fields overlap is not known.</p>
+      <UseList uses={uses} self={self} names={names} onSelect={onSelect} />
+    </>
+  );
+}
+
+/** What the clicked box stands for. */
+function Picked(props: RowProps & { action: Action; onClose: () => void }) {
+  const { model, ripple, names, onSelect, onOpenObject, action, onClose } = props;
+  const id = action.type === 'record' || action.type === 'same' ? action.objectId : action.type === 'info' ? action.id : '';
+  const name = names.get(id);
+  const same = ripple.sameRecord.find((s) => s.objectId === id)?.uses;
+  let body = null;
+  if (action.type === 'record' && action.side === 'change') {
+    body = (
+      <>
+        {ripple.changes.filter((c) => c.objectId === id).map((c) => (
+          <ChangeView key={c.field ?? ''} c={c} {...props} />
+        ))}
+        {same ? <SameList uses={same} self={ripple.fn.id} names={names} onSelect={onSelect} /> : null}
+      </>
+    );
+  } else if (action.type === 'record' && action.side === 'read') {
+    body = ripple.relies.filter((r) => r.objectId === id).map((r) => <RelyView key={r.field ?? ''} r={r} {...props} />);
+  } else if (action.type === 'record') {
+    body = (
+      <p>
+        <span class="sv-dim">changed by: </span>
+        <FnList ids={ripple.setsOff.filter((s) => s.changes.some((c) => c.objectId === id)).map((s) => s.fn)} names={names} onOpen={onSelect} />
       </p>
-      {!ripple.hasDetail ? <p class="rp-note">This scan has no field details. Re-scan to see them.</p> : null}
+    );
+  } else if (action.type === 'same') {
+    body = <SameList uses={same ?? []} self={ripple.fn.id} names={names} onSelect={onSelect} />;
+  } else if (action.type === 'info') {
+    // a box brings the lines of its own link; the subject's box has the place it is declared
+    const sites = action.sites ?? (id === ripple.fn.id && ripple.fn.file ? [{ file: ripple.fn.file, line: ripple.fn.line ?? 1 }] : []);
+    body = sites.length ? <Sites root={model.root} sites={sites} /> : <p class="sv-dim">No code line for this in the scan.</p>;
+  }
+  return (
+    <section class="rp-picked" aria-live="polite">
+      <div class="rp-head">
+        {action.type === 'record' || action.type === 'same' ? <ObjectButton id={id} name={`fields of ${name ?? id}`} onOpen={onOpenObject} /> : <span class="rp-field">{(action.type === 'info' ? action.title : undefined) ?? name}</span>}
+        <button class="sv-ref rp-close" onClick={onClose}>
+          close
+        </button>
+      </div>
+      {body}
+    </section>
+  );
+}
+
+const STARTED: Partial<Record<WakeRow['kind'], string>> = { sent: 'sent by', call: 'called by', route: 'a call to' };
+
+function RippleList(props: RowProps) {
+  const { model, ripple, names, onSelect, onOpenObject } = props;
+  const kinds = new Map(model.nodes.map((n) => [n.id, n.kind]));
+  const hasPage = (id: string) => kinds.get(id) === 'function' || kinds.get(id) === 'endpoint';
+  return (
+    <div class="rp-page">
+      <p class="rp-wake">
+        <span class="sv-dim">started by: </span>
+        {ripple.wake.length ? null : <span class="sv-dim">{ripple.fn.kind === 'endpoint' ? 'a web request' : 'nothing in the scanned code'}</span>}
+      </p>
+      {ripple.wake.map((w, i) => (
+        <div class="rp-row" key={i}>
+          <div class="rp-head">
+            {w.from && hasPage(w.from) ? (
+              <span>
+                <span class="sv-dim">{STARTED[w.kind]} </span>
+                <FnList ids={[w.from]} names={names} onOpen={onSelect} />
+              </span>
+            ) : (
+              <span>{wakeText(w)}</span>
+            )}
+          </div>
+          <Sites root={model.root} sites={w.sites ?? []} />
+        </div>
+      ))}
 
       <h3 class="rp-h">What it changes, and who feels it</h3>
       {ripple.changes.length ? (
-        ripple.changes.map((c) => (
-          <div class="rp-row" key={`${c.objectId}.${c.field ?? ''}`}>
-            <div class="rp-head">
-              <button class="sv-ref rp-obj" onClick={() => onOpenObject(c.objectId)} title="open the fields of this object">
-                {c.object}
-              </button>
-              {c.field ? <span class="rp-field">.{c.field}</span> : <span class="sv-dim"> (no field named in the code)</span>}
-              {valueText(c) ? <span class="rp-val">{valueText(c)}</span> : null}
-              <span class="sv-dim rp-op">{opText(c)}</span>
-            </div>
-            <div class="sv-dim rp-why">for: {whyText(c.why)}</div>
-            {c.others.length ? (
-              <ul class="rp-others">
-                {c.others.map((u) => (
-                  <li key={u.fn}>
-                    <span class="rp-how">{howText(u.how)}</span>
-                    <FnList ids={[u.fn]} names={names} onOpen={u.fn === ripple.fn.id ? undefined : onSelect} />
-                    {u.fn === ripple.fn.id ? <span class="sv-dim"> (itself)</span> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : c.field ? (
-              <div class="sv-dim rp-none">no other function in the scanned code uses it</div>
-            ) : null}
-            <Sites root={model.root} sites={c.sites} />
-          </div>
-        ))
+        ripple.changes.map((c) => <ChangeView key={`${c.objectId}.${c.field ?? ''}`} c={c} {...props} />)
       ) : (
         <p class="sv-dim">No record writes found in the scanned code.</p>
       )}
       {ripple.moreFields.map((m) => (
         <div class="rp-row" key={`more-${m.objectId}`}>
           <div class="rp-head">
-            <button class="sv-ref rp-obj" onClick={() => onOpenObject(m.objectId)}>
-              {m.object}
-            </button>
+            <ObjectButton id={m.objectId} name={m.object} onOpen={onOpenObject} />
             <span class="rp-val">more fields decided at run time</span>
             <span class="sv-dim rp-op">spread data or a computed key</span>
           </div>
           <Sites root={model.root} sites={m.sites} />
         </div>
       ))}
+      {ripple.sameRecord.map((s) => (
+        <div class="rp-row" key={`same-${s.objectId}`}>
+          <div class="rp-head">
+            <ObjectButton id={s.objectId} name={s.object} onOpen={onOpenObject} />
+            <span class="sv-dim rp-op">same record, fields not known</span>
+          </div>
+          <UseList uses={s.uses} self={ripple.fn.id} names={names} onSelect={onSelect} />
+        </div>
+      ))}
+
+      {ripple.setsOff.length ? (
+        <>
+          <h3 class="rp-h">What it sets off</h3>
+          {ripple.setsOff.map((s) => (
+            <div class="rp-row" key={s.fn}>
+              <div class="rp-head">
+                <FnList ids={[s.fn]} names={names} onOpen={onSelect} />
+                <span class="sv-dim rp-op">
+                  {s.how}
+                  {s.more ? ', goes further' : ''}
+                </span>
+              </div>
+              {s.changes.length ? <div class="sv-dim rp-why">changes: {s.changes.map((c) => c.object).join(', ')}</div> : null}
+              {s.sends.length ? <div class="sv-dim rp-why">calls: {s.sends.join(', ')}</div> : null}
+            </div>
+          ))}
+        </>
+      ) : null}
 
       <h3 class="rp-h">What it sends out</h3>
       {ripple.sends.length ? (
         ripple.sends.map((s) => (
           <div class="rp-row" key={`${s.to}|${s.method ?? ''}|${s.via.join('>')}`}>
             <div class="rp-head">
-              <span class="rp-field">{s.name}</span>
+              {hasPage(s.to) ? (
+                <FnList ids={[s.to]} names={names} onOpen={onSelect} />
+              ) : (
+                <span class="rp-field">{s.name}</span>
+              )}
               {s.method ? <span class="rp-val">{s.method}</span> : null}
               {s.via.length ? <span class="sv-dim rp-op">(through {s.via.join(', ')})</span> : null}
             </div>
-            <Sites root={model.root} sites={s.site ? [s.site] : []} />
+            <Sites root={model.root} sites={s.sites} />
           </div>
         ))
       ) : (
         <p class="sv-dim">No outbound calls found in the scanned code.</p>
       )}
+      {ripple.shows.map((s) => (
+        <div class="rp-row" key={s.to}>
+          <div class="rp-head">
+            <span class="sv-dim">shows</span>
+            <span class="rp-field">{s.name}</span>
+          </div>
+          <Sites root={model.root} sites={s.sites} />
+        </div>
+      ))}
 
       <h3 class="rp-h">What it relies on, and where that comes from</h3>
       {ripple.relies.length ? (
-        ripple.relies.map((r) => (
-          <div class="rp-row" key={`${r.objectId}.${r.field ?? ''}`}>
-            <div class="rp-head">
-              <button class="sv-ref rp-obj" onClick={() => onOpenObject(r.objectId)} title="open the fields of this object">
-                {r.object}
-              </button>
-              {r.field ? <span class="rp-field">.{r.field}</span> : <span class="sv-dim"> (no field named in the code)</span>}
-              {r.field ? (
-                <span class="sv-dim rp-op">
-                  set by: {r.setBy.length ? <FnList ids={r.setBy} names={names} onOpen={onSelect} /> : 'nothing in the scanned code'}
-                </span>
-              ) : null}
-            </div>
-            <Sites root={model.root} sites={r.sites} />
-          </div>
-        ))
+        ripple.relies.map((r) => <RelyView key={`${r.objectId}.${r.field ?? ''}`} r={r} {...props} />)
       ) : (
         <p class="sv-dim">No record reads found in the scanned code.</p>
       )}
-      {ripple.notFollowed.length ? (
-        <p class="rp-note">not followed: {ripple.notFollowed.join(', ')} (the scan could not follow {ripple.notFollowed.length === 1 ? 'this call' : 'these calls'}, so what {ripple.notFollowed.length === 1 ? 'it does' : 'they do'} is not shown)</p>
-      ) : null}
-      <p class="sv-dim rp-foot">Empty never means unused: a field may be set or read in the CRM itself.</p>
     </div>
   );
 }

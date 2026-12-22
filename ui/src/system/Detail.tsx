@@ -219,7 +219,7 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
               open code
             </button>
           ) : null}
-          {node.kind === 'function' && actions.openFunction ? (
+          {(node.kind === 'function' || node.kind === 'endpoint') && actions.openFunction ? (
             <button class="btn btn-xs" title="what it changes, who feels it, what it sends out" onClick={() => actions.openFunction!(node.id)}>
               ripple page
             </button>

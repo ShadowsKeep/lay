@@ -33,7 +33,7 @@ export function ObjectTablePage({ model, objectId, onBack, onOpenFunction }: Obj
       </button>
       <h2 class="sv-page-h">Fields of {object.name}</h2>
       <p class="sv-dim sv-page-sub">
-        What the scanned code does with each field. A dash means nothing in the scanned code, not that the field is unused: the CRM itself may set or read it.
+        What the scanned code does with each field. A dash means nothing in the scanned code, not that the field is unused: the CRM or the database itself may set or read it.
       </p>
       {fields.length ? (
         <table class="sv-table">
@@ -67,7 +67,10 @@ export function ObjectTablePage({ model, objectId, onBack, onOpenFunction }: Obj
           </tbody>
         </table>
       ) : (
-        <p class="sv-dim">No field of this object is named in the scanned code. If this scan is older than field details, re-scan.</p>
+        <p class="sv-dim">
+          No field of this object is named in the scanned code.
+          {object.pack === 'twenty' ? ' If this scan is older than field details, re-scan.' : ' lay does not read field names for this code, so it is listed as a whole record.'}
+        </p>
       )}
       {unnamed.reads.length || unnamed.writes.length ? (
         <>

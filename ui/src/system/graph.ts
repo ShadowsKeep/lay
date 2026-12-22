@@ -353,6 +353,9 @@ export interface ViewEdge {
   label?: string;
   plain?: boolean;
   dashed?: boolean;
+  /** Drawn weaker, with `tip` as its hover text. */
+  weak?: boolean;
+  tip?: string;
 }
 
 export interface ViewGraph {

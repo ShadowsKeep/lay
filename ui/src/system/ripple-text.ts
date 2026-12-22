@@ -33,5 +33,9 @@ export function wakeText(w: WakeRow): string {
       return `a call to ${w.text}`;
     case 'install':
       return w.text;
+    case 'sent':
+      return `sent by ${w.text}`;
+    case 'call':
+      return `called by ${w.text}`;
   }
 }

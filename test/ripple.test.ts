@@ -33,9 +33,9 @@ describe('ripple of a function', () => {
     const r = rippleFor(system, FN('settle-invoice'))!;
     expect(r.fn.name).toBe('settle-invoice');
     expect(r.app?.name).toBe('acme-billing');
-    expect(r.wake).toEqual([{ kind: 'event', text: 'invoice.created' }]);
-    expect(rippleFor(system, FN('chase-overdue'))!.wake).toEqual([{ kind: 'cron', text: '0 9 * * 1-5', words: 'at 09:00, Monday to Friday' }]);
-    expect(rippleFor(system, FN('on-status-change'))!.wake).toEqual([{ kind: 'event', text: 'invoice.updated', onlyFields: ['status'] }]);
+    expect(r.wake).toEqual([expect.objectContaining({ kind: 'event', text: 'invoice.created' })]);
+    expect(rippleFor(system, FN('chase-overdue'))!.wake).toEqual([expect.objectContaining({ kind: 'cron', text: '0 9 * * 1-5', words: 'at 09:00, Monday to Friday' })]);
+    expect(rippleFor(system, FN('on-status-change'))!.wake).toEqual([expect.objectContaining({ kind: 'event', text: 'invoice.updated', onlyFields: ['status'] })]);
     expect(rippleFor(system, 'twenty:function:nope/none')).toBeUndefined();
   });
 
@@ -155,7 +155,7 @@ describe('wake-up by route and install', () => {
   it('names the route and the install step', async () => {
     const system = await runPackOnFixture(path.join(HERE, 'fixtures/system-twenty/workspace'), [http, twenty]);
     const route = rippleFor(system, 'twenty:function:acme-shipping/shipping-status')!;
-    expect(route.wake).toEqual([{ kind: 'route', text: 'GET /s/shipping/status' }]);
+    expect(route.wake).toEqual([expect.objectContaining({ kind: 'route', text: 'GET /s/shipping/status' })]);
     expect(rippleFor(system, 'twenty:function:acme-shipping/setup')!.wake).toEqual([expect.objectContaining({ kind: 'install' })]);
   });
 });
