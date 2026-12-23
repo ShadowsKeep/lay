@@ -104,6 +104,9 @@ Every tool but `projects` also takes `project`, an id from `projects`. Without i
     symbol  function sym:src/a.ts#pay L10-18
     link    http compose:service:web http:external:stripe declared at web/src/pay.ts:3 method=POST
 
+A `search` row for a System node starts with `system`. `connections` without `to` starts each row with `in` or `out`
+and `other=<name>`, then the link.
+
 `at` is a bare line when it is in the caller's file (`in`) or the target's (`out`), else `path:line`. A field
 with a space or a quote in it is written as a JSON string. `search` answers an exact name or id with that
 match alone and counts the others in `similar`; `similar: true` lists them.

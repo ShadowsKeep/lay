@@ -10,6 +10,8 @@
 - `search` answers an exact name with that match alone and counts the others (`similar: true` lists them).
   What that saves is measured in `docs/TOKENS.md`.
 - Fixed: a name taken out by destructuring is now linked to what it was taken from, so calls made through `const { x } = await import(...)` (and `Promise.all`, `.then(({ x }) => ...)` and `const { x } = module`) are no longer missed.
+- After updating, scan again (`lay scan`, the `scan` tool or `lay serve --rescan`): a scan saved by an earlier version
+  does not have the newly linked calls.
 - A VS Code extension (build it from `vscode/`): the map in a tab, what touches the current file, and Connect Claude.
 - `GET /api/touches?file=` lists what a file uses and what uses it.
 
