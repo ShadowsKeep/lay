@@ -1,0 +1,12 @@
+{
+  "name": "shadowskeep-lay",
+  "description": "Claude Code plugins from Shadows Keep.",
+  "owner": { "name": "Shadows Keep" },
+  "plugins": [
+    {
+      "name": "lay",
+      "source": "./plugins/lay",
+      "description": "See how your apps and code connect, with a file and line behind every link."
+    }
+  ]
+}

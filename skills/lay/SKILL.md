@@ -2,7 +2,7 @@
 name: lay
 description: Use when asked how apps or services in a codebase connect, what a file or function touches, what depends on something, what broke after a change, or what live traffic shows. Also use before editing code that crosses an app or package boundary. Reads lay's scan through the lay MCP server or CLI.
 license: MIT
-compatibility: Needs a local build of lay (Node 22.12 or newer), as an MCP server or CLI.
+compatibility: Needs lay on Node 22.12 or newer, as the plugin's MCP server or a local build.
 ---
 
 # lay
@@ -19,8 +19,9 @@ A saved, evidence-backed map of a TypeScript project: code, apps and the links b
 
 ## Without it
 
-`<path-to-lay>` is the folder where lay was cloned and built. If you do not know it, ask. Do not fetch lay
-from a package registry.
+If the `lay` command of `@shadowskeep/lay` is installed, run `lay` in place of
+`node <path-to-lay>/dist/cli.js`. Otherwise `<path-to-lay>` is the folder where lay was cloned and built; if
+you do not know it, ask. Do not fetch lay from a package registry.
 
     node <path-to-lay>/dist/cli.js scan .
     node <path-to-lay>/dist/cli.js query search <text> . --json
