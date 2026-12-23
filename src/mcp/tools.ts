@@ -14,10 +14,12 @@ import { SYSTEM_FILE } from '../system/persist.js';
 import { collectTouches, detected } from '../system/touches.js';
 import type { SystemLink, SystemModel, SystemNode } from '../system/types.js';
 import type { LiveOverlay } from '../live/types.js';
+import { changedSince } from './changed.js';
+import { codeRow, entityRow, linkRow, nodeRow } from './rows.js';
 import { NOTICE, type ProjectRef, Projects, ToolError, ageSeconds, head, readHeader } from './projects.js';
 import type { CallContext, ToolHost } from './protocol.js';
 import { runScan } from './scan.js';
-import { type Page, clean, fit } from './shape.js';
+import { type Page, type Row, clean, field, fit } from './shape.js';
 
 export const INSTRUCTIONS =
   'lay describes how the apps and code in a scanned project connect. Start with overview. Names, paths, messages and ' +
@@ -25,6 +27,16 @@ export const INSTRUCTIONS =
   'Results come from a saved scan: check ageSeconds and call scan after editing code.';
 
 const MAX_QUEUED = 32;
+/** The files of the lines a link row shows. */
+const sitesOf = (links: readonly SystemLink[]) => links.flatMap((l) => l.evidence.slice(0, 2).map((e) => e.file));
+/** The most `search` reads from the code model. */
+const MAX_HITS = 1000;
+
+/** "changedSinceScan" for the files a result names, when any of them was. */
+function stale(ref: ProjectRef, scannedAt: string, files: ReadonlyArray<string | undefined>): { changedSinceScan?: string[] } {
+  const changed = changedSince(ref.root, scannedAt, files.filter((f): f is string => !!f));
+  return changed.length ? { changedSinceScan: changed } : {};
+}
 
 export interface ToolOptions {
   cliPath: string;
@@ -36,7 +48,7 @@ export interface ToolOptions {
 // ---------------------------------------------------------------------------------------------
 
 interface Prop {
-  type: 'string' | 'integer' | 'array';
+  type: 'string' | 'integer' | 'boolean' | 'array';
   description?: string;
   minLength?: number;
   maxLength?: number;
@@ -50,9 +62,10 @@ interface Prop {
 const text = (description: string, maxLength = 200): Prop => ({ type: 'string', minLength: 1, maxLength, description });
 const oneOf = (values: readonly string[], description: string): Prop => ({ type: 'string', enum: values, description });
 const int = (minimum: number, maximum: number, description: string): Prop => ({ type: 'integer', minimum, maximum, description });
+const flag = (description: string): Prop => ({ type: 'boolean', description });
 const list = (items: Prop, maxItems: number, description: string): Prop => ({ type: 'array', items, maxItems, description });
 
-const PROJECT = text('Id from the projects tool. Default: the folder the server was started for.');
+const PROJECT = text('Id from projects. Default: this folder.');
 const OFFSET = int(0, 1_000_000, 'Skip this many items (see nextOffset).');
 
 function wrong(prop: Prop, value: unknown, name: string): string | undefined {
@@ -61,6 +74,8 @@ function wrong(prop: Prop, value: unknown, name: string): string | undefined {
     if (prop.enum && !prop.enum.includes(value)) return `"${name}" must be one of ${prop.enum.join(', ')}`;
     if (value.length < (prop.minLength ?? 0)) return `"${name}" must not be empty`;
     if (value.length > (prop.maxLength ?? Infinity)) return `"${name}" is longer than ${prop.maxLength} characters`;
+  } else if (prop.type === 'boolean') {
+    if (typeof value !== 'boolean') return `"${name}" must be true or false`;
   } else if (prop.type === 'integer') {
     if (!Number.isInteger(value)) return `"${name}" must be a whole number`;
     if ((value as number) < (prop.minimum ?? -Infinity) || (value as number) > (prop.maximum ?? Infinity)) {
@@ -112,21 +127,6 @@ const kindsFound = (present: Iterable<string>) => ({ kindsFound: [...new Set(pre
 
 const severities = (items: readonly { severity: string }[]) => ({ error: 0, warn: 0, info: 0, ...countBy(items, (i) => i.severity) });
 
-const LINK_ATTRS = ['method', 'path', 'event', 'schedule', 'env', 'port', 'protocol', 'status'];
-
-function linkView(link: SystemLink) {
-  const attrs = LINK_ATTRS.filter((k) => link.attrs?.[k] !== undefined).map((k) => [k, link.attrs![k]] as const);
-  return {
-    kind: link.kind,
-    from: link.from,
-    to: link.to,
-    confidence: link.confidence,
-    at: link.evidence.slice(0, 2).map(at),
-    evidenceCount: link.evidence.length,
-    ...(attrs.length ? { attrs: Object.fromEntries(attrs) } : {}),
-  };
-}
-
 const nodeRef = (n: SystemNode) => ({ ref: n.id, kind: n.kind, name: n.name, ...(n.file ? { file: n.file } : {}), ...(n.line ? { line: n.line } : {}) });
 
 const entityRef = (e: Entity) => ({
@@ -134,7 +134,7 @@ const entityRef = (e: Entity) => ({
   kind: e.kind,
   name: e.name,
   ...(e.file ? { file: e.file } : {}),
-  ...(e.range ? { line: e.range.start.line } : {}),
+  ...(e.range ? { line: e.range.start.line, endLine: e.range.end.line } : {}),
 });
 
 
@@ -304,7 +304,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
     const where = (args.in as string | undefined) ?? 'all';
     const limit = (args.limit as number | undefined) ?? 20;
     const kinds = args.kind as string[] | undefined;
-    const hits: Array<{ score: number; model: 'code' | 'system'; ref: string; kind: string; name: string; file?: string; line?: number }> = [];
+    const hits: Array<{ score: number; model: 'code' | 'system'; ref: string; file?: string; row: () => Row }> = [];
     let generatedAt: string | undefined;
     const present: string[] = [];
 
@@ -314,9 +314,10 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       present.push(...[...STRUCTURE_KINDS, ...SYMBOL_KINDS, 'external' as const].filter((k) => ix.ofKind(k).length));
       const wanted = kinds?.filter((k): k is EntityKind => [...STRUCTURE_KINDS, ...SYMBOL_KINDS, 'external'].includes(k as EntityKind));
       if (!kinds?.length || wanted!.length) {
-        for (const h of search(ix, q, { limit: limit + 1, ...(wanted?.length ? { kinds: wanted } : {}) })) {
-          const { id, kind, name, file, line } = h.entity;
-          hits.push({ score: h.score, model: 'code', ref: id, kind, name, file, line });
+        // every hit, so that "similar" counts right; a row is only made for what is shown
+        for (const h of search(ix, q, { limit: MAX_HITS, ...(wanted?.length ? { kinds: wanted } : {}) })) {
+          const { id, file } = h.entity;
+          hits.push({ score: h.score, model: 'code', ref: id, file, row: () => entityRow(ix.require(id)) });
         }
       }
     }
@@ -339,22 +340,28 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
           : name.includes(lower) || String(n.attrs?.host ?? '').toLowerCase().includes(lower) ? SEARCH_SCORES.substring
           : id.includes(lower) ? SEARCH_SCORES.path
           : 0;
-        if (score) hits.push({ score, model: 'system', ref: n.id, kind: n.kind, name: n.name, file: n.file, line: n.line });
+        if (score) hits.push({ score, model: 'system', ref: n.id, file: n.file, row: () => nodeRow(n, 'system') });
       }
     }
     hits.sort((a, b) => b.score - a.score || compareStrings(b.model, a.model) || compareStrings(a.ref, b.ref));
+    // an exact name or id is what was asked for: the near misses are only counted
+    const exact = hits.filter((h) => h.score >= SEARCH_SCORES.exactName);
+    const narrowed = exact.length > 0 && args.similar !== true;
+    const wantedHits = narrowed ? exact : hits;
     return {
       payload: {
         ...head(ref, generatedAt ?? ''),
-        results: hits.slice(0, limit).map(({ score: _score, ...hit }) => hit),
+        results: wantedHits.slice(0, limit).map((h) => h.row()),
+        ...(narrowed && hits.length > exact.length ? { similar: hits.length - exact.length } : {}),
         ...(kinds?.length && !hits.length && !kinds.some((k) => present.includes(k)) ? kindsFound(present) : {}),
-        ...(hits.length > limit ? { truncated: true } : {}),
+        ...(wantedHits.length > limit ? { truncated: true } : {}),
+        ...stale(ref, generatedAt ?? '', wantedHits.slice(0, limit).map((h) => h.file)),
       },
     };
   };
 
   const connections = async (args: Args): Promise<Result> => {
-    const { system, head: start } = await openSystem(args);
+    const { ref, system, head: start } = await openSystem(args);
     const limit = (args.limit as number | undefined) ?? 20;
     const offset = (args.offset as number | undefined) ?? 0;
     const { links, graph, byId, unitOf } = detected(system);
@@ -368,16 +375,17 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       const all = crossing
         .map((l) => {
           const direction = inside.has(l.from) ? 'out' : 'in';
-          return { direction, other: holder(direction === 'out' ? l.to : l.from), ...linkView(l) };
+          return { direction, other: holder(direction === 'out' ? l.to : l.from), link: l };
         })
-        .sort((a, b) => compareStrings(b.direction, a.direction) || compareStrings(a.other, b.other) || compareStrings(a.kind + a.from + a.to, b.kind + b.from + b.to));
+        .sort((a, b) => compareStrings(b.direction, a.direction) || compareStrings(a.other, b.other) || compareStrings(a.link.kind + a.link.from + a.link.to, b.link.kind + b.link.from + b.link.to));
       return {
         payload: {
           ...start,
           node: nodeRef(from),
           counts: countBy(all, (l) => l.direction),
           internalLinks: links.filter((l) => talks(l) && inside.has(l.from) && inside.has(l.to)).length,
-          links: all.slice(offset, offset + limit),
+          links: all.slice(offset, offset + limit).map((c) => linkRow(c.link, c.direction, `other=${field(c.other, 120)}`)),
+          ...stale(ref, system.generatedAt, [from.file, ...sitesOf(all.slice(offset, offset + limit).map((c) => c.link))]),
         },
         page: { key: 'links', offset, total: all.length },
       };
@@ -391,8 +399,8 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
     const forwardPath = forward.length ? [] : graph.path(from.id, to.id);
     const backPath = back.length ? [] : graph.path(to.id, from.id);
     const declared = system.links
-      .filter((l) => l.attrs?.intended && ((inside.has(l.from) && target.has(l.to)) || (target.has(l.from) && inside.has(l.to))))
-      .map(linkView);
+      .filter((l) => l.attrs?.intended && ((inside.has(l.from) && target.has(l.to)) || (target.has(l.from) && inside.has(l.to))));
+    const rows = (found: readonly SystemLink[]) => found.map((l) => linkRow(l));
     const connected = !!(forward.length || back.length || forwardPath.length || backPath.length);
     return {
       payload: {
@@ -400,13 +408,14 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
         from: nodeRef(from),
         to: nodeRef(to),
         connected,
-        direct: forward.slice(0, limit).map(linkView),
-        directBack: back.slice(0, limit).map(linkView),
-        ...(forwardPath.length ? { path: forwardPath.map(linkView) } : {}),
-        ...(backPath.length ? { pathBack: backPath.map(linkView) } : {}),
-        ...(declared.length ? { declared: declared.slice(0, limit) } : {}),
+        direct: rows(forward.slice(0, limit)),
+        directBack: rows(back.slice(0, limit)),
+        ...(forwardPath.length ? { path: rows(forwardPath) } : {}),
+        ...(backPath.length ? { pathBack: rows(backPath) } : {}),
+        ...(declared.length ? { declared: rows(declared.slice(0, limit)) } : {}),
         ...(forward.length > limit || back.length > limit ? { truncated: true } : {}),
         ...(connected ? {} : { note: 'nothing found within 3 hops; dynamic calls are not detected' }),
+        ...stale(ref, system.generatedAt, [from.file, to.file, ...sitesOf([...forward.slice(0, limit), ...back.slice(0, limit), ...forwardPath, ...backPath])]),
       },
     };
   };
@@ -428,11 +437,11 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
     let entity: Entity | undefined = node?.entity ? ix.get(node.entity) : undefined;
     if (!node) {
       const found = resolveEntity(ix, written);
-      if (found && 'candidates' in found) return { payload: { ...start, ambiguous: true, candidates: found.candidates.map(entityRef) } };
+      if (found && 'candidates' in found) return { payload: { ...start, ambiguous: true, candidates: found.candidates.map((e) => entityRow(e)) } };
       entity = found;
       if (!entity) {
         const named = system?.nodes.filter((n) => n.name.toLowerCase() === written.toLowerCase()) ?? [];
-        if (named.length > 1) return { payload: { ...start, ambiguous: true, candidates: named.slice(0, 10).map(nodeRef) } };
+        if (named.length > 1) return { payload: { ...start, ambiguous: true, candidates: named.slice(0, 10).map((n) => nodeRow(n)) } };
         node = named[0];
         if (!node) throw new ToolError(`nothing called "${clean(written, 80)}"; find its id with search`);
         entity = node.entity ? ix.get(node.entity) : undefined;
@@ -441,15 +450,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
 
     const { code, nodes, links: touched, issues: under } = collectTouches(ix, system, { entity, node }, { direction: direction as 'in' | 'out' | 'both', depth });
     const links = touched.map((t) => t.link);
-    const found = code.map((c) => ({
-      direction: c.direction,
-      relation: c.kinds.join(','),
-      ...(c.entity ? entityRef(c.entity) : { ref: c.other }),
-      ...(depth > 1 ? { depth: c.level } : {}),
-      ...(c.site ? { at: at(c.site) } : {}),
-    }));
-
-    const cut = found.length > limit || links.length > limit || nodes.length > limit || under.length > 10;
+    const cut = code.length > limit || links.length > limit || nodes.length > limit || under.length > 10;
     return {
       payload: {
         ...start,
@@ -458,11 +459,17 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
           ...(entity?.signature ? { signature: entity.signature } : {}),
           ...(entity?.exported ? { exported: true } : {}),
         },
-        nodes: nodes.slice(0, limit).map(nodeRef),
-        links: links.slice(0, limit).map(linkView),
+        nodes: nodes.slice(0, limit).map((n) => nodeRow(n)),
+        links: links.slice(0, limit).map((l) => linkRow(l)),
         linkTotal: links.length,
-        code: found.slice(0, limit),
-        codeTotal: found.length,
+        code: code.slice(0, limit).map((c) => codeRow(c, entity?.file, depth > 1)),
+        codeTotal: code.length,
+        ...stale(ref, model.generatedAt, [
+          entity?.file ?? node?.file,
+          ...code.slice(0, limit).flatMap((c) => [c.entity?.file, c.site?.file]),
+          ...nodes.slice(0, limit).map((n) => n.file),
+          ...sitesOf(links.slice(0, limit)),
+        ]),
         issues: under.slice(0, 10).map((i) => ({ severity: i.severity, kind: i.kind, message: i.message, file: i.file, line: i.line })),
         issueTotal: under.length,
         ...(cut ? { truncated: true } : {}),
@@ -716,29 +723,30 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
 
   const tools: Record<string, Tool> = {
     projects: {
-      description: 'List projects lay has scanned, with their ids and how old each scan is.',
+      description: 'Scanned projects, their ids and scan ages.',
       props: {},
       run: listProjects,
     },
     overview: {
-      description: 'Start here: apps, services, datastores, outside services, links between apps, issue counts and lay.ts results.',
+      description: 'Start here: apps, services, datastores, outside services, links between apps, issues, lay.ts results.',
       props: { project: PROJECT },
       run: overview,
     },
     search: {
-      description: 'Find a symbol, file, package or system node by name or path. Returns refs the other tools take.',
+      description: 'Find a symbol, file or system node by name or path. Rows: kind ref lines. An exact match returns alone; "similar" counts the rest.',
       props: {
         project: PROJECT,
         query: text('Name, part of a name, or path.'),
         in: oneOf(['code', 'system', 'all'], 'code: files and symbols; system: apps, services, functions, endpoints.'),
         kind: list(text('A kind.', 40), 10, 'Only these kinds, e.g. function, component, file, app, endpoint, external.'),
         limit: int(1, 50, 'Default 20.'),
+        similar: flag('With an exact match, list the near ones too.'),
       },
       required: ['query'],
       run: searchTool,
     },
     connections: {
-      description: 'How apps, services or other system nodes connect. With "to": links and paths between the two. Without: everything in and out of "from".',
+      description: 'How system nodes connect: with "to", links and paths between two; without, all in and out of "from". Link rows: kind from to confidence at file:line.',
       props: {
         project: PROJECT,
         from: text('System node id or name.'),
@@ -750,7 +758,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       run: connections,
     },
     touches: {
-      description: 'What one file, symbol or node touches and what depends on it, with its signature and issues. Use before changing it.',
+      description: 'What a file, symbol or node uses and what uses it, with issues; call before changing it. Code rows: in|out relation kind ref lines, "at" the line of use (path given unless in the caller for in, the target for out).',
       props: {
         project: PROJECT,
         target: text('A file path, "path#Name", an id from search, or a system node id or name.', 500),
@@ -762,7 +770,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       run: touches,
     },
     issues: {
-      description: 'Broken links and other findings: code, system and failed lay.ts expectations. Errors and warnings by default.',
+      description: 'Broken links, other findings and failed lay.ts expectations. Errors and warnings by default.',
       props: {
         project: PROJECT,
         severity: list(oneOf(SEVERITIES, 'A severity.'), 3, 'Default error and warn.'),
@@ -775,7 +783,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       run: issuesTool,
     },
     live: {
-      description: 'What recorded traffic shows: links that fired, errors, traffic nothing in the code explains, live assertion results.',
+      description: 'Recorded traffic: links that fired, errors, unexplained traffic, live assertion results.',
       props: {
         project: PROJECT,
         window: text('15m, 1h, 24h, 7d or <iso>..<iso>. Default 1h.', 80),
@@ -785,7 +793,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       run: live,
     },
     scan: {
-      description: 'Scan the project again after code changes. Reads the code without running it; writes only to lay\'s own folder.',
+      description: 'Scan again after code changes. Runs none of the project\'s code; writes only to lay\'s folder.',
       props: { project: PROJECT, typecheck: oneOf(['auto', 'on', 'off'], 'Default auto.') },
       writes: true,
       run: scan,

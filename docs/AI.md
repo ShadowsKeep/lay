@@ -89,7 +89,7 @@ trusting a kit lets its code run on your computer. The skill says so too.
 | --- | --- | --- |
 | `projects` | what lay has scanned, and how old each scan is | |
 | `overview` | apps, services, datastores, outside services, links between apps, issue counts, `lay.ts` results | |
-| `search` | the id of a symbol, file, app, function or endpoint | `query`, `in`, `kind`, `limit` |
+| `search` | the id of a symbol, file, app, function or endpoint | `query`, `in`, `kind`, `limit`, `similar` |
 | `connections` | how two parts connect, or everything in and out of one | `from`, `to`, `limit`, `offset` |
 | `touches` | what a file or symbol uses and what uses it | `target`, `direction`, `depth`, `limit` |
 | `issues` | broken links and failed `lay.ts` expectations | `severity`, `kind`, `under`, `source`, `limit`, `offset` |
@@ -97,6 +97,16 @@ trusting a kit lets its code run on your computer. The skill says so too.
 | `scan` | scans again after code changes | `typecheck` |
 
 Every tool but `projects` also takes `project`, an id from `projects`. Without it the current folder is used.
+
+`search`, `connections` and `touches` list one row a line, its leading fields in a fixed order:
+
+    code    in calls function sym:src/a.ts#pay L10-18 at 14
+    symbol  function sym:src/a.ts#pay L10-18
+    link    http compose:service:web http:external:stripe declared at web/src/pay.ts:3 method=POST
+
+`at` is a bare line when it is in the caller's file (`in`) or the target's (`out`), else `path:line`. A field
+with a space or a quote in it is written as a JSON string. `search` answers an exact name or id with that
+match alone and counts the others in `similar`; `similar: true` lists them.
 
 Options of `mcp`:
 
@@ -110,6 +120,8 @@ Options of `mcp`:
 
 - It reads what lay saved. Only `scan` writes, and only into lay's own output folder. It repeats the excludes
   and `tsconfig` of the last scan. See [SAFETY.md](SAFETY.md).
+- `search`, `connections` and `touches` also read the modification time, never the content, of the files a
+  result names, and list in `changedSinceScan` those written after the scan.
 - It never runs your project's code: there is no way to turn on `--local-packs` through it.
 - The server itself opens no network connection. A `scan` runs the kit code you trusted, which can do anything,
   and reads a network path if the project's config names one.

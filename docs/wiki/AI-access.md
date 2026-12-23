@@ -1,7 +1,8 @@
 # AI access
 
-`lay mcp` lets an AI tool ask what connects to what, instead of guessing. It reads lay's saved results; only
-its `scan` tool writes, and only into lay's own folder. It never runs your project's code.
+`lay mcp` lets an AI tool ask what connects to what, instead of guessing. It reads lay's saved results, and the
+modification time of the files a result names, to say which changed since the scan. Only its `scan` tool
+writes, and only into lay's own folder. It never runs your project's code.
 
 ## Claude Code
 
