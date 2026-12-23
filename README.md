@@ -125,6 +125,7 @@ Kotlin.
 - [docs/PACKS.md](docs/PACKS.md): writing and sharing packs
 - [docs/SAFETY.md](docs/SAFETY.md): what lay reads, writes and runs
 - [docs/DESIGN.md](docs/DESIGN.md): how it is built
+- [docs/SAMPLE-REPORT.md](docs/SAMPLE-REPORT.md): an example risk report on an invented Laravel app
 
 ## Support lay
 
