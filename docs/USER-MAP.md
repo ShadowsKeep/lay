@@ -187,8 +187,7 @@ Run it like any other test step, with the `lay` CLI installed where CI can reach
 - run: node path/to/lay/dist/cli.js test
 ```
 
-Do not use `npx lay` unless lay is installed in the project: npm would otherwise fetch whatever package has
-that name in the registry. lay reads your code as text, so no build, database or secrets are needed.
+Do not use `npx lay`: that name in the registry belongs to another package. lay's is `@shadowskeep/lay`. lay reads your code as text, so no build, database or secrets are needed.
 
 ## 8. Problems reported
 

@@ -1,0 +1,53 @@
+import { execSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { VERSION } from '../src/version.js';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const json = (file: string): any => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8'));
+const pkg = json('package.json');
+
+describe('the package that goes to npm', () => {
+  it('can be published, under the name the plugin and the guides use', () => {
+    expect(pkg.name).toBe('@shadowskeep/lay');
+    expect(pkg.private).toBeUndefined();
+    expect(pkg.publishConfig).toEqual({ access: 'public' });
+    expect(pkg.mcpName).toBe('io.github.ShadowsKeep/lay');
+    expect(pkg.version).toBe(VERSION);
+    expect(pkg.bin).toEqual({ lay: 'dist/cli.js' });
+  });
+
+  it('is built from nothing before it is published', () => {
+    expect(pkg.scripts.prepublishOnly).toContain("rmSync('dist'");
+    expect(pkg.scripts.prepublishOnly).toContain('npm run build');
+    expect(pkg.scripts.prepublishOnly).toContain('npm test');
+  });
+
+  it('has the same name in the lock file', () => {
+    const lock = json('package-lock.json');
+    expect(lock.name).toBe(pkg.name);
+    expect(lock.packages[''].name).toBe(pkg.name);
+  });
+
+  // CI builds before it tests; without a build there is nothing to list
+  it.runIf(existsSync(path.join(ROOT, 'dist', 'cli.js')))('holds what lay runs on, and nothing else of the repository', () => {
+    const [packed] = JSON.parse(execSync('npm pack --dry-run --json --ignore-scripts', { cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }));
+    const files: string[] = packed.files.map((f: { path: string }) => f.path);
+    expect(files).toEqual(expect.arrayContaining(['dist/cli.js', 'packages/lay-map/runtime/register.cjs', 'LICENSE', 'README.md', 'package.json']));
+    for (const folder of ['dist/', 'grammars/', 'library/']) expect(files.some((f) => f.startsWith(folder))).toBe(true);
+    const others = files.filter((f) => !/^(dist|grammars|library|packages\/lay-map\/runtime)\/|^(LICENSE|README\.md|package\.json)$/.test(f));
+    expect(others).toEqual([]);
+    if (existsSync(path.join(ROOT, 'dist', 'ui', 'index.html'))) expect(files).toContain('dist/ui/THIRD-PARTY-NOTICES.txt');
+  }, 60_000);
+
+  // the UI is bundled, so the licences of what went into it have to travel with it
+  it.runIf(existsSync(path.join(ROOT, 'dist', 'ui', 'index.html')))('says whose code is inside the UI bundle', () => {
+    const notices = readFileSync(path.join(ROOT, 'dist', 'ui', 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    for (const name of ['preact', 'elkjs']) expect(notices).toMatch(new RegExp(`^${name} \\d`, 'm'));
+    expect(notices).toContain('Eclipse Public License');
+    expect(notices).toContain('https://github.com/kieler/elkjs');
+    expect(notices).toContain('Permission is hereby granted');
+  });
+});

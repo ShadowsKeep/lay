@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- lay is a package: `npm install -g @shadowskeep/lay`.
+- A Claude Code plugin with the MCP server and the skill: `claude plugin marketplace add ShadowsKeep/lay`, then `claude plugin install lay@shadowskeep-lay`.
+
 ## 0.3.0 (2026-12-19)
 
 - PHP and Laravel, as a pack you add (`lay kit add php`, or the desktop **Packs** page): routes, pages, Ziggy `route()` links, Eloquent reads and writes followed through your own classes, jobs, listeners, mail, commands, the schedule, outside services and settings.

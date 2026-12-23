@@ -5,6 +5,15 @@ its `scan` tool writes, and only into lay's own folder. It never runs your proje
 
 ## Claude Code
 
+The quickest way is the plugin, which brings the server and the skill:
+
+```sh
+claude plugin marketplace add ShadowsKeep/lay
+claude plugin install lay@shadowskeep-lay
+```
+
+Or add the server by hand:
+
 ```sh
 claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
 ```
@@ -14,7 +23,7 @@ you switch Node with a version manager and remove that version, add it again.
 
 ## The skill
 
-Copy `skills/lay/SKILL.md` to `~/.claude/skills/lay/SKILL.md`. It tells Claude when to ask lay.
+The plugin brings it. Without the plugin, copy `skills/lay/SKILL.md` to `~/.claude/skills/lay/SKILL.md`. It tells Claude when to ask lay.
 
 ## What it can answer
 

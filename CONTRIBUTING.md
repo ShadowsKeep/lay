@@ -31,6 +31,28 @@ stops on it.
 The Desktop app workflow checks the tag and the code, builds the installers and makes a draft release with a
 `SHA256SUMS` file. Publish the draft by hand.
 
+### The npm package
+
+The Claude Code plugin runs the npm package `@shadowskeep/lay` of the same version, and a published version
+number cannot be used again. So, for a change that names a new version:
+
+1. Set the version in `plugins/lay/.claude-plugin/plugin.json` and `plugins/lay/start.mjs` too (`npm test`
+   fails if they differ), and open a draft pull request.
+2. Wait for CI to pass on every system.
+3. Publish from that commit, with nothing uncommitted:
+
+   ```sh
+   npm ci
+   npm login
+   npm publish
+   ```
+
+4. Try the published package, then merge. Never merge first: the plugin and the guides on `main` would name
+   a version that does not exist.
+
+`npm publish` empties `dist`, builds and runs the checks first. The first time, the npm organisation
+`shadowskeep` has to exist and you have to own it.
+
 ## Rules that keep lay trustworthy
 
 1. **lay never writes into the project it scans.** Output goes to `~/.lay` or `--out`.
