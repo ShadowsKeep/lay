@@ -1,7 +1,7 @@
 {
   "name": "lay",
   "description": "See how your apps and code connect, with a file and line behind every link.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "author": { "name": "Shadows Keep" },
   "homepage": "https://github.com/ShadowsKeep/lay#readme",
   "repository": "https://github.com/ShadowsKeep/lay",

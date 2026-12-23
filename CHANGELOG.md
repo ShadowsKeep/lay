@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 (2026-12-23)
+
 - The MCP tools `search`, `connections` and `touches` answer in one-line rows instead of objects. Anything that
   read them by field name has to change.
 - Those rows give a symbol's first and last line, and `changedSinceScan` names files edited since the scan.

@@ -29,5 +29,5 @@ npm ci
 cd vscode
 npm ci --ignore-scripts
 npm run package
-code --install-extension lay-0.4.1.vsix
+code --install-extension lay-0.5.0.vsix
 ```
