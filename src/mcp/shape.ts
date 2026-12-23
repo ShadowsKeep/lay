@@ -62,8 +62,25 @@ export function clean(text: string, max: number = MAX_OTHER): string {
   return `${out.slice(0, max - 3).replace(/[\uD800-\uDBFF]$/, '')}...`;
 }
 
+/** A list item written as one line. Its fields were cleaned one by one, so the whole is not cleaned again. */
+export class Row {
+  constructor(readonly text: string) {}
+  toJSON(): string {
+    return this.text;
+  }
+}
+
+/** One field of a row: cleaned and cut on its own, quoted when it could read as more, or less, than one field. */
+export function field(value: string, max: number = MAX_OTHER): string {
+  const out = clean(value, max);
+  return out === '' || /[\s"]/.test(out) ? JSON.stringify(out) : out;
+}
+
+export const row = (...parts: Array<string | false | undefined>): Row => new Row(parts.filter(Boolean).join(' '));
+
 /** `clean` on every string and key of a JSON value. The limit of a string follows from its key. */
 export function sanitize(value: unknown, key = ''): unknown {
+  if (value instanceof Row) return value;
   if (typeof value === 'string') return clean(value, NAME_KEYS.has(key) ? MAX_NAME : TEXT_KEYS.has(key) ? MAX_TEXT : MAX_OTHER);
   if (Array.isArray(value)) return value.map((v) => sanitize(v, key));
   if (!value || typeof value !== 'object') return value;
