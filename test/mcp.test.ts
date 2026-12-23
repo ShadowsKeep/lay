@@ -7,7 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -335,9 +335,23 @@ describe('tools', () => {
     const other = listed.projects.find((p: Json) => !p.isCurrent);
     expect((await s.call('overview', { project: other.project })).data.name).toBe(other.name);
 
-    const hits = (await s.call('search', { query: 'parcel' })).data.results;
-    expect(hits[0]).toMatchObject({ model: 'system', name: 'parcel' });
-    expect(hits.some((h: Json) => h.model === 'code')).toBe(true);
+    // an exact name returns only itself, and how many others there are
+    const exact = (await s.call('search', { query: 'pay' })).data;
+    expect(exact.results).toEqual(['function sym:website/src/checkout.ts#pay L1-7']);
+    expect(exact.similar).toBeGreaterThan(0);
+    const all = (await s.call('search', { query: 'pay', similar: true })).data;
+    expect(all.similar).toBeUndefined();
+    expect(all.results).toHaveLength(Math.min(20, exact.similar + 1));
+    expect(all.results[0]).toBe(exact.results[0]);
+    expect((await s.call('search', { query: 'pay', similar: 'yes' })).text).toContain('"similar" must be true or false');
+    // nothing exact: everything, as before, and no count
+    const near = (await s.call('search', { query: 'announcePar' })).data;
+    expect(near.results).toContain('function sym:website/src/checkout.ts#announceParcel L10-12');
+    expect(near.similar).toBeUndefined();
+
+    const hits = (await s.call('search', { query: 'parcel', similar: true })).data.results;
+    expect(hits[0]).toMatch(/^system \S+ \S+:parcel( |$)/);
+    expect(hits.some((h: string) => !h.startsWith('system '))).toBe(true);
     const only = (await s.call('search', { query: 'parcel', in: 'code', kind: ['file'], limit: 1 })).data;
     expect(only.results).toHaveLength(1);
     expect(only.truncated).toBe(true);
@@ -350,27 +364,53 @@ describe('tools', () => {
     const out = (await s.call('connections', { from: 'website', limit: 2 })).data;
     expect(out.node.ref).toBe('compose:service:website');
     expect(out.links).toHaveLength(2);
+    expect(out.links[0]).toMatch(/^out other=\S+ \S+ compose:service:website /);
     expect(out.total).toBeGreaterThan(2);
     expect(out.nextOffset).toBe(2);
     const between = (await s.call('connections', { from: 'website', to: 'Shipping' })).data;
     expect(between.connected).toBe(true);
-    expect(between.direct[0]).toMatchObject({ kind: 'http', confidence: 'declared' });
-    expect(between.direct[0].at[0]).toMatch(/^website\/src\/checkout\.ts:\d+$/);
+    expect(between.direct[0]).toBe('http compose:service:website "twenty:endpoint:shop-shipping/POST /s/shippo/webhook" declared at website/src/checkout.ts:11 method=POST path=/s/shippo/webhook env=TWENTY_URL');
     expect((await s.call('connections', { from: 'db', to: 'redis' })).data.connected).toBe(false);
 
     const file = (await s.call('touches', { target: 'website/src/checkout.ts' })).data;
     expect(file.target.ref).toBe('file:website/src/checkout.ts');
-    expect(file.links.map((l: Json) => l.to)).toContain('http:external:stripe');
+    expect(file.links.map((l: string) => l.split(' ')[2])).toContain('http:external:stripe');
     expect(file.issueTotal).toBeGreaterThan(0);
     const symbol = (await s.call('touches', { target: 'apps/shipping/src/logic-functions/parcel-webhook.ts#handler' })).data;
     expect(symbol.target.signature).toContain('RoutePayload');
-    expect(symbol.nodes[0].ref).toBe('twenty:function:shop-shipping/parcel-webhook');
-    expect(symbol.links.map((l: Json) => l.kind)).toEqual(expect.arrayContaining(['http', 'writes', 'webhook']));
+    expect(symbol.nodes[0]).toMatch(/^\S+ twenty:function:shop-shipping\/parcel-webhook( |$)/);
+    expect(symbol.links.map((l: string) => l.split(' ')[0])).toEqual(expect.arrayContaining(['http', 'writes', 'webhook']));
     const node = (await s.call('touches', { target: 'twenty:object:parcel', direction: 'in' })).data;
-    expect(node.links.map((l: Json) => l.kind)).toContain('writes');
-    expect((await s.call('touches', { target: 'handler' })).data.ambiguous).toBe(true);
+    expect(node.links.map((l: string) => l.split(' ')[0])).toContain('writes');
+    const several = (await s.call('touches', { target: 'handler' })).data;
+    expect(several.ambiguous).toBe(true);
+    expect(several.candidates[0]).toMatch(/^\S+ sym:\S+#handler L\d+(-\d+)?$/);
+    // the lines of the target say what to read
+    const pay = (await s.call('touches', { target: 'website/src/checkout.ts#pay' })).data;
+    expect(pay.target).toMatchObject({ line: 1, endLine: 7 });
     const deep = (await s.call('touches', { target: 'website/src/checkout.ts', depth: 3, direction: 'out' })).data;
-    expect(deep.code.every((c: Json) => c.direction === 'out')).toBe(true);
+    expect(deep.code.every((c: string) => c.startsWith('out '))).toBe(true);
+    await s.close();
+  });
+
+  it('names the files in a result that were edited after the scan', async () => {
+    const s = start();
+    await s.init();
+    const file = path.join(project, 'website', 'src', 'checkout.ts');
+    const before = statSync(file);
+    const asks = [
+      ['touches', { target: 'website/src/checkout.ts' }],
+      ['search', { query: 'announceParcel' }],
+      ['connections', { from: 'website' }],
+    ] as const;
+    for (const [name, args] of asks) expect((await s.call(name, args)).data.changedSinceScan, name).toBeUndefined();
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(file, later, later);
+    try {
+      for (const [name, args] of asks) expect((await s.call(name, args)).data.changedSinceScan, name).toEqual(['website/src/checkout.ts']);
+    } finally {
+      utimesSync(file, before.atime, before.mtime);
+    }
     await s.close();
   });
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The MCP tools `search`, `connections` and `touches` answer in one-line rows instead of objects. Anything that
+  read them by field name has to change.
+- Those rows give a symbol's first and last line, and `changedSinceScan` names files edited since the scan.
+- `search` answers an exact name with that match alone and counts the others (`similar: true` lists them).
+  What that saves is measured in `docs/TOKENS.md`.
 - Fixed: a name taken out by destructuring is now linked to what it was taken from, so calls made through `const { x } = await import(...)` (and `Promise.all`, `.then(({ x }) => ...)` and `const { x } = module`) are no longer missed.
 - A VS Code extension (build it from `vscode/`): the map in a tab, what touches the current file, and Connect Claude.
 - `GET /api/touches?file=` lists what a file uses and what uses it.
