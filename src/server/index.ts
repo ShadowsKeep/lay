@@ -18,6 +18,7 @@
  */
 import { createReadStream, promises as fsp, type Stats } from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -82,6 +83,11 @@ export interface RunningServer {
 
 export const DEFAULT_PORT = 4777;
 export const DEFAULT_HOST = '127.0.0.1';
+// The only files served out of node_modules. The UI bundle holds no copy of elkjs, so that lay does not
+// ship one: the page asks for these.
+const VENDOR_FILES = new Map(['elk-api.js', 'elk-worker.min.js', 'elk.bundled.js'].map((name) => [`/vendor/elkjs/${name}`, `elkjs/lib/${name}`]));
+const require = createRequire(import.meta.url);
+
 const PORT_FALLBACKS = 10;
 const DEFAULT_PING_MS = 25_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -752,6 +758,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       throw badRequest('malformed URL path');
     }
     if (decoded.includes('\0')) throw badRequest('malformed URL path');
+    if (decoded.startsWith('/vendor/')) {
+      await serveVendor(res, decoded, method === 'HEAD');
+      return;
+    }
     const indexFile = path.join(uiDir, 'index.html');
     const indexStat = await statOrUndefined(indexFile);
     if (!indexStat || !indexStat.isFile()) {
@@ -778,6 +788,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     // SPA fallback: unknown non-/api paths serve index.html.
     await sendFile(res, indexFile, indexStat, method === 'HEAD', 'no-cache');
+  }
+
+  async function serveVendor(res: http.ServerResponse, decoded: string, head: boolean): Promise<void> {
+    const file = VENDOR_FILES.get(decoded);
+    const found = file && require.resolve(file);
+    if (!found) sendError(res, 404, 'not found');
+    else await sendFile(res, found, await fsp.stat(found), head, 'no-cache');
   }
 
   async function sendFile(res: http.ServerResponse, file: string, st: Stats, head: boolean, cacheControl: string): Promise<void> {

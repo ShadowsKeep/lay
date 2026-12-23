@@ -17,6 +17,6 @@ export default defineConfig({
   },
   server: {
     port: 5177,
-    proxy: { '/api': 'http://127.0.0.1:4777' },
+    proxy: { '/api': 'http://127.0.0.1:4777', '/vendor': 'http://127.0.0.1:4777' },
   },
 });
