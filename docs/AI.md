@@ -124,7 +124,8 @@ Options of `mcp`:
 - It reads what lay saved. Only `scan` writes, and only into lay's own output folder. It repeats the excludes
   and `tsconfig` of the last scan. See [SAFETY.md](SAFETY.md).
 - `search`, `connections` and `touches` also read the modification time, never the content, of the files a
-  result names, and list in `changedSinceScan` those written after the scan.
+  result names, and list in `changedSinceScan` those written after the scan, or since removed. It lists 20 at
+  most: when there are more, `changedSinceScanTotal` says how many, and a file not listed may have changed.
 - It never runs your project's code: there is no way to turn on `--local-packs` through it.
 - The server itself opens no network connection. A `scan` runs the kit code you trusted, which can do anything,
   and reads a network path if the project's config names one.

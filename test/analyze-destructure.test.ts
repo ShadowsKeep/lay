@@ -113,6 +113,64 @@ describe('analyze(): destructured names from a package', () => {
   }, 120_000);
 });
 
+// lib-a hands on lib-b's `x`: the link is to the package the project imported, however it imported it
+describe('analyze(): a name a package re-exports', () => {
+  let found: Model;
+
+  beforeAll(async () => {
+    const manifest = (name: string) => `{ "name": "${name}", "version": "1.0.0", "type": "module", "types": "index.d.ts" }`;
+    const root = makeProject({
+      'package.json': '{ "name": "z", "type": "module", "dependencies": { "lib-a": "1.0.0", "lib-b": "1.0.0" } }',
+      'tsconfig.json': '{ "compilerOptions": { "module": "NodeNext", "moduleResolution": "NodeNext", "strict": true, "types": ["node"] }, "include": ["src"] }',
+      'node_modules/lib-a/package.json': '{ "name": "lib-a", "version": "1.0.0", "type": "module", "types": "index.d.ts", "dependencies": { "lib-core": "1.0.0" } }',
+      'node_modules/lib-a/index.d.ts': "export { x } from 'lib-b';\nexport * as core from 'lib-core';",
+      'node_modules/lib-core/package.json': manifest('lib-core'),
+      'node_modules/lib-core/index.d.ts': 'export declare function y(): void;',
+      'node_modules/lib-b/package.json': manifest('lib-b'),
+      'node_modules/lib-b/index.d.ts': 'export declare function x(): void;',
+      'node_modules/@types/node/package.json': '{ "name": "@types/node", "version": "1.0.0", "types": "index.d.ts" }',
+      'node_modules/@types/node/index.d.ts': "declare module 'node:fs/promises' { export function readFile(file: string): Promise<string>; }",
+      'src/reexport.ts': "export { x } from 'lib-a';",
+      'src/b.ts': [
+        "import { x } from 'lib-a';",
+        "import * as ns from 'lib-a';",
+        'export function named() { x(); }',
+        'export function namespace() { ns.x(); }',
+        'export function fromNamespace() { const { x } = ns; x(); }',
+        "export async function destructured() { const { x } = await import('lib-a'); x(); }",
+        "export async function member() { const m = await import('lib-a'); m.x(); }",
+        "export async function inline() { (await import('lib-a')).x(); }",
+        "export async function then() { await import('lib-a').then(({ x }) => x()); }",
+        "export async function thenMember() { await import('lib-a').then((m) => m.x()); }",
+        "export async function all() { const [{ x }] = await Promise.all([import('lib-a')]); x(); }",
+        "export async function barrel() { const { x } = await import('./reexport.js'); x(); }",
+        "export async function nested() { const m = await import('lib-a'); m.core.y(); }",
+        "export async function builtin() { const { readFile } = await import('node:fs/promises'); await readFile('a'); }",
+      ].join('\n'),
+    });
+    found = await analyze({ root });
+  }, 120_000);
+
+  const packages = (from: string): string[] =>
+    Array.from(new Set(found.relations.filter((r) => r.from === `sym:src/b.ts#${from}` && r.to.startsWith('ext:')).map((r) => r.to))).sort();
+
+  it.each(['named', 'namespace', 'barrel'])('names the imported package: %s', (from) => {
+    expect(packages(from)).toEqual(['ext:lib-a']);
+  });
+
+  it.each(['fromNamespace', 'destructured', 'member', 'inline', 'then', 'thenMember', 'all'])('names it for a module object too: %s', (from) => {
+    expect(packages(from)).toEqual(['ext:lib-a']);
+  });
+
+  it('does not name a package the project never declared', () => {
+    expect(packages('nested')).toEqual(['ext:lib-a']);
+  });
+
+  it('keeps the whole id of a built-in module', () => {
+    expect(packages('builtin')).toEqual(['ext:node:fs']);
+  });
+});
+
 describe('IncrementalAnalyzer: destructured names', () => {
   it('matches a fresh analyze() after the module they come from changes', async () => {
     const root = makeProject({

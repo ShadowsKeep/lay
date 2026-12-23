@@ -31,11 +31,17 @@ const MAX_QUEUED = 32;
 const sitesOf = (links: readonly SystemLink[]) => links.flatMap((l) => l.evidence.slice(0, 2).map((e) => e.file));
 /** The most `search` reads from the code model. */
 const MAX_HITS = 1000;
+/** The most changed files an answer names. */
+const MAX_CHANGED = 20;
 
-/** "changedSinceScan" for the files a result names, when any of them was. */
-function stale(ref: ProjectRef, scannedAt: string, files: ReadonlyArray<string | undefined>): { changedSinceScan?: string[] } {
+/**
+ * "changedSinceScan" for the files a result names, when any of them was. A cut list comes with how many there
+ * are: a file it leaves out must not pass for unchanged.
+ */
+function stale(ref: ProjectRef, scannedAt: string, files: ReadonlyArray<string | undefined>): { changedSinceScan?: string[]; changedSinceScanTotal?: number } {
   const changed = changedSince(ref.root, scannedAt, files.filter((f): f is string => !!f));
-  return changed.length ? { changedSinceScan: changed } : {};
+  if (!changed.length) return {};
+  return { changedSinceScan: changed.slice(0, MAX_CHANGED), ...(changed.length > MAX_CHANGED ? { changedSinceScanTotal: changed.length } : {}) };
 }
 
 export interface ToolOptions {
