@@ -21,7 +21,7 @@ for (const needed of ['dist/cli.js', 'dist/ui/index.html', 'skills/lay/SKILL.md'
 await rm(out, { recursive: true, force: true });
 // lay, the skill the app can save for AI tools, the grammars and packs lay ships, and lay's runtime
 // dependencies, whole, with their licences.
-for (const part of ['package.json', 'dist', 'skills', 'grammars', 'library', 'node_modules/typescript', 'node_modules/yaml', 'node_modules/web-tree-sitter']) {
+for (const part of ['package.json', 'dist', 'skills', 'grammars', 'library', 'node_modules/elkjs', 'node_modules/typescript', 'node_modules/yaml', 'node_modules/web-tree-sitter']) {
   await cp(path.join(lay, part), path.join(out, part), { recursive: true, dereference: true });
 }
 try {

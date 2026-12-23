@@ -4,9 +4,11 @@
  * the main thread if the worker cannot start. A newer request terminates an in-flight worker
  * layout (its result would be stale anyway).
  */
-import ElkApi from 'elkjs/lib/elk-api.js';
 import type { ELK, ElkNode } from 'elkjs/lib/elk-api';
-import elkWorkerUrl from 'elkjs/lib/elk-worker.min.js?url';
+import { ELK_PATH, loadElk } from '../elk-load';
+
+type ElkConstructor = new (args?: object) => ELK;
+const WORKER_URL = `${ELK_PATH}elk-worker.min.js`;
 
 export class LayoutSuperseded extends Error {
   constructor() {
@@ -22,12 +24,12 @@ let workerBroken = false;
 let inflight: { reject: (e: Error) => void } | null = null;
 let mainElk: ELK | null = null;
 
-function createWorkerElk(onBroken: () => void): ELK {
+function createWorkerElk(ElkApi: ElkConstructor, onBroken: () => void): ELK {
   return new ElkApi({
     algorithms: ['layered'],
-    workerUrl: elkWorkerUrl,
+    workerUrl: WORKER_URL,
     workerFactory: (url?: string) => {
-      const w = new Worker(url ?? elkWorkerUrl);
+      const w = new Worker(url ?? WORKER_URL);
       w.addEventListener('error', (ev) => {
         ev.preventDefault();
         onBroken();
@@ -47,6 +49,9 @@ function terminateWorker(): void {
 }
 
 async function layoutInWorker(graph: ElkNode): Promise<ElkNode> {
+  const ElkApi = await loadElk<ElkConstructor>('elk-api.js').catch((e: Error) => {
+    throw new WorkerBroken(e.message);
+  });
   if (inflight) {
     // Kill the running layout: restarting the worker is cheaper than waiting for a stale result.
     inflight.reject(new LayoutSuperseded());
@@ -61,7 +66,7 @@ async function layoutInWorker(graph: ElkNode): Promise<ElkNode> {
     };
     try {
       if (!workerElk) {
-        workerElk = createWorkerElk(() => {
+        workerElk = createWorkerElk(ElkApi, () => {
           workerBroken = true;
           terminateWorker();
           if (inflight) {
@@ -90,8 +95,7 @@ async function layoutInWorker(graph: ElkNode): Promise<ElkNode> {
 
 async function layoutOnMain(graph: ElkNode): Promise<ElkNode> {
   if (!mainElk) {
-    const mod = await import('elkjs/lib/elk.bundled.js');
-    const Ctor = mod.default;
+    const Ctor = await loadElk<ElkConstructor>('elk.bundled.js');
     mainElk = new Ctor();
   }
   // Let the "laying out…" state paint before the synchronous-ish work starts.

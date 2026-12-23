@@ -1,5 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -645,6 +646,23 @@ describe('static UI', () => {
     expect(head.headers['content-length']).toBe(String(Buffer.byteLength(APP_JS)));
     expect((await raw(server.port, '/', { method: 'POST' })).status).toBe(405);
     expect((await raw(server.port, '/api/meta', { method: 'DELETE' })).status).toBe(405);
+  });
+
+  // elkjs is not copied into lay: the page gets it from the installed package
+  it('gives the page elkjs from node_modules', async () => {
+    for (const name of ['elk-api.js', 'elk-worker.min.js', 'elk.bundled.js']) {
+      const r = await raw(server.port, `/vendor/elkjs/${name}`);
+      expect(r.status, name).toBe(200);
+      expect(r.headers['content-type'], name).toContain('javascript');
+      expect(r.text, name).toBe(readFileSync(createRequire(import.meta.url).resolve(`elkjs/lib/${name}`), 'utf8'));
+    }
+  });
+
+  it('gives nothing else out of node_modules', async () => {
+    for (const p of ['/vendor/elkjs/main.js', '/vendor/elkjs/', '/vendor/elkjs/../package.json', '/vendor/elkjs/%2e%2e/package.json', '/vendor/elkjs/..%2f..%2ftypescript%2fpackage.json', '/vendor/typescript/lib/typescript.js']) {
+      const r = await raw(server.port, p);
+      expect(r.status, p).toBe(404);
+    }
   });
 
   it('serves a "UI not built" page when uiDir has no index.html', async () => {

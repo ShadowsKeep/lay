@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.1 (2026-12-23)
+
+- elkjs, the library that lays out the maps, is now installed as a dependency of the package instead of being copied into it. The maps are drawn as before.
+
 ## 0.4.0 (2026-12-23)
 
 - A function's page draws what it touches as a diagram: what starts it, what it reads and changes, what it sets off and sends, and who else uses those records. Routes have pages too, and are searchable by path.

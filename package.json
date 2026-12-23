@@ -1,6 +1,6 @@
 {
   "name": "@shadowskeep/lay",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "See how your apps and code connect, with a file and line behind every link.",
   "keywords": [
     "typescript",
@@ -48,6 +48,7 @@
     "build:library": "node scripts/build-library.mjs"
   },
   "dependencies": {
+    "elkjs": "0.12.2",
     "typescript": "6.0.3",
     "web-tree-sitter": "0.27.3",
     "yaml": "^2.9.1"
@@ -55,7 +56,6 @@
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
     "@types/node": "^24.0.0",
-    "elkjs": "^0.12.2",
     "preact": "^11.3.0",
     "rolldown": "1.4.0",
     "vite": "^8.4.2",
