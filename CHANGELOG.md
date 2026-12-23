@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.1 (2026-12-23)
+
 - elkjs, the library that lays out the maps, is now installed as a dependency of the package instead of being copied into it. The maps are drawn as before.
 
 ## 0.4.0 (2026-12-23)
