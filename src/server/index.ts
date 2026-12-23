@@ -24,7 +24,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS } from '../model/types.js';
-import type { AggregateRequest, ModelDiff, ModelEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
+import type { SystemState, AggregateRequest, ModelDiff, ModelEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
 import type { LiveHandler } from '../live/types.js';
 import { isSecretName } from '../system/runtime/secrets.js';
 import {
@@ -46,6 +46,7 @@ import {
   tree,
 } from '../query/index.js';
 import { systemNodeDetail } from '../system/detail.js';
+import { fileTouches } from '../system/touches.js';
 import type { SystemModel } from '../system/types.js';
 
 export interface ServerOptions {
@@ -61,6 +62,8 @@ export interface ServerOptions {
   getDiff?: () => ModelDiff | undefined;
   /** The current System model; may wait for a scan in progress. Absent or undefined => /api/system is 404. */
   getSystem?: () => SystemModel | undefined | Promise<SystemModel | undefined>;
+  /** The System model and its state, without waiting. Absent => /api/touches answers from the code alone. */
+  peekSystem?: () => { model?: SystemModel; state: SystemState };
   /** The live traffic routes. The caller owns the handler and closes it. */
   live?: LiveHandler<http.IncomingMessage, http.ServerResponse>;
   watching?: boolean;
@@ -533,6 +536,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     '/api/meta': {
       method: 'GET',
       handler: ({ ix }) => meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
+    },
+    '/api/touches': {
+      method: 'GET',
+      handler: ({ ix, params }) => {
+        const file = params.required('file');
+        const { model, state } = options.peekSystem?.() ?? { state: 'failed' as const };
+        const touched = fileTouches(ix(), model, state, file);
+        if (!touched) throw new HttpError(404, `not in the scan: ${file}`);
+        const failure = options.refreshFailed?.();
+        return { ...touched, ...(options.refreshing?.() ? { refreshing: true } : {}), ...(failure ? { refreshFailed: failure } : {}) };
+      },
     },
     '/api/tree': { method: 'GET', handler: ({ ix, params }) => tree(ix(), params.str('id')) },
     '/api/entity': { method: 'GET', handler: ({ ix, params }) => entityDetail(ix(), params.required('id')) },

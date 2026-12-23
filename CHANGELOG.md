@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A VS Code extension (build it from `vscode/`): the map in a tab, what touches the current file, and Connect Claude.
+- `GET /api/touches?file=` lists what a file uses and what uses it.
+
 ## 0.4.1 (2026-12-23)
 
 - elkjs, the library that lays out the maps, is now installed as a dependency of the package instead of being copied into it. The maps are drawn as before.

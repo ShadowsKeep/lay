@@ -4,13 +4,14 @@
  */
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { Entity, EntityKind, IssueSeverity, Relation } from '../model/types.js';
-import { STRUCTURE_KINDS, SYMBOL_KINDS, compareStrings, isStructureKind } from '../model/types.js';
+import type { Entity, EntityKind, IssueSeverity } from '../model/types.js';
+import { STRUCTURE_KINDS, SYMBOL_KINDS, compareStrings } from '../model/types.js';
 import { type ModelIndex, SEARCH_SCORES, search } from '../query/index.js';
 import { defaultOutDir, holdsHome, isSameFolder, segmentsBelow } from '../store/outdir.js';
 import { MAP_PACK, mapTestReport } from '../system/packs/map/report.js';
 import { STRUCTURAL_KINDS, SystemGraph } from '../system/packs/map/resolve.js';
 import { SYSTEM_FILE } from '../system/persist.js';
+import { collectTouches, detected } from '../system/touches.js';
 import type { SystemLink, SystemModel, SystemNode } from '../system/types.js';
 import type { LiveOverlay } from '../live/types.js';
 import { NOTICE, type ProjectRef, Projects, ToolError, ageSeconds, head, readHeader } from './projects.js';
@@ -136,21 +137,9 @@ const entityRef = (e: Entity) => ({
   ...(e.range ? { line: e.range.start.line } : {}),
 });
 
-const isUnit = (n: SystemNode): boolean => n.kind === 'app' || n.kind === 'service';
+
 
 /** What the code itself shows: nothing a lay.ts map only declared. */
-function detected(system: SystemModel) {
-  const nodes = system.nodes.filter((n) => n.pack !== MAP_PACK);
-  const links = system.links.filter((l) => l.pack !== MAP_PACK && l.attrs?.status !== 'missing');
-  const graph = new SystemGraph(nodes, links);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  /** The app or service a node is in: the smallest one that holds it. */
-  const unitOf = new Map<string, SystemNode>();
-  const units = nodes.filter(isUnit).sort((a, b) => graph.scope(b.id).size - graph.scope(a.id).size || compareStrings(b.id, a.id));
-  for (const unit of units) for (const id of graph.scope(unit.id)) unitOf.set(id, unit);
-  return { nodes, links, graph, byId, unitOf, units };
-}
-
 function resolveNode(graph: SystemGraph, byId: Map<string, SystemNode>, written: string): SystemNode {
   let pattern = written;
   if (!byId.has(written)) {
@@ -450,67 +439,16 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       }
     }
 
-    // code: relations that leave (or enter) the target, `depth` steps out
-    const own = new Set(entity ? [entity.id, ...ix.descendantsOf(entity.id)] : []);
-    const found: Array<Record<string, unknown>> = [];
-    for (const way of ['out', 'in'] as const) {
-      if (direction !== 'both' && direction !== way) continue;
-      const seen = new Set(own);
-      let frontier = [...own];
-      for (let level = 1; level <= depth && frontier.length; level++) {
-        const next = new Map<string, Relation[]>();
-        for (const id of frontier) {
-          for (const r of way === 'out' ? ix.outRaw(id) : ix.inRaw(id)) {
-            const other = way === 'out' ? r.to : r.from;
-            if (r.kind === 'exports' || seen.has(other)) continue;
-            const relations = next.get(other);
-            if (relations) relations.push(r);
-            else next.set(other, [r]);
-          }
-        }
-        for (const [other, relations] of next) {
-          seen.add(other);
-          const e = ix.get(other);
-          const site = relations[0]!.evidence[0];
-          found.push({
-            direction: way,
-            relation: [...new Set(relations.map((r) => r.kind))].join(','),
-            ...(e ? entityRef(e) : { ref: other }),
-            ...(depth > 1 ? { depth: level } : {}),
-            ...(site ? { at: at(site) } : {}),
-          });
-        }
-        frontier = [...next.keys()];
-      }
-    }
+    const { code, nodes, links: touched, issues: under } = collectTouches(ix, system, { entity, node }, { direction: direction as 'in' | 'out' | 'both', depth });
+    const links = touched.map((t) => t.link);
+    const found = code.map((c) => ({
+      direction: c.direction,
+      relation: c.kinds.join(','),
+      ...(c.entity ? entityRef(c.entity) : { ref: c.other }),
+      ...(depth > 1 ? { depth: c.level } : {}),
+      ...(c.site ? { at: at(c.site) } : {}),
+    }));
 
-    // system: the nodes that are this code, and the links made at its lines
-    let nodes: SystemNode[] = [];
-    let links: SystemLink[] = [];
-    if (system) {
-      const file = entity?.file;
-      const whole = !!entity && isStructureKind(entity.kind);
-      const inCode = (e: { file: string; line: number }): boolean => {
-        if (!entity || !file) return false;
-        if (entity.kind === 'file') return e.file === file;
-        if (whole) return file === '.' || e.file.startsWith(`${file}/`);
-        return e.file === file && !!entity.range && e.line >= entity.range.start.line && e.line <= entity.range.end.line;
-      };
-      nodes = node ? [node] : system.nodes.filter((n) => n.pack !== MAP_PACK && entity && (n.entity === entity.id || (!!n.entity && own.has(n.entity))));
-      const { graph } = detected(system);
-      const ids = new Set(nodes.flatMap((n) => (n.pack === MAP_PACK ? [n.id] : [...graph.scope(n.id)])));
-      // a symbol is part of the node its file declares: what reaches that node reaches the symbol
-      const holders = !node && entity && !whole && entity.kind !== 'file' ? system.nodes.filter((n) => n.pack !== MAP_PACK && n.entity === `file:${file}`) : [];
-      nodes = [...nodes, ...holders];
-      links = system.links.filter((l) => {
-        if (STRUCTURAL_KINDS.has(l.kind)) return false;
-        const out = ids.has(l.from) || l.evidence.some(inCode);
-        const into = ids.has(l.to) || holders.some((n) => n.id === l.to);
-        return (direction !== 'in' && out) || (direction !== 'out' && into);
-      });
-    }
-
-    const under = entity ? [...ix.issuesUnder(entity.id)].sort((a, b) => RANK[a.severity]! - RANK[b.severity]!) : [];
     const cut = found.length > limit || links.length > limit || nodes.length > limit || under.length > 10;
     return {
       payload: {

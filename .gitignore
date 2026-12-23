@@ -13,3 +13,8 @@ desktop/icon.png
 reports/
 .claude/
 docs/RESUME.md
+
+# the VS Code extension's build output
+vscode/out/
+vscode/lay/
+vscode/*.vsix

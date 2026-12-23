@@ -350,3 +350,46 @@ export interface ModelEvent {
 export interface ApiError {
   error: string;
 }
+
+/** What the System model is when /api/touches answers. */
+export type SystemState = 'ready' | 'pending' | 'failed';
+
+export interface TouchSite {
+  file: string;
+  line: number;
+}
+
+export interface TouchRow {
+  name: string;
+  /** The relation or link kinds, joined by ','. */
+  relation: string;
+  at?: TouchSite;
+}
+
+/** One other file, external, database, service or app, with what is in it on the other side. */
+export interface TouchGroup {
+  key: string;
+  name: string;
+  kind: string;
+  relation: string;
+  at?: TouchSite;
+  items: TouchRow[];
+}
+
+/** GET /api/touches?file= */
+export interface TouchesResponse {
+  file: string;
+  system: SystemState;
+  /** An older saved scan is served while the files are read again. */
+  refreshing?: boolean;
+  /** Why reading the files again failed: the older scan is still what is served. */
+  refreshFailed?: string;
+  uses: TouchGroup[];
+  usesTotal: number;
+  usedBy: TouchGroup[];
+  usedByTotal: number;
+  issues: { severity: IssueSeverity; kind: string; message: string; line: number }[];
+  issueTotal: number;
+  /** The folders that hold the file, for opening them on the map. */
+  ancestors: EntityId[];
+}
