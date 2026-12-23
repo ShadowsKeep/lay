@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -45,10 +45,32 @@ describe('the package that goes to npm', () => {
   // the UI is bundled, so the licences of what went into it have to travel with it
   it.runIf(existsSync(path.join(ROOT, 'dist', 'ui', 'index.html')))('says whose code is inside the UI bundle', () => {
     const notices = readFileSync(path.join(ROOT, 'dist', 'ui', 'THIRD-PARTY-NOTICES.txt'), 'utf8');
-    for (const name of ['preact', 'elkjs']) expect(notices).toMatch(new RegExp(`^${name} \\d`, 'm'));
-    expect(notices).toContain('Eclipse Public License');
-    expect(notices).toContain('https://github.com/kieler/elkjs');
+    expect(notices).toMatch(/^preact \d/m);
     expect(notices).toContain('Permission is hereby granted');
+  });
+
+  // elkjs is EPL-2.0. A copy inside lay puts that licence on lay; a dependency keeps it on elkjs.
+  it('asks npm for elkjs', () => {
+    expect(pkg.dependencies.elkjs).toBe('0.12.2');
+    expect(pkg.devDependencies.elkjs).toBeUndefined();
+  });
+
+  it.runIf(existsSync(path.join(ROOT, 'dist', 'ui', 'index.html')))('ships no copy of elkjs', () => {
+    const ui = path.join(ROOT, 'dist', 'ui');
+    const bundled = readdirSync(ui, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.map'))
+      .flatMap((file) => JSON.parse(readFileSync(path.join(ui, file), 'utf8')).sources as string[]);
+    expect(bundled.length).toBeGreaterThan(0);
+    expect(bundled.filter((source) => source.includes('node_modules/elkjs'))).toEqual([]);
+    const notices = readFileSync(path.join(ui, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    expect(notices).not.toMatch(/^elkjs \d/m);
+    expect(notices).not.toContain('Eclipse Public License');
+  });
+
+  // the desktop app carries node_modules whole, so it has to be told about each runtime package
+  it('is carried into the desktop app with its other runtime packages', () => {
+    const stage = readFileSync(path.join(ROOT, 'desktop', 'scripts', 'stage.mjs'), 'utf8');
+    for (const name of Object.keys(pkg.dependencies)) expect(stage).toContain(`'node_modules/${name}'`);
   });
 });
 
