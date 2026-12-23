@@ -1307,6 +1307,61 @@
 .system-view .rp-page {
   max-width: 880px;
 }
+.system-view .sv-page:focus {
+  outline: none;
+}
+.system-view .rp-nav {
+  display: flex;
+  gap: 16px;
+}
+.system-view .rp-diagram {
+  margin: 14px 0 8px;
+  border: 1px solid var(--line, #262b31);
+  border-radius: 6px;
+}
+.system-view .sv-canvas-page {
+  flex: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 26px;
+}
+.system-view .sv-canvas-page .sv-svg {
+  position: static;
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  touch-action: auto;
+  cursor: default;
+}
+.system-view .se-weak .se-line {
+  stroke-dasharray: 2 4;
+  opacity: 0.5;
+}
+.system-view .se-weak .se-head {
+  opacity: 0.5;
+}
+.system-view .sv-legend .sv-ls-weak {
+  border-top-style: dotted;
+  opacity: 0.6;
+}
+.system-view .rp-hint {
+  margin: 0 0 8px;
+}
+.system-view .rp-picked {
+  max-width: 880px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line, #262b31);
+  border-radius: 6px;
+}
+.system-view .rp-close {
+  margin-left: auto;
+}
+.system-view .rp-list > summary {
+  margin: 16px 0 8px;
+  cursor: pointer;
+}
 .system-view .rp-meta {
   display: flex;
   flex-wrap: wrap;

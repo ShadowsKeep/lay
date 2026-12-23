@@ -422,6 +422,9 @@ export interface Line {
   plain?: boolean;
   /** "Saving a record starts a function". */
   dashed?: boolean;
+  /** Rests on less than the others (a ripple's same-record matches); `tip` says why. */
+  weak?: boolean;
+  tip?: string;
   intended?: boolean;
   go?: Place;
 }
@@ -1244,6 +1247,8 @@ export function sceneView(scene: Scene, flags?: ReadonlyMap<string, readonly Nod
       label: l.label,
       plain: l.plain,
       dashed: l.dashed,
+      weak: l.weak,
+      tip: l.tip,
     };
   });
   edges.sort((a, b) => byText(a.key, b.key));

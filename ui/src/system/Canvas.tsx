@@ -57,6 +57,13 @@ export interface CanvasProps {
   columns?: (view: ViewGraph) => SysLayout;
   /** Return true when a click on a line was handled (it opened something). */
   onEdge?: (edge: ViewEdge) => boolean;
+  /**
+   * Part of a scrolling page: the diagram scales with the page width (not below readable, then it scrolls
+   * sideways), and the wheel and the page keep scrolling. No pan, zoom or fit.
+   */
+  page?: boolean;
+  /** What the picture shows, for screen readers. */
+  label?: string;
 }
 
 /** Smallest scale a focus view opens at: below this the labels stop being readable. */
@@ -67,7 +74,7 @@ interface Laid {
   key: string;
 }
 
-export function Canvas({ view, styles, highlight, textActive, live, focus, fitToken, onSelect, onToggle, columns, onEdge }: CanvasProps) {
+export function Canvas({ view, styles, highlight, textActive, live, focus, fitToken, onSelect, onToggle, columns, onEdge, page, label }: CanvasProps) {
   const key = useMemo(
     () =>
       columns
@@ -136,6 +143,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     hideTip();
   };
   const fit = () => {
+    if (page) return;
     const l = laidRef.current?.layout;
     const { w, h } = viewport();
     if (!l || !w || !h) return;
@@ -219,7 +227,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
 
   useEffect(() => {
     const el = wrapRef.current;
-    if (!el) return;
+    if (!el || page) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       // the focus views read like a page: the wheel scrolls, ctrl + wheel (or pinch) zooms
@@ -302,9 +310,15 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const el = tipRef.current;
     if (!el || drag.current?.moved) return;
     const m = e.labelAt ?? midpoint(e.points);
-    const t = tf.current;
+    let t = tf.current;
+    if (page && svgRef.current && wrapRef.current && laidRef.current) {
+      // the browser scales the picture: read the scale and offset off the drawn element
+      const svg = svgRef.current.getBoundingClientRect();
+      const wrap = wrapRef.current.getBoundingClientRect();
+      t = { k: svg.width / laidRef.current.layout.width, x: svg.left - wrap.left + wrapRef.current.scrollLeft, y: svg.top - wrap.top };
+    }
     const deco = live?.edges.get(e.key);
-    const words = ve.dashed ? 'saving a record starts it' : ve.plain ? '' : edgeLabel(ve, styles);
+    const words = ve.tip ?? (ve.dashed ? 'saving a record starts it' : ve.plain ? '' : edgeLabel(ve, styles));
     el.textContent = [words, deco?.label].filter(Boolean).join(' · ');
     if (!el.textContent) return;
     el.style.left = `${m.x * t.k + t.x}px`;
@@ -358,16 +372,18 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
   };
 
   return (
-    <div class="sv-canvas" ref={wrapRef}>
+    <div class={`sv-canvas${page ? ' sv-canvas-page' : ''}`} ref={wrapRef}>
       <svg
         ref={svgRef}
         class="sv-svg"
         role="img"
-        aria-label="system topology"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        aria-label={label ?? 'system topology'}
+        viewBox={page && layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
+        style={page && layout ? { maxWidth: `${layout.width}px`, minWidth: `${Math.round(layout.width * READABLE_K)}px` } : undefined}
+        onPointerDown={page ? undefined : onPointerDown}
+        onPointerMove={page ? undefined : onPointerMove}
+        onPointerUp={page ? undefined : endDrag}
+        onPointerCancel={page ? undefined : endDrag}
         onClickCapture={onClickCapture}
         onClick={() => onSelect(undefined)}
       >
@@ -383,9 +399,9 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
                     e={e}
                     ve={ve}
                     styles={styles}
-                    cls={`${edgeClass(ve, edgeState(e.key))} ${liveEdgeClass(live?.edges.get(e.key))}${ve.dashed ? ' se-dash' : ''}${ve.plain ? ' se-plain' : ''}`}
+                    cls={`${edgeClass(ve, edgeState(e.key))} ${liveEdgeClass(live?.edges.get(e.key))}${ve.dashed ? ' se-dash' : ''}${ve.plain ? ' se-plain' : ''}${ve.weak ? ' se-weak' : ''}`}
                     deco={live?.edges.get(e.key)}
-                    title={[ve.plain ? '' : edgeTooltip(ve, names, styles), live?.edges.get(e.key)?.title].filter(Boolean).join('\n')}
+                    title={[ve.plain ? '' : (ve.tip ?? (page ? edgeLabel(ve, styles) : edgeTooltip(ve, names, styles))), live?.edges.get(e.key)?.title].filter(Boolean).join('\n')}
                     onEnter={() => showTip(e, ve)}
                     onLeave={hideTip}
                     onClick={() => {
@@ -419,13 +435,15 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
         ) : null}
       </svg>
       <div class="sv-tip" ref={tipRef} />
-      <div class="sv-status">
-        {busy ? <span class="sv-busy">laying out…</span> : null}
-        {layout?.fallback ? <span class="sv-warntext">ELK failed: grid layout</span> : null}
-        <span>
-          {view.nodes.length} {columns ? 'boxes' : 'nodes'} · {view.edges.length} {columns ? 'lines' : 'edges'} · {zoomPct}%
-        </span>
-      </div>
+      {page ? null : (
+        <div class="sv-status">
+          {busy ? <span class="sv-busy">laying out…</span> : null}
+          {layout?.fallback ? <span class="sv-warntext">ELK failed: grid layout</span> : null}
+          <span>
+            {view.nodes.length} {columns ? 'boxes' : 'nodes'} · {view.edges.length} {columns ? 'lines' : 'edges'} · {zoomPct}%
+          </span>
+        </div>
+      )}
       <div class="sv-legend" aria-label="line styles">
         {columns ? (
           <>
@@ -442,6 +460,12 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
                 {label}
               </span>
             ))}
+            {view.edges.some((e) => e.weak) ? (
+              <span>
+                <i class="sv-ls sv-ls-weak" />
+                same record
+              </span>
+            ) : null}
             {view.edges.some((e) => e.intended) ? (
               <span>
                 <i class="sv-ls sv-ls-map" />
@@ -468,7 +492,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
           </>
         )}
       </div>
-      <div class="sv-help">{columns ? 'click a box to open it · scroll · ctrl+wheel zoom · esc back' : 'click select · dbl-click expand/collapse · drag pan · wheel zoom · f fit'}</div>
+      {page ? null : <div class="sv-help">{columns ? 'click a box to open it · scroll · ctrl+wheel zoom · esc back' : 'click select · dbl-click expand/collapse · drag pan · wheel zoom · f fit'}</div>}
     </div>
   );
 }

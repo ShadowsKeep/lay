@@ -44,3 +44,10 @@ describe('ripple text', () => {
     expect(wakeText({ kind: 'install', text: 'post-install' })).toBe('post-install');
   });
 });
+
+describe('what starts a subject', () => {
+  it('words a sender and a caller', () => {
+    expect(wakeText({ kind: 'sent', text: 'POST /orders', from: 'x' })).toBe('sent by POST /orders');
+    expect(wakeText({ kind: 'call', text: '/pay', from: 'y' })).toBe('called by /pay');
+  });
+});
