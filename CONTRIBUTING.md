@@ -21,37 +21,25 @@ npm run build
 
 ## Releases
 
-Set the new version in `package.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`,
-`desktop/src-tauri/Cargo.toml` and `src/version.ts`. Update the lock files too. Then push the tag, such as
-`v0.2.0`.
+A version number on npm cannot be used again, so a release goes in this order:
 
-Before the tag, run the Desktop app workflow by hand and look for `no licence text` in its log. A tag build
-stops on it.
+1. Set the new version in `package.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`,
+   `desktop/src-tauri/Cargo.toml`, `src/version.ts`, `plugins/lay/.claude-plugin/plugin.json` and
+   `plugins/lay/start.mjs`, and update the lock files. Move the changelog's Unreleased lines under the
+   version, and open a pull request.
+2. Wait for CI and the Desktop app workflow to pass on every system. Look for `no licence text` in the
+   Desktop log: a tag build stops on it.
+3. Tag the last commit of the pull request, such as `v0.4.0`, and push the tag. The tag publishes
+   `@shadowskeep/lay` to npm, and the Desktop app workflow builds the installers into a draft release with a
+   `SHA256SUMS` file. Publish the draft by hand.
+4. Try the published package, then merge with a merge commit, so the tagged commit stays on `main`. Never
+   merge first: the plugin and the guides on `main` would name a version that does not exist.
 
-The Desktop app workflow checks the tag and the code, builds the installers and makes a draft release with a
-`SHA256SUMS` file. Publish the draft by hand.
+npm is published with trusted publishing, so there is no token. An owner of the package sets it up once:
 
-### The npm package
-
-The Claude Code plugin runs the npm package `@shadowskeep/lay` of the same version, and a published version
-number cannot be used again. So, for a change that names a new version:
-
-1. Set the version in `plugins/lay/.claude-plugin/plugin.json` and `plugins/lay/start.mjs` too (`npm test`
-   fails if they differ), and open a draft pull request.
-2. Wait for CI to pass on every system.
-3. Publish from that commit, with nothing uncommitted:
-
-   ```sh
-   npm ci
-   npm login
-   npm publish
-   ```
-
-4. Try the published package, then merge. Never merge first: the plugin and the guides on `main` would name
-   a version that does not exist.
-
-`npm publish` empties `dist`, builds and runs the checks first. The first time, the npm organisation
-`shadowskeep` has to exist and you have to own it.
+```sh
+npm trust github @shadowskeep/lay --file npm.yml --repo ShadowsKeep/lay --allow-publish
+```
 
 ## Rules that keep lay trustworthy
 

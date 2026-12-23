@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- lay is a package: `npm install -g @shadowskeep/lay`.
+## 0.4.0 (2026-12-23)
+
+- A function's page draws what it touches as a diagram: what starts it, what it reads and changes, what it sets off and sends, and who else uses those records. Routes have pages too, and are searchable by path.
+- lay is a package: `npm install -g @shadowskeep/lay`. A version tag publishes it from GitHub Actions.
 - A Claude Code plugin with the MCP server and the skill: `claude plugin marketplace add ShadowsKeep/lay`, then `claude plugin install lay@shadowskeep-lay`.
 
 ## 0.3.0 (2026-12-19)

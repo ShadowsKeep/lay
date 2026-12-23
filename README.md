@@ -3,6 +3,8 @@
 **See how your apps and code connect, with a file and line behind every link.**
 
 [![CI](https://github.com/ShadowsKeep/lay/actions/workflows/ci.yml/badge.svg)](https://github.com/ShadowsKeep/lay/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@shadowskeep/lay)](https://www.npmjs.com/package/@shadowskeep/lay)
+[![Socket](https://badge.socket.dev/npm/package/@shadowskeep/lay)](https://socket.dev/npm/package/@shadowskeep/lay)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-support_lay-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/fxshadowking)
 
