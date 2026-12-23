@@ -8,17 +8,6 @@ on:
         type: choice
         options: [all, Linux, Windows, macOS]
         default: all
-  pull_request:
-    paths:
-      - 'desktop/**'
-      - 'src/**'
-      - 'ui/**'
-      - 'skills/**'
-      - 'grammars/**'
-      - 'library/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/desktop.yml'
   push:
     branches: [main]
     paths:
@@ -75,8 +64,8 @@ jobs:
           npm run build
           npm test
       - id: set
-        # A private repository pays a multiple for macOS and Windows minutes, so there a push or a pull
-        # request builds Linux only. A run by hand can pick one system; a tag always builds all three.
+        # A private repository pays a multiple for macOS and Windows minutes, so there a push builds
+        # Linux only. A run by hand can pick one system; a tag always builds all three.
         env:
           ONLY: ${{ inputs.only }}
           LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && github.event.repository.private }}
