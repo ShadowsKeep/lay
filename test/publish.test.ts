@@ -51,3 +51,23 @@ describe('the package that goes to npm', () => {
     expect(notices).toContain('Permission is hereby granted');
   });
 });
+
+// npm trusts this file by its name, so a rename or a missing permission only shows up at publish time
+describe('publishing from CI', () => {
+  const workflow = () => readFileSync(path.join(ROOT, '.github/workflows/npm.yml'), 'utf8').replace(/\r\n/g, '\n');
+
+  it('publishes on a version tag, and only then', () => {
+    expect(workflow()).toContain("on:\n  push:\n    tags: ['v*']\n");
+    expect(workflow()).not.toMatch(/branches:|pull_request|workflow_dispatch/);
+    expect(workflow()).toContain('npm publish');
+  });
+
+  it('signs in as the repository, with no token', () => {
+    expect(workflow()).toContain('id-token: write');
+    expect(workflow()).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|_authToken|secrets\./);
+  });
+
+  it('stops when the tag is not the version', () => {
+    expect(workflow()).toContain('$GITHUB_REF_NAME');
+  });
+});

@@ -1,0 +1,37 @@
+name: npm
+
+# Publishes the package when a version tag is pushed. npm trusts this file by its name (trusted
+# publishing), so there is no token to keep, and renaming the file stops publishing.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check that the tag is the version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error file=package.json::Version $version does not match the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+      # trusted publishing needs npm 11.5.1 or newer
+      - run: npm --version
+      - run: npm ci
+      # prepublishOnly empties dist, checks the types, builds and tests
+      - run: npm publish
