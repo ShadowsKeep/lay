@@ -900,6 +900,18 @@ function makeResolver(env: ExtractEnv, sf?: ts.SourceFile): Resolver {
     return found;
   };
 
+  /** The member that `{ name }` or `{ name: local }` takes out of what is destructured. */
+  const destructuredMember = (d: ts.Node): ts.Symbol | undefined => {
+    if (!ts.isBindingElement(d) || d.dotDotDotToken || !ts.isObjectBindingPattern(d.parent)) return undefined;
+    const key = d.propertyName ?? d.name;
+    if (!ts.isIdentifier(key) && !ts.isStringLiteralLike(key)) return undefined;
+    try {
+      return checker.getTypeAtLocation(d.parent).getProperty(key.text);
+    } catch {
+      return undefined;
+    }
+  };
+
   const resolveSymbol = (sym: ts.Symbol | undefined, depth = 0): Resolved | undefined => {
     if (!sym) return undefined;
     let alias: ts.Symbol | undefined;
@@ -939,6 +951,14 @@ function makeResolver(env: ExtractEnv, sf?: ts.SourceFile): Resolver {
     for (const d of decls) {
       const e = entityForDecl(d);
       if (e) return e;
+    }
+    // `const { price } = await import('./a.js')`: a local taken out of a module or object is that member
+    if (depth < 3) {
+      for (const d of decls) {
+        const member = destructuredMember(d);
+        const r = member && resolveSymbol(member, depth + 1);
+        if (r) return r;
+      }
     }
     for (const d of decls) {
       const x = extForDecl(d);
