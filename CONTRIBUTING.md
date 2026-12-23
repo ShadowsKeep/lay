@@ -24,9 +24,10 @@ npm run build
 A version number on npm cannot be used again, so a release goes in this order:
 
 1. Set the new version in `package.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`,
-   `desktop/src-tauri/Cargo.toml`, `src/version.ts`, `plugins/lay/.claude-plugin/plugin.json` and
-   `plugins/lay/start.mjs`, and update the lock files. Move the changelog's Unreleased lines under the
-   version, and open a pull request.
+   `desktop/src-tauri/Cargo.toml`, `src/version.ts`, `plugins/lay/.claude-plugin/plugin.json`,
+   `plugins/lay/start.mjs`, `vscode/package.json` and the file name in `vscode/README.md`, and update the lock
+   files. Move the changelog's Unreleased lines under the version, and open a pull
+   request.
 2. Wait for CI and the Desktop app workflow to pass on every system. Look for `no licence text` in the
    Desktop log: a tag build stops on it.
 3. Tag the last commit of the pull request, such as `v0.4.0`, and push the tag. The tag publishes

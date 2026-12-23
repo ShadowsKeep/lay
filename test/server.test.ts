@@ -19,6 +19,7 @@ import type {
   SourceExcerpt,
   Summary,
   TableResult,
+  TouchesResponse,
   TreeNode,
 } from '../src/model/api.js';
 import { diffModels } from '../src/diff/index.js';
@@ -434,6 +435,47 @@ describe('broken links (issues)', () => {
       expect(d.body.issues.removed.map((i) => i.kind)).toEqual(['missing-member', 'unused-export']);
     } finally {
       diff = undefined;
+    }
+  });
+});
+
+describe('/api/touches', () => {
+  it('answers for a file in the scan, and says there is no System model on a server without one', async () => {
+    const r = await get<TouchesResponse>(`/api/touches?file=${encodeURIComponent('src/api/users.ts')}`);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ file: 'src/api/users.ts', system: 'failed' });
+    expect(r.body.usedByTotal).toBeGreaterThan(0);
+  });
+
+  it('says when what it answers from is an old scan', async () => {
+    const stale = await startServer({ port: 0, root, uiDir, getIndex: () => current, refreshing: () => true, refreshFailed: () => 'boom', log: () => {} });
+    try {
+      const r = await get<TouchesResponse>('/api/touches?file=src%2Fapi%2Fusers.ts', undefined, stale.url);
+      expect(r.body).toMatchObject({ refreshing: true, refreshFailed: 'boom' });
+    } finally {
+      await stale.close();
+    }
+  });
+
+  it('is 404 for a file that is not in the scan and 400 without one', async () => {
+    const unknown = await get<{ error: string }>('/api/touches?file=no%2Fsuch.ts');
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error).toContain('not in the scan');
+    expect((await get('/api/touches')).status).toBe(400);
+  });
+
+  it('finds a path with characters a URL gives a meaning to', async () => {
+    const file = 'app/[id]/a #1&b,.ts';
+    const model = sampleModel();
+    model.entities.push({ ...model.entities.find((e) => e.kind === 'file')!, id: `file:${file}`, name: 'a #1&b,.ts', file });
+    const before = current;
+    current = new ModelIndex(model);
+    try {
+      const r = await get<TouchesResponse>(`/api/touches?file=${encodeURIComponent(file)}`);
+      expect(r.status).toBe(200);
+      expect(r.body.file).toBe(file);
+    } finally {
+      current = before;
     }
   });
 });

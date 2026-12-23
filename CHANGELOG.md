@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A VS Code extension (build it from `vscode/`): the map in a tab, what touches the current file, and Connect Claude.
+- `GET /api/touches?file=` lists what a file uses and what uses it.
+
 ## 0.4.0 (2026-12-23)
 
 - A function's page draws what it touches as a diagram: what starts it, what it reads and changes, what it sets off and sends, and who else uses those records. Routes have pages too, and are searchable by path.

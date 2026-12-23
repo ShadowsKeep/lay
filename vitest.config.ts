@@ -1,6 +1,9 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // there is no `vscode` package: it exists only inside VS Code
+  resolve: { alias: { vscode: fileURLToPath(new URL('./test/helpers/vscode-stub.ts', import.meta.url)) } },
   test: {
     include: ['test/**/*.test.ts', 'ui/src/**/*.test.ts'],
     exclude: ['test/fixtures/**', 'node_modules/**'],

@@ -1051,6 +1051,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
     refreshing: () => refreshing,
     refreshFailed: () => refreshFailed,
     getSystem: () => system.get(),
+    peekSystem: () => system.peek(),
     port: o.port ?? DEFAULT_PORT,
     host: o.host ?? DEFAULT_HOST,
     root: o.root,

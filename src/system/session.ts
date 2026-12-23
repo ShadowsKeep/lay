@@ -4,6 +4,7 @@
  */
 import { type FSWatcher, realpathSync, watch as fsWatch } from 'node:fs';
 import * as path from 'node:path';
+import type { SystemState } from '../model/api.js';
 import type { Model } from '../model/types.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
 import { type ProjectOptions, loadProject } from './project.js';
@@ -38,6 +39,8 @@ export class SystemSession {
   private fingerprint = '';
   private tail: Promise<void> = Promise.resolve();
   private queued = false;
+  private running = false;
+  private failed = false;
   private announce = new Set<string>();
   private announced = false;
   private closed = false;
@@ -74,6 +77,7 @@ export class SystemSession {
     this.announce.clear();
     if (this.closed || !this.model) return;
     const { log } = this.options;
+    this.running = true;
     try {
       const project = loadProject(this.options);
       for (const w of project.warnings) log(`warning: ${w}`);
@@ -87,6 +91,7 @@ export class SystemSession {
       const first = this.current === undefined;
       this.current = system;
       this.fingerprint = fingerprint;
+      this.failed = false;
       if (first) log(`system: ${system.nodes.length} nodes · ${system.links.length} links · ${system.issues.length} issues`);
       for (const p of system.packs) if (p.error && (first || changed)) log(`system pack ${p.name} failed: ${p.error}`);
       if (this.closed) return;
@@ -94,7 +99,10 @@ export class SystemSession {
       if (changed && announced) this.options.onChange?.(files);
     } catch (err) {
       if (this.closed) return; // a scan stopped on purpose is not a failure
+      this.failed = true;
       log(`system scan failed: ${(err as Error).message}`);
+    } finally {
+      this.running = false;
     }
   }
 
@@ -102,6 +110,13 @@ export class SystemSession {
   async get(): Promise<SystemModel | undefined> {
     await this.tail;
     return this.current;
+  }
+
+  /** The last model and whether a newer one is coming. Never waits, unlike get(). */
+  peek(): { model?: SystemModel; state: SystemState } {
+    const pending = this.queued || this.running || (!this.current && !this.failed);
+    const state = pending ? 'pending' : this.failed ? 'failed' : 'ready';
+    return this.current ? { model: this.current, state } : { state };
   }
 
   idle(): Promise<void> {

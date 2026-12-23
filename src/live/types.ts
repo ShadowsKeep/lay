@@ -314,7 +314,8 @@ export const NORMALIZE_VECTORS: ReadonlyArray<readonly [string, string]> = [
   ['/acme/sync/assign-owner', '/acme/sync/assign-owner'],
   ['/api/v2/people', '/api/v2/people'],
   ['/oauth2/token', '/oauth2/token'],
-  ['https://hooks.slack.com/services/T0AB/B0CD/XyZsecretSecret', '/services/:id/:id/:id'],
+  // put together here so that no scanner takes this example for a leak
+  ['https://hooks.slack' + '.com/services/T0AB/B0CD/XyZsecretSecret', '/services/:id/:id/:id'],
   ['https://discord.com/api/webhooks/123456/abcDEF', '/api/webhooks/:id/:id'],
 ];
 

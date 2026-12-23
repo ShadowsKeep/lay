@@ -1,0 +1,110 @@
+{
+  "name": "lay",
+  "displayName": "lay",
+  "description": "See how your apps and code connect, with a file and line behind every link.",
+  "version": "0.4.0",
+  "publisher": "shadowskeep",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShadowsKeep/lay.git",
+    "directory": "vscode"
+  },
+  "bugs": "https://github.com/ShadowsKeep/lay/issues",
+  "categories": [
+    "Visualization",
+    "Programming Languages"
+  ],
+  "type": "module",
+  "main": "./out/vscode/src/extension.js",
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "lay reads the whole project, so it waits until you trust the folder."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "lay reads files from disk."
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "lay",
+          "title": "lay",
+          "icon": "media/lay.svg"
+        }
+      ]
+    },
+    "views": {
+      "lay": [
+        {
+          "id": "lay.touches",
+          "name": "This file"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "lay.openMap",
+        "title": "Open map",
+        "category": "lay",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "lay.showOnMap",
+        "title": "Show this file on the map",
+        "category": "lay",
+        "icon": "$(target)"
+      },
+      {
+        "command": "lay.connectClaude",
+        "title": "Connect Claude",
+        "category": "lay",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "lay.restart",
+        "title": "Restart",
+        "category": "lay"
+      },
+      {
+        "command": "lay.showLog",
+        "title": "Show log",
+        "category": "lay"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "lay.openMap",
+          "when": "view == lay.touches",
+          "group": "navigation@1"
+        },
+        {
+          "command": "lay.showOnMap",
+          "when": "view == lay.touches",
+          "group": "navigation@2"
+        },
+        {
+          "command": "lay.connectClaude",
+          "when": "view == lay.touches",
+          "group": "navigation@3"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1"
+  }
+}

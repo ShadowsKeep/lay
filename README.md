@@ -73,6 +73,11 @@ app does not find it, set `LAY_NODE` to the full path of `node`. To build it you
 Each release has a `SHA256SUMS` file to check a download against. The licences of what is inside the app
 are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
 
+## VS Code
+
+The extension in [vscode/](vscode/README.md) opens the map in a tab, lists what the current file uses and what
+uses it, and connects Claude Code in one click. It is not on a marketplace yet; its guide says how to build it.
+
 ## Use it with an AI assistant
 
 For Claude Code, install the plugin. It brings the MCP server and the skill. From a terminal (the desktop app
