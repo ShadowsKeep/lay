@@ -29,14 +29,23 @@ lay never writes into the project it scans, and never runs its code unless you s
 Needs Node 22.12 or newer and git.
 
 ```sh
+npm install -g @shadowskeep/lay
+lay serve path/to/your/project
+```
+
+Open the address it prints.
+
+To build it from the source instead (the example project is only there):
+
+```sh
 git clone https://github.com/ShadowsKeep/lay.git
 cd lay
 npm ci
 npm run build
-node dist/cli.js serve path/to/your/project
+node dist/cli.js serve examples/system-demo
 ```
 
-Open the address it prints. To try it first, use `examples/system-demo` as the project.
+In the commands below, `lay` is the installed package; from a source build, write `node dist/cli.js`.
 
 | Command | Does |
 | --- | --- |
@@ -64,12 +73,23 @@ are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
 
 ## Use it with an AI assistant
 
+For Claude Code, install the plugin. It brings the MCP server and the skill. From a terminal (the desktop app
+and VS Code share what is installed for your user):
+
 ```sh
-claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
+claude plugin marketplace add ShadowsKeep/lay
+claude plugin install lay@shadowskeep-lay
 ```
 
-The assistant can then ask what connects to what, what a file touches and what is broken. Setup for other
-tools, and the skill: [docs/AI.md](docs/AI.md).
+In VS Code without the `claude` command, open this link, or type `/plugins` in the Claude panel and add
+`ShadowsKeep/lay` on the Marketplaces tab:
+
+```
+vscode://anthropic.claude-code/install-plugin?plugin=lay&marketplace=ShadowsKeep/lay
+```
+
+The assistant can then ask what connects to what, what a file touches and what is broken. Other tools, and
+setting it up by hand: [docs/AI.md](docs/AI.md).
 
 ## Packs and kits
 
@@ -80,9 +100,9 @@ Some packs come with lay, ready to add: **PHP and Laravel** (`php`) and **Expo**
 the same way:
 
 ```sh
-node dist/cli.js kit add php
-node dist/cli.js kit show php                        # read it, copy its sha256
-node dist/cli.js kit trust php/php --sha256 <hex>
+lay kit add php
+lay kit show php                        # read it, copy its sha256
+lay kit trust php/php --sha256 <hex>
 ```
 
 `expo` reads an app's settings, push, web pages, sign-in and the links from your back end into it.

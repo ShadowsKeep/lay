@@ -3,19 +3,38 @@
 lay has an MCP server (`mcp`, over stdio) and a skill, so an assistant can ask how your apps and code
 connect instead of guessing. The server never changes your code.
 
-## Build lay once
+## Claude Code: the plugin
 
-Needs Node 22.12 or newer and git.
+It brings the MCP server and the skill, in the terminal, the desktop app and VS Code. Needs Node 22.12 or
+newer and git.
 
 ```sh
-git clone https://github.com/ShadowsKeep/lay.git
-cd lay
-npm ci
-npm run build
+claude plugin marketplace add ShadowsKeep/lay
+claude plugin install lay@shadowskeep-lay
 ```
 
-Every command below runs that build: `node /path/to/lay/dist/cli.js`. On Windows, write the path with
-forward slashes (`C:/tools/lay/dist/cli.js`).
+It runs the published `@shadowskeep/lay` of the same version, fetched with `npx` the first time. It does that
+from the plugin's own folder, not from your project, so a project cannot choose what runs. Its tools appear
+as `mcp__plugin_lay_lay__...`; if you also added a server named `lay` by hand, remove one of the two.
+
+If `/mcp` shows it as failed:
+
+- The first start downloads lay, which can take longer than Claude Code waits on a slow link. Reconnect from
+  `/mcp`, or set `MCP_TIMEOUT` to more milliseconds.
+- If the log says `ENOENT` for a `package.json` under `_npx`, a download was cut off. Delete that folder
+  (the log gives its path) and reconnect.
+
+## Set it up by hand
+
+Install lay once, and find where it went:
+
+```sh
+npm install -g @shadowskeep/lay
+npm root -g
+```
+
+The server is `<that folder>/@shadowskeep/lay/dist/cli.js`. From a source build it is
+`/path/to/lay/dist/cli.js`. On Windows, write the path with forward slashes.
 
 ## Claude Code
 
@@ -57,8 +76,8 @@ your client does not start it in your project.
 
 ## The skill
 
-The skill tells the assistant when to use lay and how, with the server or with the CLI alone. For Claude Code,
-copy [skills/lay/SKILL.md](../skills/lay/SKILL.md) to `~/.claude/skills/lay/SKILL.md` (every project) or to
+The skill tells the assistant when to use lay and how, with the server or with the CLI alone. The Claude Code
+plugin brings it. Without the plugin, copy [skills/lay/SKILL.md](../skills/lay/SKILL.md) to `~/.claude/skills/lay/SKILL.md` (every project) or to
 `.claude/skills/lay/SKILL.md` in one project. Other tools that read `SKILL.md` files have their own folder.
 
 Kits are the user's to manage. Do not let an assistant run `lay kit import`, `trust`, `untrust` or `remove`:

@@ -298,6 +298,16 @@ function render({ name, version, licence, source, notes, texts }) {
   return ['='.repeat(78), `${name} ${version}`, `Licence: ${licence ?? 'see the text below'}`, `Source: ${source}`, ...notes, ...body, ''].join('\n');
 }
 
+/** Writes dist/ui/THIRD-PARTY-NOTICES.txt for the code Vite bundled into the UI of the built lay folder. */
+export function writeUiNotices(lay) {
+  const ui = path.join(lay, 'dist', 'ui');
+  const dirs = new Set([...bundledPackages(ui), ...BUILD_HELPERS.map((name) => path.join(lay, 'node_modules', name))]);
+  const npm = [...dirs].map(npmEntry).sort(byName);
+  const head = 'THIRD-PARTY NOTICES\n\nThe files in this folder carry the software below, each under its own licence.\n';
+  writeFileSync(path.join(ui, 'THIRD-PARTY-NOTICES.txt'), [head, ...npm.map(render)].join('\n'));
+  return npm.length;
+}
+
 /**
  * `lay` is the built lay folder, `out` the staged copy of it and `manifest` the app's Cargo.toml.
  * Throws when something that ships names no licence and brings no licence text.
