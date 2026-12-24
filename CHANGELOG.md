@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `lay security`: installed npm and PHP packages with known vulnerabilities, malware first, with the lowest checked
+  version that fixes each. It reads the lockfiles of npm, pnpm, yarn, bun and Composer, and asks OSV, Packagist and CISA.
+  It says what is sent to whom and asks you first. `--fail-on` is for CI.
+- A `security` tool on the MCP server reads the last check. It never goes online.
+- `"security": {"neverSend": [...]}` in `lay.config.json` keeps package names on your computer.
+
 ## 0.5.1 (2026-12-24)
 
 - Fixed: `changedSinceScan` named 20 files at most without saying so. When there are more, `changedSinceScanTotal` now says how many.

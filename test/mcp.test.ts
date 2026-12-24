@@ -188,7 +188,7 @@ describe('protocol', () => {
     expect((await s.request('ping')).result).toEqual({});
 
     const { tools } = (await s.request('tools/list')).result;
-    expect(tools.map((t: Json) => t.name)).toEqual(['projects', 'overview', 'search', 'connections', 'touches', 'issues', 'live', 'scan']);
+    expect(tools.map((t: Json) => t.name)).toEqual(['projects', 'overview', 'search', 'connections', 'touches', 'issues', 'security', 'live', 'scan']);
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
       expect(tool.annotations.readOnlyHint).toBe(tool.name !== 'scan');
@@ -224,7 +224,7 @@ describe('protocol', () => {
     expect(bad.error.data.supported).toContain('2026-07-28');
     // a version from that list is served, or the client would go round in circles
     const older = await s.request('tools/list', { _meta: { ...MODERN, 'io.modelcontextprotocol/protocolVersion': '2025-11-25' } });
-    expect(older.result.tools).toHaveLength(8);
+    expect(older.result.tools).toHaveLength(9);
     expect((await s.request('tools/list', { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } })).error.code).toBe(-32602);
     expect((await s.request('ping', { _meta: MODERN })).error.code).toBe(-32601);
     await s.close();

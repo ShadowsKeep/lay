@@ -474,6 +474,10 @@ export interface LayConfig {
   packOptions?: Record<string, Record<string, unknown>>;
   /** Extra ignore globs for the analyzer and packs. */
   exclude?: string[];
+  security?: {
+    /** Packages whose names `lay security` never sends: names or patterns ("@acme/*", "acme/*"). */
+    neverSend?: string[];
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

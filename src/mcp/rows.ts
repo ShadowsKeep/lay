@@ -3,6 +3,7 @@
  * labelled. Everything taken from the scanned code goes through `field`.
  */
 import type { Entity } from '../model/types.js';
+import type { ReportRow } from '../security/types.js';
 import type { TouchedCode } from '../system/touches.js';
 import type { SystemLink, SystemNode } from '../system/types.js';
 import { type Row, field, row } from './shape.js';
@@ -11,6 +12,8 @@ const LINK_ATTRS = ['method', 'path', 'event', 'schedule', 'env', 'port', 'proto
 /** Places a link row shows; "sites=N" says when there are more. */
 const SITES = 2;
 const NAME = 120;
+/** GHSA, CVE and other numbers a row shows. */
+const NUMBERS = 6;
 
 const at = (file: string, line: number): string => `${file}:${line}`;
 
@@ -52,6 +55,24 @@ export function codeRow(c: TouchedCode, targetFile: string | undefined, depth: b
     ...(e ? named(e.id, e.name, e.file) : []),
     depth && `depth=${c.level}`,
     c.site && `at ${c.site.file === obvious ? c.site.line : field(at(c.site.file, c.site.line))}`,
+  );
+}
+
+/** Name and version are fields of their own: "pkg@1.0.0-rc.dev" would be taken for an e-mail address. */
+export function findingRow(group: string, r: ReportRow): Row {
+  return row(
+    group,
+    field(r.severity),
+    field(r.package),
+    field(r.version),
+    `fix=${r.fix ? field(r.fix.version) : 'none'}`,
+    r.fix?.major && 'major',
+    `ids=${field(r.numbers.slice(0, NUMBERS).join(','))}`,
+    r.numbers.length > NUMBERS && `numbers=${r.numbers.length}`,
+    group !== 'dev' && r.dev && 'dev',
+    r.ids[0]?.title !== '' && `title=${field(r.ids[0]!.title, 200)}`,
+    ...r.sites.slice(0, SITES).map((s) => `at ${field(at(s.file, s.line))}`),
+    r.sites.length > SITES && `sites=${r.sites.length}`,
   );
 }
 

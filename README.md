@@ -19,6 +19,7 @@ tells you where the code does not do what the system needs.
 - **System map**: apps, services, databases, queues and outside services. Framework knowledge lives in packs.
 - **Expected connections**: write them in `lay.ts`; lay checks them like an end-to-end test.
 - **Live traffic**: what actually fired, how often and how slow. Shapes only, never content.
+- **Security check**: which installed npm and PHP packages have known vulnerabilities, and which version fixes them.
 - **AI access**: an MCP server and a skill, so an assistant can ask instead of guessing. It never changes
   your code.
 - **Desktop app**: Windows, Linux and macOS.
@@ -56,6 +57,7 @@ In the commands below, `lay` is the installed package; from a source build, writ
 | `test <dir>` | check your `lay.ts` maps (fails when a link is missing) |
 | `check <dir> --since <ref>` | what broke since a git ref |
 | `live <dir>` | workbench plus live traffic collector |
+| `security <dir>` | installed packages with known vulnerabilities (asks before it goes online) |
 | `mcp` | server for AI tools |
 | `help` | everything else |
 
@@ -77,6 +79,25 @@ are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
 
 The extension in [vscode/](vscode/README.md) opens the map in a tab, lists what the current file uses and what
 uses it, and connects Claude Code in one click. It is not on a marketplace yet; its guide says how to build it.
+
+## Known vulnerabilities
+
+```sh
+lay security path/to/your/project
+```
+
+lay reads your lockfiles (npm, pnpm, yarn, bun, Composer) and looks the installed versions up at
+[OSV](https://osv.dev) and [Packagist](https://packagist.org). [CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+says which vulnerabilities are being exploited. The first time, lay says which names go to whom and asks you.
+Nothing is sent before you answer yes. Packages that your settings or lockfile show to be private are not sent. A private package on the public npm registry
+looks like any other: list it under `neverSend`.
+
+You get malware first, then what is known to be exploited, then the rest by severity, each with the lowest
+checked version that fixes it. What could not be checked is listed too.
+
+In CI, `lay security --online on --fail-on high` agrees without the question. It exits 1 on a finding, and 2 when
+something was not checked. Behind a proxy, set `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` (Node 22.21 or newer).
+Details: [docs/SAFETY.md](docs/SAFETY.md#lay-security-asks-online-after-a-yes).
 
 ## Use it with an AI assistant
 

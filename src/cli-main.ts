@@ -7,6 +7,7 @@
  *   lay watch [dir]     = serve --watch
  *   lay diff <ref>      compare the working tree with a git ref
  *   lay system [dir]    how the code runs and connects (src/system); also packs, test
+ *   lay security [dir]  installed packages with known vulnerabilities, asked online after a yes (src/security)
  *   lay live [dir]      receive runtime traffic and show it in the workbench; also lay ingest (src/live)
  *   lay query <cmd>     dense text (or --json) answers from the saved model
  *
@@ -71,6 +72,7 @@ import {
 import { type RunningServer, DEFAULT_HOST, DEFAULT_PORT, isLoopbackBind, startServer } from './server/index.js';
 import { defaultOutDir, loadModel, loadRules, modelPath, saveModel } from './store/index.js';
 import { OutputRefused, assertOutDir, prepareOutDir, resolveOutDir } from './store/outdir.js';
+import { SECURITY_USAGE } from './security/usage.js';
 import { saveSystem } from './system/persist.js';
 import { type Project, type ProjectOptions, loadProject, scanSystem } from './system/project.js';
 import { CONFIG_FILE } from './system/runtime/config.js';
@@ -105,6 +107,10 @@ export interface CliIO {
   openUrl?: (url: string) => void;
   /** The input LAY_EXIT_WITH_PARENT=1 watches in serve / watch. Default: process.stdin. */
   stdin?: Readable;
+  /** Asks the person in the terminal. Undefined when there is none. */
+  ask?: (question: string) => Promise<string | undefined>;
+  /** How `lay security` reaches a server. Default: the global fetch. */
+  fetch?: typeof globalThis.fetch;
 }
 
 /** A user-facing error: printed as one line, exit code 1. */
@@ -210,7 +216,7 @@ usage:
   <dir>/lay.config.json (optional; scan, check, serve, diff, system, packs and test also take
   --config <file>): include / packInclude / exclude / packs / disable, see docs/PACKS.md
   <dir>/lay.rules.json (optional): forbid rules {"rules":[{"name","from","to","kinds"?,"severity"?}]}
-${SYSTEM_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
+${SYSTEM_USAGE}${SECURITY_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
       search <q> [--kinds k,..] [--limit N]    find entities by name / path
       show <x>                                 entity detail with relations and evidence
       deps <x> [--kinds k,..]                  what x depends on (outgoing, with evidence)
@@ -262,6 +268,10 @@ export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<n
       case 'test': {
         const { runSystemCommand } = await import('./system/cli.js');
         return await runSystemCommand(cmd, rest, io);
+      }
+      case 'security': {
+        const { runSecurityCommand } = await import('./security/cli.js');
+        return await runSecurityCommand(rest, io).catch((err: unknown) => failed(io, err, 2));
       }
       case 'live':
       case 'ingest':

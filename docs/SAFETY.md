@@ -13,8 +13,8 @@ lay reads a project. It does not create, change or delete anything in it, `.git`
 | with `--out <dir>` | that folder, if lay accepts it |
 
 The 12 characters are a hash of the project's real path (lower-cased on Windows), so two projects with the
-same folder name do not share output. The folder holds `model.ndjson`, `system.json`, `live/` and a
-`.lay-output` marker.
+same folder name do not share output. The folder holds `model.ndjson`, `system.json`, `live/`, the two files of
+`lay security` (`security.json`, `security-settings.json`) and a `.lay-output` marker.
 
 `lay serve` (and `watch`) start from the saved scan and say how old it is; `--rescan` refreshes it first. A
 saved scan made with another `include`, `exclude` or `--tsconfig` is not used: lay says so in one line and
@@ -92,6 +92,51 @@ computer over the network can read that source. lay says so on stderr before it 
 
 Live traffic has its own rule: a listener that other computers can reach needs a token, and accepts data only
 (see [LIVE.md](LIVE.md#privacy)).
+
+## `lay security` asks online, after a yes
+
+`lay security` looks up installed packages on the internet. It says first what goes where, and sends nothing until
+you answer `y` or `yes`. In a script there is nobody to ask, so it sends nothing and exits 2,
+unless you give `--online on`.
+
+| Who | What they get | What for |
+| --- | --- | --- |
+| OSV (`api.osv.dev`) | names and versions of installed npm and PHP packages, and versions that may fix them | known vulnerabilities |
+| Packagist (`packagist.org`) | names of installed PHP packages | PHP advisories |
+| Packagist (`repo.packagist.org`) | nothing about your project; one public list is downloaded | PHP packages with malware |
+| CISA (`www.cisa.gov`) | nothing about your project; one public list is downloaded | vulnerabilities known to be exploited |
+
+Each of them sees the internet address of your computer and `lay/<version>`. No code, file name, folder name or project
+name is sent. A PHP service is asked only when the project has PHP packages.
+
+- **The yes** counts for one project and the services named in the question. When another service is needed, lay
+  asks again. Another project that writes to the same `--out` folder is asked for itself. `lay security --online off` takes it back and shows the last answer.
+- **Not sent**: packages from git, a file, a folder or a web address; packages for which the lockfile or a settings
+  file names a registry other than the public one; PHP packages from neither Packagist nor Drupal; and names no
+  public registry allows. They are listed as not checked.
+- **Your own list**: `"security": { "neverSend": ["@acme/*", "acme/*"] }` in `lay.config.json`. The lists in the
+  project, in all its subfolders, and above it up to the top of its git repository are added together, also when
+  `--config` names another file. If lay cannot read one of these files, or an entry cannot be the name of a package, it sends
+  nothing and exits 2. Use the real name of a package, not an alias: lay says which entries match nothing.
+- **Settings files lay reads for this**: `.npmrc`, `.yarnrc`, `.yarnrc.yml` and `pnpm-workspace.yaml`, in the project and up to the top of its
+  repository. Only the lines that name a registry are used, and of those only the host. Passwords and tokens in
+  them are not kept, shown or sent.
+- **What lay cannot see**: that a package on the public npm registry is private. It looks like any other, so its name is
+  sent unless you list it. The same goes for a registry set only in your home folder's `.npmrc` or in the environment.
+  Some lockfiles do not say where a package came from. The question then names every scope of those packages, and the
+  first ten without a scope with the number of the others, so you can check them before you say yes.
+- **Not checked** also lists packages that `package.json` or `composer.json` asks for and the lockfile does not have,
+  and lockfiles in folders for generated files (`dist`, `build`, `out`, `worktrees`), which lay does not read. Other
+  checkouts there, made by `git worktree`, are not part of the project and are not listed.
+- **Development only** comes from the lockfile. The one of yarn 1 does not say what a package needs beside it (its
+  peers), so a package listed there as development only may still be used when your project runs.
+
+The answers are kept in the project's output folder. The AI tool `security` reads them from there and never goes online.
+No other command of lay asks these services.
+
+An advisory is somebody's report about a version. That nothing is known for a package does not mean that nothing is
+wrong with it. Advisories shown by lay come from OSV and Packagist, which collect them from the GitHub Advisory
+Database (CC BY 4.0) and others; each one links to its page.
 
 ## A project cannot choose which secrets lay reads
 

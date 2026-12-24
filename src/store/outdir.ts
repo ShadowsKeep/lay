@@ -13,9 +13,9 @@ export const MARKER_FILE = '.lay-output';
 const MARKER_TEXT = 'lay writes its output into this folder.\n';
 
 /** The names lay writes: in the output folder, and in its live/ folder. */
-const MODEL_NAMES = ['model.ndjson', 'system.json', '.gitignore', MARKER_FILE];
+const MODEL_NAMES = ['model.ndjson', 'system.json', 'security.json', 'security-settings.json', '.gitignore', MARKER_FILE];
 const LIVE_NAME = /^(\d{4}-\d{2}-\d{2}\.ndjson|recent\.ndjson|state\.json)$/;
-const TEMP_NAME = /^\.(model\.ndjson|system\.json)\.[\w.]+\.tmp$/;
+const TEMP_NAME = /^(?:\.(?:model\.ndjson|system\.json)|security(?:-settings)?\.json)\.[\w.]+\.tmp$/;
 const LIVE_TEMP_NAME = /^(\d{4}-\d{2}-\d{2}\.ndjson|recent\.ndjson|state\.json)\.[\w.]+\.tmp$/;
 /** Files a file manager drops into any folder. */
 const NOISE = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
@@ -181,11 +181,16 @@ export function layHome(): string {
   return full;
 }
 
-/** `<LAY_HOME>/projects/<folder name>-<12 hex of the root's real path>`: one folder per project, outside it. */
-export function defaultOutDir(root: string): string {
+/** The name of a project's own folder: the same for every way to write its path. */
+export function projectKey(root: string): string {
   const real = realPath(root);
   const hash = createHash('sha256').update(fold(real)).digest('hex').slice(0, 12);
-  return path.join(layHome(), 'projects', `${path.basename(real) || 'root'}-${hash}`);
+  return `${path.basename(real) || 'root'}-${hash}`;
+}
+
+/** `<LAY_HOME>/projects/<folder name>-<12 hex of the root's real path>`: one folder per project, outside it. */
+export function defaultOutDir(root: string): string {
+  return path.join(layHome(), 'projects', projectKey(root));
 }
 
 /** The repository `dir` is inside (a work tree, or a bare repository), if any. */
@@ -220,6 +225,8 @@ function looksLikeLay(name: string, file: string): boolean {
   if (name === 'model.ndjson') return text.startsWith('{"format":"lay-ndjson-1"');
   if (name === 'model.json') return /"tool"\s*:\s*\{\s*"name"\s*:\s*"lay"/.test(text);
   if (name === 'system.json') return /^\{\s*"version"\s*:\s*\d+\s*,\s*"generatedAt"\s*:\s*"[^"]*"\s*,\s*"root"\s*:/.test(text);
+  if (name === 'security.json') return text.startsWith('{"v":1,"security":"check"');
+  if (name === 'security-settings.json') return text.startsWith('{"v":1,"security":"settings"');
   if (name === 'state.json') return text.startsWith('{"v":1,"state":');
   if (name === 'recent.ndjson') return text.startsWith('{"w":"');
   return /^\{"t":"(bucket|claim)","w":"/.test(text);
@@ -263,7 +270,7 @@ export function assertOwnFile(file: string): void {
   const stat = lstatOf(file);
   if (!stat?.isFile() || looksLikeLay(name, file)) return;
   if (stat.size <= HEAD_BYTES && head(file)?.trim() === '') return;
-  refuse(`${file} was not written by lay, so lay does not replace it; choose another folder`);
+  refuse(`${file} was not written by lay, so lay does not replace it. If it is a damaged file of lay, delete it; if not, choose another folder`);
 }
 
 /**
@@ -272,7 +279,7 @@ export function assertOwnFile(file: string): void {
  */
 export function assertPlainOutput(dir: string): void {
   for (const name of MODEL_NAMES) assertPlainFile(path.join(dir, name));
-  for (const name of ['model.ndjson', 'system.json']) assertOwnFile(path.join(dir, name));
+  for (const name of ['model.ndjson', 'system.json', 'security.json', 'security-settings.json']) assertOwnFile(path.join(dir, name));
   const live = path.join(dir, 'live');
   if (lstatOf(live)?.isSymbolicLink()) refuse(`${live} is a link, and lay does not write through links`);
   const written = new Set(['recent.ndjson', 'state.json', `${new Date().toISOString().slice(0, 10)}.ndjson`]);

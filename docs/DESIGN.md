@@ -42,6 +42,7 @@ src/server/          HTTP API, event stream, static files of the workbench
 src/system/          how the code runs and connects: packs, kits, the user map
 src/live/            real traffic laid over the system map
 src/mcp/             the MCP server for AI tools
+src/security/        lockfiles, the services that know about vulnerabilities, the report
 src/cli.ts           the `lay` command: checks the Node version, then loads cli-main.ts
 src/cli-main.ts      the commands
 src/which.ts         finds programs on PATH
@@ -227,6 +228,8 @@ lay query <cmd> [dir]       [--json] [--out <dir>]
     broken [--severity error|warn|info] [--kind k,..] [--scope <x>] [--filter text] [--limit N] [--offset N]
 lay system | packs | test | kit    how the code runs (see PACKS.md and USER-MAP.md)
 lay live | ingest                  live traffic (see LIVE.md)
+lay security [dir] [--format text|md|json] [--online on|off] [--fail-on malware|exploited|critical|high]
+                   [--accept-unchecked <package or file>]... [--out <dir>]
 lay mcp                            MCP server for AI tools (see AI.md)
 lay projects [--json] <dir>...     what the last saved scan of each folder says
 lay help | lay --version
@@ -240,6 +243,8 @@ lay help | lay --version
 - An error prints one line.
 - The exit code is 1 for an error, and for `lay check` when an issue at or above `--fail-on` exists. It is 2
   when lay refuses a folder or a kit, when a test cannot run, or when Node is too old.
+- `lay security` exits 2 when there is no answer. With `--fail-on` it exits 1 for a finding, and 2 for an old answer, a
+  service that failed, or anything not checked and not accepted by name.
 
 ## Read only
 
@@ -274,6 +279,24 @@ code unless asked.
 
 `test/no-write.test.ts` runs the commands and endpoints against a fixture repository and compares every file
 before and after. [SAFETY.md](SAFETY.md) is the user's version of these rules.
+
+## Security check
+
+`src/security/` reads lockfiles and nothing else of the project's code. The steps, in order:
+
+1. `installed/` turns each lockfile into packages with a line, their origin and who installed them. A reader never
+   guesses: what it cannot read is an entry in `notChecked`, and so is a package the manifest asks for and the
+   lockfile does not have. "None known" is only true for what was in the question.
+2. `gate.ts` is the last check before a name may leave: a public registry's own rules for names and versions.
+3. `services.ts` asks through `net.ts`: fixed addresses, no redirects, a size limit, one retry, 8 requests at a time.
+4. `check.ts` puts the answers together. A service that fails keeps its earlier answer, marked as such. A list that is
+   empty, or that has entries lay cannot read, counts as a failure. Versions that may
+   fix something are asked about too, in at most three rounds, so that a fix is never a guess.
+5. `match.ts` joins advisories that describe one vulnerability, and finds the lowest version that has none of them.
+6. `report.ts` makes finished sentences. The terminal, JSON, Markdown and the AI tool all print the same `Report`.
+
+Text from an advisory is cleaned when the report is built. Links are made from the number of an advisory, never
+copied from an answer. `test/helpers/security-services.ts` plays the services: no test contacts a server.
 
 ## Analyzer rules
 

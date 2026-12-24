@@ -93,16 +93,18 @@ trusting a kit lets its code run on your computer. The skill says so too.
 | `connections` | how two parts connect, or everything in and out of one | `from`, `to`, `limit`, `offset` |
 | `touches` | what a file or symbol uses and what uses it | `target`, `direction`, `depth`, `limit` |
 | `issues` | broken links and failed `lay.ts` expectations | `severity`, `kind`, `under`, `source`, `limit`, `offset` |
+| `security` | installed packages with known vulnerabilities, fixes, and what was not checked | `group`, `limit`, `offset` |
 | `live` | what recorded traffic shows ([LIVE.md](LIVE.md)) | `window`, `view`, `limit` |
 | `scan` | scans again after code changes | `typecheck` |
 
 Every tool but `projects` also takes `project`, an id from `projects`. Without it the current folder is used.
 
-`search`, `connections` and `touches` list one row a line, its leading fields in a fixed order:
+`search`, `connections`, `touches` and `security` list one row a line, its leading fields in a fixed order:
 
     code    in calls function sym:src/a.ts#pay L10-18 at 14
     symbol  function sym:src/a.ts#pay L10-18
     link    http compose:service:web http:external:stripe declared at web/src/pay.ts:3 method=POST
+    finding used high axios 1.13.0 fix=1.13.5 ids=GHSA-...,CVE-... title="..." at package-lock.json:120
 
 A `search` row for a System node starts with `system`. `connections` without `to` starts each row with `in` or `out`
 and `other=<name>`, then the link.
@@ -127,6 +129,9 @@ Options of `mcp`:
   result names, and list in `changedSinceScan` those written after the scan, or since removed. It lists 20 at
   most: when there are more, `changedSinceScanTotal` says how many, and a file not listed may have changed.
 - It never runs your project's code: there is no way to turn on `--local-packs` through it.
+- `security` reads the answer of the last `lay security`. You run that in a terminal, because it sends package names to
+  servers after your yes. An assistant should not give that yes for you. When a lockfile was changed or added after that
+  check, the answer names it under `changedSinceScan` and asks for a new check.
 - The server itself opens no network connection. A `scan` runs the kit code you trusted, which can do anything,
   and reads a network path if the project's config names one.
 - `scan` refuses a drive, your home folder and any folder above it: give `--root` when your client starts

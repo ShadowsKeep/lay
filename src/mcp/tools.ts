@@ -7,6 +7,10 @@ import path from 'node:path';
 import type { Entity, EntityKind, IssueSeverity } from '../model/types.js';
 import { STRUCTURE_KINDS, SYMBOL_KINDS, compareStrings } from '../model/types.js';
 import { type ModelIndex, SEARCH_SCORES, search } from '../query/index.js';
+import { lockfilesIn } from '../security/installed/index.js';
+import { buildReport } from '../security/report.js';
+import { readCheck } from '../security/saved.js';
+import type { GroupId } from '../security/types.js';
 import { defaultOutDir, holdsHome, isSameFolder, segmentsBelow } from '../store/outdir.js';
 import { MAP_PACK, mapTestReport } from '../system/packs/map/report.js';
 import { STRUCTURAL_KINDS, SystemGraph } from '../system/packs/map/resolve.js';
@@ -15,7 +19,7 @@ import { collectTouches, detected } from '../system/touches.js';
 import type { SystemLink, SystemModel, SystemNode } from '../system/types.js';
 import type { LiveOverlay } from '../live/types.js';
 import { changedSince } from './changed.js';
-import { codeRow, entityRow, linkRow, nodeRow } from './rows.js';
+import { codeRow, entityRow, findingRow, linkRow, nodeRow } from './rows.js';
 import { NOTICE, type ProjectRef, Projects, ToolError, ageSeconds, head, readHeader } from './projects.js';
 import type { CallContext, ToolHost } from './protocol.js';
 import { runScan } from './scan.js';
@@ -33,6 +37,10 @@ const sitesOf = (links: readonly SystemLink[]) => links.flatMap((l) => l.evidenc
 const MAX_HITS = 1000;
 /** The most changed files an answer names. */
 const MAX_CHANGED = 20;
+/** The most names an answer gives for each reason that something was not checked. */
+const MAX_UNCHECKED = 10;
+/** The groups of findings there are today. */
+const FINDING_GROUPS: readonly GroupId[] = ['malware', 'exploited', 'used', 'dev'];
 
 /**
  * "changedSinceScan" for the files a result names, when any of them was. A cut list comes with how many there
@@ -727,6 +735,39 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
     }
   };
 
+  const security = async (args: Args): Promise<Result> => {
+    const ref = await projects.open(args.project as string | undefined);
+    const check = readCheck(ref.outDir);
+    if (check === undefined || check === 'damaged') {
+      const why = check === undefined ? 'no answer about vulnerabilities is saved for this project' : 'the last check cannot be read';
+      return { payload: { project: ref.key, hint: `${why}. It takes a question to servers, which only the user can agree to: ask them to run "lay security" in a terminal` } };
+    }
+    const report = buildReport({ check, now: new Date() });
+    const rows = report.groups.flatMap((g) => g.rows.map((r) => ({ group: g.id, r })));
+    const matched = rows.filter(({ group }) => args.group === undefined || group === args.group);
+    const limit = (args.limit as number | undefined) ?? 20;
+    const offset = (args.offset as number | undefined) ?? 0;
+    // also those that were added since: the check knows nothing about them
+    const changed = stale(ref, check.at, [...new Set([...lockfilesIn(ref.root), ...check.installed.lockfiles.map((l) => l.file)])]);
+    const missing = new Map<string, string[]>();
+    for (const { reason, what } of report.notChecked) missing.set(reason, [...(missing.get(reason) ?? []), what]);
+    return {
+      payload: {
+        project: ref.key,
+        checkedAt: check.at,
+        ageSeconds: ageSeconds(check.at),
+        notice: NOTICE,
+        ...changed,
+        ...(changed.changedSinceScan && { hint: 'lockfiles changed after this check, so it may miss packages: ask the user to run "lay security" again in a terminal' }),
+        about: report.first,
+        counts: { malware: 0, exploited: 0, used: 0, dev: 0, ...countBy(rows, ({ group }) => group) },
+        findings: matched.slice(offset, offset + limit).map(({ group, r }) => findingRow(group, r)),
+        notChecked: [...missing].map(([reason, names]) => ({ reason, count: names.length, names: names.slice(0, MAX_UNCHECKED) })),
+      },
+      page: { key: 'findings', offset, total: matched.length },
+    };
+  };
+
   const tools: Record<string, Tool> = {
     projects: {
       description: 'Scanned projects, their ids and scan ages.',
@@ -787,6 +828,16 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
         offset: OFFSET,
       },
       run: issuesTool,
+    },
+    security: {
+      description: 'Installed packages with known vulnerabilities, fixes, and what was not checked. Rows: group severity package version. Asks no server: the user does that with "lay security".',
+      props: {
+        project: PROJECT,
+        group: oneOf(FINDING_GROUPS, 'used: in your code, or lay cannot tell; dev: development only. Default all.'),
+        limit: int(1, 50, 'Default 20.'),
+        offset: OFFSET,
+      },
+      run: security,
     },
     live: {
       description: 'Recorded traffic: links that fired, errors, unexplained traffic, live assertion results.',
