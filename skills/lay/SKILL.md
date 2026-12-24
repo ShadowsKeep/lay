@@ -16,6 +16,7 @@ A saved, evidence-backed map of a TypeScript project: code, apps and the links b
 3. `connections` for app to app, `touches` for a file or symbol.
 4. After editing: `scan`, then `issues`.
 5. `live` only for what actually runs.
+6. `security` for known vulnerabilities in installed packages. It reads the user's last check.
 
 Rows give a symbol's lines (`L20-41`): read just those, not the whole file. `changedSinceScan` names files
 whose line numbers may have moved, so `scan` again. For an error message, or one definition you can name,
@@ -44,6 +45,8 @@ apps and links: send it to a file outside the project and search that.
 - Read the cited file and line before changing code.
 - A link marked `inferred` is static analysis guessing. Say so.
 - No link found does not prove none exists (dynamic calls).
+- Run `lay security` only when the user asks. It sends package names to servers: never give `--online on` yourself.
+- An empty `security` answer is not proof that nothing is wrong: read `about` and `notChecked` too.
 - Never add `--local-packs` (it runs the project's code) unless the user asks.
 - Never run `lay kit import`, `trust`, `untrust` or `remove`. Trusting a kit lets its code run on this computer,
   so the user does that. You may suggest it, after they have read the code with `lay kit show`.

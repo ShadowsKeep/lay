@@ -249,10 +249,6 @@ export function isAncestorOf(index: SysIndex, anc: string, id: string): boolean 
   return false;
 }
 
-export function isLeafNode(index: SysIndex, id: string): boolean {
-  return !(index.children.get(id)?.length);
-}
-
 // ------------------------------------------------------------------ link semantics
 
 export function isIntended(l: SystemLink): boolean {

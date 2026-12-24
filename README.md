@@ -8,23 +8,54 @@
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 [![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-support_lay-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/fxshadowking)
 
-![The System view of the example project: services, apps, functions and the links between them](docs/images/system-map.jpg)
+![lay with the example project open: the map of its apps and services, the tree of parts beside it, and below it what one function calls, with file and line](docs/images/system-map.jpg)
+
+lay is a free, open-source tool that reads a TypeScript or JavaScript project (PHP and Laravel with a pack) and draws
+how its apps, services, databases and functions connect.
 
 AI writes code faster than you can keep a picture of it. lay rebuilds that picture from the code itself, and
 tells you where the code does not do what the system needs.
 
-## What it does
+## Features
 
-- **Code map**: packages, files and symbols, what uses what, and what is broken.
-- **System map**: apps, services, databases, queues and outside services. Framework knowledge lives in packs.
+**See how it connects**
+
+- **System map**: apps, services, databases, queues and outside services, and what calls what.
+- **Code map**: packages, folders, files and symbols, what uses what, and import cycles.
+- **A page for each function and route**: what starts it, what it reads and changes, and what it sets off.
+- **Evidence**: every link has the file and line it comes from. One click opens it in your editor.
+
+**Find what is wrong**
+
+- **Problems**: imports that lead nowhere, missing members, wrong calls.
+- **Changes**: what broke since a git ref, on your computer or in CI.
 - **Expected connections**: write them in `lay.ts`; lay checks them like an end-to-end test.
+- **[Security check](#known-vulnerabilities)**: installed npm and PHP packages with known vulnerabilities, malware first,
+  and the version that fixes each one, if there is one.
 - **Live traffic**: what actually fired, how often and how slow. Shapes only, never content.
-- **AI access**: an MCP server and a skill, so an assistant can ask instead of guessing. It never changes
-  your code.
-- **Desktop app**: Windows, Linux and macOS.
+
+**Fits your work**
+
+- **AI access**: an MCP server and a Claude Code plugin, so an assistant can ask instead of guessing.
+- **Frameworks**: Next.js, Astro, Expo Router, Docker Compose and Twenty are built in. PHP, Laravel and Expo are packs you
+  add, and you can write and share your own.
+- **Looks and works like VS Code**: the same menus, side bar, tabs, panel, settings and keys. Dark or light
+  as your computer is, until you choose.
+- **Private**: it runs on your computer, needs no account and has no telemetry.
 
 lay never writes into the project it scans, and never runs its code unless you say so
 ([details](docs/SAFETY.md)).
+
+## Where to use it
+
+The same map, in four places:
+
+| | Get it | Guide |
+| --- | --- | --- |
+| **Desktop app** | [download](https://github.com/ShadowsKeep/lay/releases) for Windows or Linux | [Desktop app](https://github.com/ShadowsKeep/lay/wiki/Desktop-app) |
+| **Browser** | `npx @shadowskeep/lay serve path/to/your/project --open` | [In your browser](https://github.com/ShadowsKeep/lay/wiki/Web-browser) |
+| **npm** | `npm install -g @shadowskeep/lay` | [npm and the terminal](https://github.com/ShadowsKeep/lay/wiki/npm-and-terminal) |
+| **VS Code** | build the extension from [vscode/](vscode/README.md) | [VS Code](https://github.com/ShadowsKeep/lay/wiki/VS-Code) |
 
 ## Start
 
@@ -51,24 +82,39 @@ In the commands below, `lay` is the installed package; from a source build, writ
 
 | Command | Does |
 | --- | --- |
-| `serve <dir>` | scan and open the workbench |
+| `serve <dir>` | scan and show the map in your browser |
 | `system <dir>` | print the system map (`--json` for all of it) |
 | `test <dir>` | check your `lay.ts` maps (fails when a link is missing) |
 | `check <dir> --since <ref>` | what broke since a git ref |
-| `live <dir>` | workbench plus live traffic collector |
+| `live <dir>` | the same, plus a collector for live traffic |
+| `security <dir>` | installed packages with known vulnerabilities (asks before it goes online) |
 | `mcp` | server for AI tools |
 | `help` | everything else |
 
+## Find your way
+
+The icons at the left are the places: **System** (how your apps and services connect), **Code**, **Problems**,
+**Changes** and **Packs**. On the map, one click shows what a part is linked to, a double click opens it, and a right
+click has the rest.
+
+| Key | Does |
+| --- | --- |
+| `Ctrl+P` or `/` | search parts, files and code |
+| `Ctrl+Shift+P` | everything lay can do, by name |
+| `Ctrl+F` | find a part on the map |
+| `Ctrl+B`, `Ctrl+J` | side bar, panel with problems and details |
+| `Ctrl+,` | settings |
+| `Ctrl+K Ctrl+S` | all the keys |
+
 ## Desktop app
 
-![The desktop app: a project with a small picture of its map and one thing to fix](docs/images/desktop.jpg)
+![The desktop app without a folder: a Welcome page with the last folders and a small picture of each map](docs/images/desktop.jpg)
 
-Pick a folder and see the map, without a terminal. Once a version is released, installers are on
+Open a folder, or drop one on the window, and see the map without a terminal. Installers for Windows and Linux are on
 [Releases](https://github.com/ShadowsKeep/lay/releases); they are not code-signed, so your system warns you
-the first time. On macOS, if it says the app is damaged or cannot be checked, move it to Applications and
-run `xattr -dr com.apple.quarantine /Applications/lay.app`. It needs Node 22.12 or newer installed; if the
-app does not find it, set `LAY_NODE` to the full path of `node`. To build it yourself, see
-[CONTRIBUTING.md](CONTRIBUTING.md).
+the first time. There is no macOS installer yet: [build it yourself](CONTRIBUTING.md). The app needs Node 22.12 or
+newer installed; if it does not find it, set `LAY_NODE` to the full path of `node`. More in
+[the guide](https://github.com/ShadowsKeep/lay/wiki/Desktop-app).
 
 Each release has a `SHA256SUMS` file to check a download against. The licences of what is inside the app
 are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
@@ -77,6 +123,25 @@ are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
 
 The extension in [vscode/](vscode/README.md) opens the map in a tab, lists what the current file uses and what
 uses it, and connects Claude Code in one click. It is not on a marketplace yet; its guide says how to build it.
+
+## Known vulnerabilities
+
+```sh
+lay security path/to/your/project
+```
+
+lay reads your lockfiles (npm, pnpm, yarn, bun, Composer) and looks the installed versions up at
+[OSV](https://osv.dev) and [Packagist](https://packagist.org). [CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+says which vulnerabilities are being exploited. The first time, lay says which names go to whom and asks you.
+Nothing is sent before you answer yes. Packages that your settings or lockfile show to be private are not sent. A private package on the public npm registry
+looks like any other: list it under `neverSend`.
+
+You get malware first, then what is known to be exploited, then the rest by severity, each with the lowest
+checked version that fixes it. What could not be checked is listed too.
+
+In CI, `lay security --online on --fail-on high` agrees without the question. It exits 1 on a finding, and 2 when
+something was not checked. Behind a proxy, set `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` (Node 22.21 or newer).
+Details: [docs/SAFETY.md](docs/SAFETY.md#lay-security-asks-online-after-a-yes).
 
 ## Use it with an AI assistant
 
@@ -119,7 +184,8 @@ Kotlin.
 
 ## Docs
 
-- [Wiki](https://github.com/ShadowsKeep/lay/wiki): guides
+- [Wiki](https://github.com/ShadowsKeep/lay/wiki): guides, for each place you can use lay
+- [Security check](https://github.com/ShadowsKeep/lay/wiki/Security-check): what is asked, what is sent, and CI
 - [docs/USER-MAP.md](docs/USER-MAP.md): writing `lay.ts`
 - [docs/LIVE.md](docs/LIVE.md): live traffic
 - [docs/PACKS.md](docs/PACKS.md): writing and sharing packs

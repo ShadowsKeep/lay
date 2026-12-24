@@ -25,7 +25,8 @@ import {
   type ViewGraph,
   type ViewNode,
 } from './graph';
-import { CHAR_W, LEAF_H, SMALL_CHAR_W, type Point, type SysLayout, type SysPEdge, type SysPNode } from './layout';
+import { textWidth } from '../measure';
+import { LEAF_H, NAME_X, SMALL, TALL_H, type Point, type SysLayout, type SysPEdge, type SysPNode } from './layout';
 
 /** Above this many nodes the System tab opens on the overview instead of the full map. */
 export const FOCUS_THRESHOLD = 60;
@@ -46,6 +47,10 @@ export function placeString(p: Place): string | undefined {
   if (p.level === 'pair') return `pair|${p.a}|${p.b}`;
   return p.id;
 }
+
+/** A part that is picked where it is drawn, and not opened: a part by itself in the address opens its own place. */
+export const pickString = (id: string): string => `pick|${id}`;
+export const pickedIn = (value: string | undefined): string | undefined => (value?.startsWith('pick|') ? value.slice(5) : undefined);
 
 export function samePlace(a: Place, b: Place): boolean {
   return a.level === b.level && placeString(a) === placeString(b);
@@ -110,6 +115,14 @@ function folderHint(n: SystemNode): string {
   if (dirs[dirs.length - 1] === 'src') dirs.pop();
   if (!dirs.length) return n.id;
   return dirs.length > 2 ? `${dirs[0]}/…/${dirs[dirs.length - 2]}` : dirs.join('/');
+}
+
+const known = new WeakMap<SystemModel, Facts>();
+/** The same answer for the map and the tree beside it. */
+export function factsOf(model: SystemModel, index: SysIndex): Facts {
+  let facts = known.get(model);
+  if (!facts) known.set(model, (facts = buildFacts(model, index)));
+  return facts;
 }
 
 export function buildFacts(model: SystemModel, index: SysIndex): Facts {
@@ -1210,7 +1223,7 @@ export const lineKey = (l: Line) => `${l.kind}|${l.from}|${l.to}${l.intended ? '
 /** What Canvas needs beyond a ViewGraph to draw a scene. */
 export function sceneView(scene: Scene, flags?: ReadonlyMap<string, readonly NodeFlag[]>): ViewGraph {
   const nodes: ViewNode[] = scene.boxes.map((x) => {
-    // only the user's own map failures mark a box here; every other finding stays in the panel and the issues strip
+    // only the user's own map failures mark a box here; every other finding stays in the panel
     const own = x.members.flatMap((m) => flags?.get(m) ?? []).filter((fl) => fl.rule.startsWith('map/'));
     let level: Severity | undefined;
     for (const fl of own) level = maxSeverity(level, fl.severity);
@@ -1266,33 +1279,19 @@ const PAD = 14;
 const MIN_W = 172;
 const MAX_W = 268;
 
-export function boxWidth(title: string, sub: string, glyph: string): number {
-  const w = Math.max(glyph.length * 6.2 + 8 + 13 + title.length * CHAR_W, sub.length * SMALL_CHAR_W) + 18;
+export function boxWidth(title: string, sub: string): number {
+  const w = NAME_X + Math.max(textWidth(title), textWidth(sub, SMALL)) + 14;
   return Math.max(MIN_W, Math.min(MAX_W, Math.ceil(w)));
 }
 
-/** Point on a cubic with flat ends, sampled into a polyline (the canvas draws polylines). */
-function curve(a: Point, c1: Point, c2: Point, z: Point, steps = 20): Point[] {
-  const out: Point[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const u = 1 - t;
-    out.push({
-      x: u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * z.x,
-      y: u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * z.y,
-    });
-  }
-  return out;
-}
-
-/** Boxes stacked in columns, groups under captions, curved lines between columns. Instant. */
-export function columnLayout(scene: Scene, view: ViewGraph, styles?: SystemModel['styles']): SysLayout {
+/** Boxes stacked in columns, groups under captions, right-angled lines between columns. Instant. */
+export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
   const vn = new Map(view.nodes.map((n) => [n.id, n]));
   const cols = [...new Set(scene.boxes.map((x) => x.col))].sort((a, b) => a - b);
   const widths = cols.map((c) =>
     Math.max(
-      ...scene.boxes.filter((x) => x.col === c).map((x) => boxWidth(truncateText(x.title, 32), x.sub, nodeStyleOf(styles, x.node.kind).glyph)),
-      ...scene.boxes.filter((x) => x.col === c && scene.captions[x.group]).map((x) => Math.min(MAX_W, Math.ceil(scene.captions[x.group].length * SMALL_CHAR_W))),
+      ...scene.boxes.filter((x) => x.col === c).map((x) => boxWidth(x.title, x.sub)),
+      ...scene.boxes.filter((x) => x.col === c && scene.captions[x.group]).map((x) => Math.min(MAX_W, Math.ceil(textWidth(scene.captions[x.group], SMALL)))),
     ),
   );
   const placed = new Map<string, SysPNode & { col: number }>();
@@ -1309,8 +1308,9 @@ export function columnLayout(scene: Scene, view: ViewGraph, styles?: SystemModel
         y += CAPTION_H;
       }
       for (const box of column.filter((it) => it.group === group)) {
-        placed.set(box.id, { id: box.id, x, y, w: widths[i], h: LEAF_H, depth: 0, container: false, vn: vn.get(box.id)!, col: c });
-        y += LEAF_H + ROW_GAP;
+        const h = box.sub ? TALL_H : LEAF_H;
+        placed.set(box.id, { id: box.id, x, y, w: widths[i], h, depth: 0, container: false, vn: vn.get(box.id)!, col: c });
+        y += h + ROW_GAP;
       }
     }
     heights.push(y - ROW_GAP + PAD);
@@ -1334,33 +1334,44 @@ export function columnLayout(scene: Scene, view: ViewGraph, styles?: SystemModel
     degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
     degree.set(e.to, (degree.get(e.to) ?? 0) + 1);
   }
-  const edges: SysPEdge[] = [];
-  for (const e of view.edges) {
+  // Every box has its own way down each gap between two columns, so that its lines run together and those of others apart.
+  const drawn = view.edges.flatMap((e) => {
     const a = placed.get(e.from);
     const z = placed.get(e.to);
-    if (!a || !z) continue;
+    if (!a || !z) return [];
     const n = perPair.get(pairKey(e))!;
     const k = used.get(pairKey(e)) ?? 0;
     used.set(pairKey(e), k + 1);
-    const off = (k - (n - 1) / 2) * 9;
-    const ay = a.y + a.h / 2 + off;
-    const zy = z.y + z.h / 2 + off;
-    let points: Point[];
-    if (a.col === z.col) {
-      const bulge = 34 + Math.min(50, Math.abs(zy - ay) / 6) + off;
-      const right = a.x + a.w;
-      points = curve({ x: right, y: ay }, { x: right + bulge, y: ay }, { x: right + bulge, y: zy }, { x: right, y: zy });
-    } else {
-      const forward = a.col < z.col;
-      const p0 = { x: forward ? a.x + a.w : a.x, y: ay };
-      const p3 = { x: forward ? z.x : z.x + z.w, y: zy };
-      const mid = (p3.x - p0.x) / 2;
-      points = curve(p0, { x: p0.x + mid, y: p0.y }, { x: p3.x - mid, y: p3.y }, p3);
-    }
-    // A label sits nearer the end with fewer lines, where the lines are still apart.
-    const near = (degree.get(e.from) ?? 0) <= (degree.get(e.to) ?? 0) ? 0.3 : 0.7;
-    edges.push({ key: e.key, from: e.from, to: e.to, points, ve: e, labelAt: points[Math.round(near * (points.length - 1))] });
+    const off = (k - (n - 1) / 2) * 7;
+    const [ay, zy] = [a.y + a.h / 2 + off, z.y + z.h / 2 + off];
+    const [i, j] = [cols.indexOf(a.col), cols.indexOf(z.col)];
+    // the gap at the right of column `gap`: beside the box where the line starts
+    const gap = j < i ? i - 1 : i;
+    return [{ e, a, z, ay, zy, same: i === j, back: j < i, gap, way: `${a.id} ${off}` }];
+  });
+  const ways = new Map<number, string[]>();
+  for (const d of [...drawn].sort((p, q) => Number(p.zy > p.ay) - Number(q.zy > q.ay) || (p.zy > p.ay ? q.ay - p.ay : p.ay - q.ay))) {
+    if (Math.abs(d.zy - d.ay) < 0.5 && !d.same) continue;
+    const list = ways.get(d.gap) ?? [];
+    if (!list.includes(d.way)) list.push(d.way);
+    ways.set(d.gap, list);
   }
+  const left = (i: number) => PAD + widths.slice(0, i).reduce((sum, w) => sum + w + COL_GAP, 0);
+  const wayX = (gap: number, way: string): number => {
+    const list = ways.get(gap)!;
+    const from = left(gap) + widths[gap];
+    return from + 16 + ((list.indexOf(way) + 0.5) * (COL_GAP - 32)) / list.length;
+  };
+  const edges: SysPEdge[] = drawn.map(({ e, a, z, ay, zy, same, back, gap, way }) => {
+    const start = { x: back ? a.x : a.x + a.w, y: ay };
+    const end = { x: same ? z.x + z.w : back ? z.x + z.w : z.x, y: zy };
+    const turn = same || Math.abs(zy - ay) >= 0.5 ? wayX(gap, way) : undefined;
+    const points = turn === undefined ? [start, { x: end.x, y: ay }] : [start, { x: turn, y: ay }, { x: turn, y: zy }, end];
+    // A label sits nearer the end with fewer lines, where the lines are still apart.
+    const first = (degree.get(e.from) ?? 0) <= (degree.get(e.to) ?? 0);
+    const [p, q] = first || points.length === 2 ? points : points.slice(2);
+    return { key: e.key, from: e.from, to: e.to, points, ve: e, labelAt: { x: (p.x + q.x) / 2, y: q.y } };
+  });
   return {
     width: cols.length ? x - COL_GAP + PAD : 0,
     height,

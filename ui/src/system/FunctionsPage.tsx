@@ -52,6 +52,22 @@ export function FnList({ ids, names, onOpen }: { ids: string[]; names: Map<strin
   );
 }
 
+/** The links above a page about one part. */
+export function PageNav({ onBack, onAll }: { onBack?: () => void; onAll: () => void }) {
+  return (
+    <div class="rp-nav">
+      {onBack ? (
+        <button class="sv-ref rp-back" onClick={onBack}>
+          back
+        </button>
+      ) : null}
+      <button class="sv-ref rp-back" onClick={onAll}>
+        all functions
+      </button>
+    </div>
+  );
+}
+
 function Sites({ root, sites }: { root: string; sites: Site[] }) {
   if (!sites.length) return null;
   return (
@@ -92,28 +108,15 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
     return subjects(model).sort((a, b) => route(a) - route(b) || (a.kind === 'endpoint' ? compare(routeKey(a), routeKey(b)) : compare(a.name, b.name)));
   }, [model, q]);
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement;
-    const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
-    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (selected) onSelect(undefined);
-      else input.current?.focus();
-    }
-  };
-
   const ripple = useMemo(() => (selected ? rippleFor(model, selected) : undefined), [model, selected]);
 
   if (selected) {
     return ripple ? (
       // keyed: scroll, the open lists and the panel start fresh on every page
-      <RipplePage key={selected} model={model} ripple={ripple} names={names} onSelect={onSelect} onBack={onBack} onOpenObject={onOpenObject} onKeyDown={onKeyDown} />
+      <RipplePage key={selected} model={model} ripple={ripple} names={names} onSelect={onSelect} onBack={onBack} onOpenObject={onOpenObject} />
     ) : (
       <div class="sv-page">
-        <button class="sv-ref rp-back" onClick={() => onSelect(undefined)}>
-          all functions
-        </button>
+        <PageNav onBack={onBack} onAll={() => onSelect(undefined)} />
         <p class="sv-dim">This function is not in the scan any more. Re-scan, or pick another.</p>
       </div>
     );
@@ -126,9 +129,9 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
   // the best match's group goes first, so it is the top row and what Enter opens
   if (q.trim() && found[0]?.kind === 'endpoint') groups.reverse();
   return (
-    <div class="sv-page" onKeyDown={onKeyDown}>
+    <div class="sv-page">
       <h2 class="sv-page-h">Functions and routes</h2>
-      <p class="sv-dim sv-page-sub">Search by function, route path, app, object or field name. Press / to search from anywhere on this page.</p>
+      <p class="sv-dim sv-page-sub">Search by function, route path, app, object or field name.</p>
       <input
         ref={input}
         class="rp-search"
@@ -253,8 +256,8 @@ function RelyView({ r, model, ripple, names, onSelect, onOpenObject }: RowProps 
   );
 }
 
-function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: string | undefined) => void; onKeyDown: (e: KeyboardEvent) => void }) {
-  const { model, ripple, names, onSelect, onOpenObject, onBack, onKeyDown } = props;
+function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: string | undefined) => void }) {
+  const { model, ripple, names, onSelect, onOpenObject, onBack } = props;
   const { fn, app } = ripple;
   const page = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -265,9 +268,9 @@ function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: stri
 
   const { scene, actions } = useMemo(() => rippleScene(model, ripple, open), [model, ripple, open]);
   const view = useMemo(() => sceneView(scene), [scene]);
-  const columns = useCallback((v: ViewGraph) => columnLayout(scene, v, model.styles), [scene, model.styles]);
+  const columns = useCallback((v: ViewGraph) => columnLayout(scene, v), [scene]);
 
-  // the panel takes the focus with it when it goes: put it back, so Escape and / still work
+  // the panel takes the focus with it when it goes: put it back, so Escape still works
   const closePanel = () => {
     setPicked(undefined);
     page.current?.focus({ preventScroll: true });
@@ -294,25 +297,15 @@ function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: stri
       tabIndex={-1}
       ref={page}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          if (picked) closePanel();
-          else if (onBack) onBack();
-          else onSelect(undefined);
-        } else onKeyDown(e);
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (picked) closePanel();
+        else if (onBack) onBack();
+        else onSelect(undefined);
       }}
     >
-      <div class="rp-nav">
-        {onBack ? (
-          <button class="sv-ref rp-back" onClick={onBack}>
-            back
-          </button>
-        ) : null}
-        <button class="sv-ref rp-back" onClick={() => onSelect(undefined)}>
-          all functions
-        </button>
-      </div>
+      <PageNav onBack={onBack} onAll={() => onSelect(undefined)} />
       <h2 class="sv-page-h">{fn.name}</h2>
       <div class="sv-dim rp-meta">
         {app ? <span>app: {app.name}</span> : null}

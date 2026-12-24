@@ -27,7 +27,7 @@ connection, no pass.
 3. Run the test:
 
    ```sh
-   node /path/to/lay/dist/cli.js test .
+   lay test .
    ```
 
 It exits with an error when a connection is missing, so it works in CI. `optional` allows a connection to be

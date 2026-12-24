@@ -42,6 +42,7 @@ src/server/          HTTP API, event stream, static files of the workbench
 src/system/          how the code runs and connects: packs, kits, the user map
 src/live/            real traffic laid over the system map
 src/mcp/             the MCP server for AI tools
+src/security/        lockfiles, the services that know about vulnerabilities, the report
 src/cli.ts           the `lay` command: checks the Node version, then loads cli-main.ts
 src/cli-main.ts      the commands
 src/which.ts         finds programs on PATH
@@ -182,7 +183,7 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 
 | Method and path | Response |
 |---|---|
-| GET `/api/meta` | `MetaResponse` |
+| GET `/api/meta` | `MetaResponse`; never waits for the parts of the system (`parts` says how far they are, when they were read, and why they could not be read again) |
 | GET `/api/tree?id=` | `TreeNode[]` (no id: the children of the root) |
 | GET `/api/entity?id=` | `EntityDetail` |
 | GET `/api/relation?id=` | `RelationDetail` |
@@ -197,8 +198,9 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 | GET `/api/issues?severity=&kind=&scope=&q=&limit=&offset=` | `IssuesResponse` (scope is an entity id; its subtree) |
 | GET `/api/source?file=&line=&context=` | `SourceExcerpt` (403 outside the root or for a secrets file) |
 | GET `/api/diff` | `ModelDiff`, or 404 without one |
-| GET `/api/system`, GET `/api/system/node?id=` | the system model, or one node; 404 without one |
-| GET `/api/events` | SSE stream: event `model`, data `ModelEvent`; a comment ping every 25 s |
+| GET `/api/system`, GET `/api/system/node?id=` | the system model, or one node; 404 without one. `/api/system?wait=0` gives the last model at once, also the one saved last time |
+| GET `/api/events` | SSE stream: event `model`, data `ModelEvent`, after a new scan of the code; event `parts`, data `PartsEvent`, after a scan of the parts ended; a comment ping every 25 s |
+| POST `/api/open` | `OpenRequest`: asks the editor that started lay to open a file; 404 when none did, 403 for a file outside the root or a page that is not lay's own |
 | `/api/live/*`, `/v1/*` | live traffic (see [LIVE.md](LIVE.md)) |
 | GET `/*` | static files of the workbench; unknown paths outside `/api` get `index.html` |
 
@@ -227,6 +229,8 @@ lay query <cmd> [dir]       [--json] [--out <dir>]
     broken [--severity error|warn|info] [--kind k,..] [--scope <x>] [--filter text] [--limit N] [--offset N]
 lay system | packs | test | kit    how the code runs (see PACKS.md and USER-MAP.md)
 lay live | ingest                  live traffic (see LIVE.md)
+lay security [dir] [--format text|md|json] [--online on|off] [--fail-on malware|exploited|critical|high]
+                   [--accept-unchecked <package or file>]... [--out <dir>]
 lay mcp                            MCP server for AI tools (see AI.md)
 lay projects [--json] <dir>...     what the last saved scan of each folder says
 lay help | lay --version
@@ -240,6 +244,8 @@ lay help | lay --version
 - An error prints one line.
 - The exit code is 1 for an error, and for `lay check` when an issue at or above `--fail-on` exists. It is 2
   when lay refuses a folder or a kit, when a test cannot run, or when Node is too old.
+- `lay security` exits 2 when there is no answer. With `--fail-on` it exits 1 for a finding, and 2 for an old answer, a
+  service that failed, or anything not checked and not accepted by name.
 
 ## Read only
 
@@ -274,6 +280,24 @@ code unless asked.
 
 `test/no-write.test.ts` runs the commands and endpoints against a fixture repository and compares every file
 before and after. [SAFETY.md](SAFETY.md) is the user's version of these rules.
+
+## Security check
+
+`src/security/` reads lockfiles and nothing else of the project's code. The steps, in order:
+
+1. `installed/` turns each lockfile into packages with a line, their origin and who installed them. A reader never
+   guesses: what it cannot read is an entry in `notChecked`, and so is a package the manifest asks for and the
+   lockfile does not have. "None known" is only true for what was in the question.
+2. `gate.ts` is the last check before a name may leave: a public registry's own rules for names and versions.
+3. `services.ts` asks through `net.ts`: fixed addresses, no redirects, a size limit, one retry, 8 requests at a time.
+4. `check.ts` puts the answers together. A service that fails keeps its earlier answer, marked as such. A list that is
+   empty, or that has entries lay cannot read, counts as a failure. Versions that may
+   fix something are asked about too, in at most three rounds, so that a fix is never a guess.
+5. `match.ts` joins advisories that describe one vulnerability, and finds the lowest version that has none of them.
+6. `report.ts` makes finished sentences. The terminal, JSON, Markdown and the AI tool all print the same `Report`.
+
+Text from an advisory is cleaned when the report is built. Links are made from the number of an advisory, never
+copied from an answer. `test/helpers/security-services.ts` plays the services: no test contacts a server.
 
 ## Analyzer rules
 
@@ -403,37 +427,72 @@ The evidence of a relation is always in the file of its `from` end.
 
 ## Workbench UI (ui/)
 
-Three panes: tree, view and inspector. Dense monospace, dark and light themes, keyboard first. The System view
-takes the whole width, with its own filters and detail panel.
+The page works and looks like VS Code: a title row with menus and search, a bar of icons for the places, a side bar,
+tabs with the path under them, a panel and a status bar. The colours are the values of VS Code's own default themes, in
+`ui/theme/tokens.json`. The page, the desktop app and the tests of contrast all read that one file.
 
-- **Tree**: loaded as you open it (`/api/tree`), with counts of files, symbols and lines. Arrow keys move,
-  open and close; Enter selects.
-- **Map** (`/api/aggregate`): an ELK layered layout, where an expanded node is a container. Edge width grows
+- **Commands**: everything the page can do is in one list (`ui/src/commands.ts`), with a name, a key and when it
+  applies. The menus, the icons and the command list (Ctrl+Shift+P) are made from it.
+- **Places**: System, Code, Problems, Changes and Packs, with Connect AI and the wheel for Settings below them. A place
+  opens the page of it that was used last, and a second click hides the side bar. For System the side bar has the
+  parts as a tree and what the map shows; for Code the pages, the files and what the Code map shows; for Problems what
+  is in the list; for Changes its sections; for Packs the packs.
+- **Panel** (Ctrl+J): Problems by file, the details of what is picked, and live calls.
+- **Lists**: Problems, Changes, Calls and Import cycles are lists with one line per thing (`ui/src/frame/Rows.tsx`): only
+  the rows in view are drawn, a click or an arrow key shows the code under the list, a double click or Enter goes to the
+  Code map, and a right click has the rest. Ctrl+F goes to the filter of Problems, All code and Import cycles.
+- **Settings** (Ctrl+,): one list (`ui/src/settings.ts`), kept in the browser and saved at once. What was changed is
+  marked and can be reset.
+- **Tabs**: one page each. A page opens in the preview tab, with its title in italics, and the next one takes that
+  tab over. A double click, or Enter in the search, keeps it. Tabs are kept while the browser tab is open.
+- **Addresses**: the page, what is picked and what is open are in the part after `#`, so a view can be shared. The
+  addresses of 0.5.1 still open the same pages (`ui/src/hash.ts`).
+- **Less room**: from 1,100 px wide the details of code are beside the page, below that under it, and below 720 px the
+  side bar lies over the page.
+- **In the desktop app** on Windows the title row is the window's title bar. The page asks for a window action by going
+  to `lay:<action>`, from a fixed list (`ui/src/desktop.ts`, `ACTIONS` in `desktop/src-tauri/src/main.rs`).
+- **Without a folder** the desktop app shows the same frame with a Welcome page (`ui/src/start/`). It is a page of its
+  own, bundled with the app (`vite build --mode start`, into `desktop/out/start`), because only that page may call the
+  app's commands. lay's page is served by lay, has another origin and may not. Settings, sizes and the last commands
+  would be lost between the two, so the app keeps them in `page.json` and gives them to each page in its address
+  (`lay:keep`, `?kept=`; read in `ui/public/theme.js`). Only the names in `KEPT` are taken, and never more than fits.
+- **In VS Code** the page is opened with `?host=vscode&theme=dark`. It then has one row at the top and leaves out
+  what VS Code draws itself.
+- **Files**: loaded as you open it (`/api/tree`). Arrow keys move, open and close; Enter selects.
+- **Code map** (`/api/aggregate`): an ELK layered layout, where an expanded node is a container. Edge width grows
   with the logarithm of the weight, and mutual edges are marked. Click selects, double-click expands or
-  collapses, and a click on an edge shows its evidence. There are toggles for relation kinds, externals and
-  tests, and pan, zoom and fit. The expanded set is kept in the URL hash, so a view can be shared and opened
+  collapses, and a click on an edge shows its links with their code. The side bar has the kinds of links, externals and
+  tests, and the map has pan, zoom and fit. The expanded set is kept in the URL hash, so a view can be shared and opened
   again. External packages sit in one synthetic group, `group:externals`.
-- **Broken**: issues grouped by kind or by file, with a severity filter and counts. Each row has `file:line`,
-  the message and the evidence line, and can show the source and select the scope.
-- **Table**: sortable columns (name, kind, file, loc, fan-in, fan-out), with kind and text filters.
-- **Flow**: callees or callers of the selected symbol, with kinds and depth. The tree folds, every edge shows
-  its evidence, and cycles are marked.
-- **Summary**: a summary of the selected node.
-- **Diff**: when there is a base to compare with: added, removed and changed entities, relation and structure
-  changes, and newly broken and fixed issues. The map can lay the diff over itself (added edges green,
-  removed ones red).
-- **Cycles**: the import cycles.
-- **System**: how the code runs and connects, with evidence, issues, connection checks, packs and, when the
-  server has it, live traffic.
-- **Inspector**: kind, id, location, signature, doc, tags, ancestors, children, relations and issues. Every
-  evidence line opens a source excerpt and has an "open in editor" link
-  (`vscode://file/<absPath>:<line>:<col>`).
-- **Search**: `/` or Ctrl+K opens a palette over `/api/search`. The selection is shared by all panes.
-- **Live updates**: the workbench listens on `/api/events`, fetches the current view again and flashes the
-  changed files. The header shows the revision and the live status.
+- **Problems**: the problems in the code and between the parts in one list, by file or by kind. The side bar has the
+  filters: text, severity, kind and only inside what is picked, each with its count. Notes are hidden at first, and the
+  page says how many there are.
+- **All code**: a table that sorts by name, kind, file, lines, used by and uses, with a filter for text and kind and
+  500 rows at a time. In a narrow page it leaves out kind, exported and tags.
+- **Calls**: what the picked symbol calls, or what calls it, with kinds of links and the number of steps. The tree
+  folds, and what is already above in its branch is marked as a loop.
+- **About this**: what is in the picked thing, what others use of it, and what it needs.
+- **Changes**: when there is a base to compare with: newly broken and fixed problems, links between folders, files,
+  functions and types, and links in the code, marked A, M and D as in Git. The map can lay the changes over itself
+  (added edges green, removed ones red).
+- **Import cycles**: files that import each other in a circle, with the import that leads to the next one.
+- **System**: the map of how the code runs and connects. A click picks a part or a link and shows its evidence in the
+  panel; a double click opens it. Ctrl+F finds a part on the map. With live traffic when the server has it. Functions and routes, Fields, Timers and Your map are pages of their own.
+- **Details**: kind, place, lines, signature, doc, what is inside, problems and links. Every line of code under a
+  link opens the code around it and has an "Open in Editor" button
+  (`vscode://file/<absPath>:<line>:<col>`). VS Code's own browser does not follow that link, so there the page asks
+  the server (`/api/open`), which prints a line that the extension reads (`openAsked` in `vscode/src/server.ts`).
+- **Search**: `/` or Ctrl+P searches the parts of the system and the code (`/api/search`) at once, parts first.
+- **Live updates**: the page listens on `/api/events`, fetches what it shows again and flashes the changed files.
+  The parts are read after the code, so they have an event of their own (`parts`). The status bar says how old the
+  scan is and whether the page follows the files. A browser allows six connections to one address for all its tabs
+  together, so a tab that is not in view closes its own (`ui/src/view.ts`) and asks what is new when it is back.
+- **Old parts**: when they cannot be read again, the last ones stay, and each page about them says how old they are
+  and why.
 - **Badges**: nodes in the map and the tree with errors get a red count, and with warnings only an amber one.
-- Keys: `/` search, `1` to `8` tabs, `Esc` close or clear, `[` and `]` back and forward through selections,
-  `f` fits the map.
+- Keys: those of VS Code for what VS Code also does, also in two steps (Ctrl+K Ctrl+S lists them all), and single keys:
+  `/` search, `1` System, `2` Code, `3` Problems, `5` Changes, `Esc` close or clear, `[` and `]` back and forward, `f`
+  fits the map. Inside VS Code the keys with Ctrl are VS Code's, and the page neither uses nor names them.
 
 ## Broken links
 
@@ -505,7 +564,7 @@ does not mark everything red.
 - `lay check` scans fresh and prints issues grouped by file. It is made for agent loops and CI. With
   `--since <git-ref>` it reports only the issues added since that ref.
 - `lay query broken` reads the saved model.
-- The Broken tab, the badges, the inspector and the Diff view of the workbench. The header shows the number
+- The pages Problems and Changes, the badges and the details of the workbench. The status bar shows the number
   of errors, and why typecheck is off when it is.
 
 ## Scale

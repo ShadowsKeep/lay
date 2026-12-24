@@ -21,17 +21,25 @@ export interface MapHost {
   browser(url: string, reuse: string): Promise<void>;
   /** The normal browser. */
   system(url: string): Promise<void>;
+  /** The editor's own colours. */
+  theme(): Theme;
 }
+
+export type Theme = 'dark' | 'light';
+
+/** `vscode.ColorThemeKind`: 1 and 4 (high contrast light) are light. */
+export const themeOf = (kind: number): Theme => (kind === 1 || kind === 4 ? 'light' : 'dark');
 
 export async function openMap(localUrl: string, hash: string, host: MapHost): Promise<void> {
   const base = `${(await host.external(localUrl)).replace(/\/+$/, '')}/`;
-  const url = hash ? `${base}#${hash}` : base;
+  const at = hash && `#${hash}`;
   if ((await host.commands()).includes(BROWSER_COMMAND)) {
     try {
-      return await host.browser(url, `${base}**`);
+      // the page then leaves out what VS Code already draws
+      return await host.browser(`${base}?host=vscode&theme=${host.theme()}${at}`, `${base}**`);
     } catch {
       // the normal browser can still show it
     }
   }
-  await host.system(url);
+  await host.system(base + at);
 }

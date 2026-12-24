@@ -2,7 +2,8 @@
 
 See how your apps and code connect, with a file and line behind every link.
 
-- **Open map** shows lay's map in a tab.
+- **Open map** shows lay's map in a tab, dark or light as VS Code is when it opens. It has the places, the side bar and
+  the panel of lay's own window, without what VS Code already shows.
 - **The lay view** lists what the current file uses, what uses it, and its problems. Click a row to open the line.
 - **Show on map** selects the current file on the map.
 - **Connect Claude** installs lay's Claude Code plugin, after showing you the commands.
@@ -29,5 +30,5 @@ npm ci
 cd vscode
 npm ci --ignore-scripts
 npm run package
-code --install-extension lay-0.5.1.vsix
+code --install-extension lay-0.6.0.vsix
 ```

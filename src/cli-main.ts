@@ -7,6 +7,7 @@
  *   lay watch [dir]     = serve --watch
  *   lay diff <ref>      compare the working tree with a git ref
  *   lay system [dir]    how the code runs and connects (src/system); also packs, test
+ *   lay security [dir]  installed packages with known vulnerabilities, asked online after a yes (src/security)
  *   lay live [dir]      receive runtime traffic and show it in the workbench; also lay ingest (src/live)
  *   lay query <cmd>     dense text (or --json) answers from the saved model
  *
@@ -39,6 +40,7 @@ import type {
   IssueView,
   IssuesResponse,
   ModelDiff,
+  OpenRequest,
   PathResult,
   RelationGroup,
   SearchHit,
@@ -71,10 +73,11 @@ import {
 import { type RunningServer, DEFAULT_HOST, DEFAULT_PORT, isLoopbackBind, startServer } from './server/index.js';
 import { defaultOutDir, loadModel, loadRules, modelPath, saveModel } from './store/index.js';
 import { OutputRefused, assertOutDir, prepareOutDir, resolveOutDir } from './store/outdir.js';
-import { saveSystem } from './system/persist.js';
+import { SECURITY_USAGE } from './security/usage.js';
+import { loadSystem, saveSystem } from './system/persist.js';
 import { type Project, type ProjectOptions, loadProject, scanSystem } from './system/project.js';
 import { CONFIG_FILE } from './system/runtime/config.js';
-import { type ScanScope, scanAge, scanLimits, scanMismatch, scanScopeOf, withScanScope } from './system/scan-scope.js';
+import { type ScanScope, sameFolder, scanAge, scanLimits, scanMismatch, scanScopeOf, withScanScope } from './system/scan-scope.js';
 import { type InputWatcher, SystemSession, watchPackInputs } from './system/session.js';
 import { type SystemScanner, ThreadedScanner } from './system/threaded.js';
 import type { SystemModel } from './system/types.js';
@@ -105,6 +108,10 @@ export interface CliIO {
   openUrl?: (url: string) => void;
   /** The input LAY_EXIT_WITH_PARENT=1 watches in serve / watch. Default: process.stdin. */
   stdin?: Readable;
+  /** Asks the person in the terminal. Undefined when there is none. */
+  ask?: (question: string) => Promise<string | undefined>;
+  /** How `lay security` reaches a server. Default: the global fetch. */
+  fetch?: typeof globalThis.fetch;
 }
 
 /** A user-facing error: printed as one line, exit code 1. */
@@ -210,7 +217,7 @@ usage:
   <dir>/lay.config.json (optional; scan, check, serve, diff, system, packs and test also take
   --config <file>): include / packInclude / exclude / packs / disable, see docs/PACKS.md
   <dir>/lay.rules.json (optional): forbid rules {"rules":[{"name","from","to","kinds"?,"severity"?}]}
-${SYSTEM_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
+${SYSTEM_USAGE}${SECURITY_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
       search <q> [--kinds k,..] [--limit N]    find entities by name / path
       show <x>                                 entity detail with relations and evidence
       deps <x> [--kinds k,..]                  what x depends on (outgoing, with evidence)
@@ -262,6 +269,10 @@ export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<n
       case 'test': {
         const { runSystemCommand } = await import('./system/cli.js');
         return await runSystemCommand(cmd, rest, io);
+      }
+      case 'security': {
+        const { runSecurityCommand } = await import('./security/cli.js');
+        return await runSecurityCommand(rest, io).catch((err: unknown) => failed(io, err, 2));
       }
       case 'live':
       case 'ingest':
@@ -898,6 +909,8 @@ export interface ServeOptions {
   /** Progress and per-update log lines. */
   log: (line: string) => void;
   debounceMs?: number;
+  /** Asks the editor that started lay to open a file. */
+  openFile?: (at: OpenRequest) => void;
   /** Test hook: analyzer module override (structurally what src/analyze/index.ts exports). */
   analyzer?: AnalyzerLike;
   /** Test hook: what runs the System scans (default: a thread of their own, or this one where there is none). */
@@ -979,6 +992,10 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       mismatched = true;
     }
   }
+  // the parts saved with that scan are shown, like the scan itself, until they are read again
+  const partsOnDisk = model && (await loadSystem(o.outDir).catch((err: unknown) => void log(`ignoring unreadable parts (${errorMessage(err)})`)));
+  // an --out that two projects share can hold the code of one and the parts of the other
+  const savedSystem = partsOnDisk && typeof partsOnDisk.root === 'string' && sameFolder(partsOnDisk.root, o.root) ? partsOnDisk : undefined;
 
   let incremental: IncrementalLike | undefined;
   let backgroundInit = false;
@@ -1034,6 +1051,8 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       server.notify({ revision, changedFiles: files, generatedAt: current.generatedAt });
       log(`[${clock()}] r${revision} · system updated: ${changeSummary(files)}`);
     },
+    onSettled: (event) => server.notifyParts(event),
+    ...(savedSystem ? { saved: savedSystem } : {}),
   });
 
   // Live traffic: what `lay live`, `lay ingest` and the capture preload stored under <out>/live, shown in
@@ -1059,6 +1078,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
     getIndex: () => index,
     getDiff: () => diff,
     watching: !!o.watch,
+    ...(o.openFile ? { openFile: o.openFile } : {}),
     log,
   }).catch(async (err: unknown) => {
     await ownLive?.handler.close();
@@ -1418,6 +1438,8 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
     );
   }
 
+  // lay's VS Code extension reads this line and opens the file: `openAsked` in vscode/src/server.ts
+  if (process.env.LAY_HOST === 'vscode') serveOpts.openFile = (at) => io.stdout(`open in the editor: ${JSON.stringify(at)}\n`);
   const parent = process.env.LAY_EXIT_WITH_PARENT === '1' ? watchParent(io.stdin ?? process.stdin) : undefined;
   try {
     const session = await runServe(serveOpts);

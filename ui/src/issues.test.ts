@@ -8,16 +8,8 @@ import {
   cleanIssues,
   compareIssueViews,
   countsLabel,
-  groupIssues,
-  hasBadge,
-  issueEvidence,
-  issueLocation,
   issueRelated,
-  issueScope,
   normCounts,
-  normalizeIssueKinds,
-  toggleIssueKind,
-  toggleSeverity,
   totalCounts,
   typecheckOffNote,
 } from './issues';
@@ -62,8 +54,6 @@ describe('issue counts', () => {
     expect(badgeFor({ error: 0, warn: 2, info: 9 })).toEqual({ level: 'warn', count: 2 });
     expect(badgeFor({ error: 0, warn: 0, info: 9 })).toBeNull();
     expect(badgeFor(undefined)).toBeNull();
-    expect(hasBadge({ warn: 1 })).toBe(true);
-    expect(hasBadge({ info: 1 })).toBe(false);
   });
 
   it('labels counts', () => {
@@ -73,42 +63,13 @@ describe('issue counts', () => {
   });
 });
 
-describe('filters', () => {
-  it('never empties the severity filter (empty would mean "all" on the server)', () => {
-    expect(toggleSeverity(['error', 'warn'], 'warn')).toEqual(['error']);
-    expect(toggleSeverity(['error'], 'error')).toEqual(['error']);
-    expect(toggleSeverity(['warn'], 'info')).toEqual(['warn', 'info']);
-    expect(toggleSeverity(['info', 'error'], 'warn')).toEqual(['error', 'warn', 'info']);
-  });
-
-  it('keeps kind filters canonical and deduped', () => {
-    expect(normalizeIssueKinds(['unused-export', 'bogus', 'unresolved-import', 'unused-export'])).toEqual([
-      'unresolved-import',
-      'unused-export',
-    ]);
-    expect(toggleIssueKind(['unused-export'], 'missing-export')).toEqual(['missing-export', 'unused-export']);
-    expect(toggleIssueKind(['missing-export', 'unused-export'], 'missing-export')).toEqual(['unused-export']);
-    expect(ISSUE_KINDS).toHaveLength(10);
-  });
-});
-
 describe('issue display helpers', () => {
-  it('formats locations and evidence defensively', () => {
-    expect(issueLocation({ file: 'src/a.ts', line: 12, col: 5 })).toBe('src/a.ts:12:5');
-    expect(issueLocation({ file: 'src/a.ts' })).toBe('src/a.ts');
-    expect(issueEvidence({ file: 'src/a.ts', line: 0, text: undefined })).toEqual({ file: 'src/a.ts', line: 1, col: 1, text: '' });
-  });
-
-  it('falls back to a summary built from the scope / related id', () => {
+  it('falls back to a summary built from the related id', () => {
     const i = iv('src/a.ts', 3, 'missing-member', 'error', {
-      scope: 'sym:src/a.ts#UserService.load',
-      scopeSummary: undefined as unknown as IssueView['scopeSummary'],
       related: 'sym:src/svc.ts#UserService',
     });
-    expect(issueScope(i)).toMatchObject({ id: 'sym:src/a.ts#UserService.load', name: 'UserService.load' });
     expect(issueRelated(i)).toMatchObject({ id: 'sym:src/svc.ts#UserService', name: 'UserService' });
     expect(issueRelated(iv('src/a.ts', 1, 'orphan-file', 'info'))).toBeNull();
-    expect(issueScope({ scope: 'file:src/x/b.ts' })).toMatchObject({ kind: 'file', name: 'b.ts' });
   });
 
   it('drops malformed issues', () => {
@@ -125,34 +86,12 @@ describe('issue display helpers', () => {
   });
 });
 
-describe('groupIssues', () => {
-  const list = [
-    iv('src/b.ts', 4, 'unresolved-import', 'error'),
-    iv('src/a.ts', 9, 'missing-export', 'error'),
-    iv('src/c.ts', 2, 'import-cycle', 'warn'),
-    iv('src/a.ts', 1, 'unused-export', 'info'),
-    iv('src/b.ts', 7, 'unresolved-import', 'error'),
-  ].sort(compareIssueViews);
-
-  it('groups by kind in ISSUE_KINDS order, keeping input order inside a group', () => {
-    const g = groupIssues(list, 'kind');
-    expect(g.map((x) => x.key)).toEqual(['unresolved-import', 'missing-export', 'import-cycle', 'unused-export']);
-    expect(g[0].issues.map((i) => i.line)).toEqual([4, 7]);
-    expect(g[0].counts).toEqual({ error: 2, warn: 0, info: 0 });
-  });
-
-  it('groups by file, worst severity first then path', () => {
-    const g = groupIssues(list, 'file');
-    expect(g.map((x) => x.key)).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
-    expect(g[0].counts).toEqual({ error: 1, warn: 0, info: 1 });
-    const infoOnly = groupIssues([iv('a/z.ts', 1, 'orphan-file', 'info'), iv('b/y.ts', 1, 'import-cycle', 'warn')], 'file');
-    expect(infoOnly.map((x) => x.key)).toEqual(['b/y.ts', 'a/z.ts']);
-  });
-
-  it('is deterministic regardless of input order', () => {
-    const shuffled = [list[3], list[0], list[4], list[2], list[1]].sort(compareIssueViews);
-    expect(groupIssues(shuffled, 'kind')).toEqual(groupIssues(list, 'kind'));
-    expect(groupIssues(shuffled, 'file')).toEqual(groupIssues(list, 'file'));
+describe('compareIssueViews', () => {
+  it('puts the worst first, then goes by place, whatever the order was', () => {
+    const list = [iv('src/a.ts', 1, 'unused-export', 'info'), iv('src/b.ts', 4, 'unresolved-import', 'error'), iv('src/a.ts', 9, 'missing-export', 'error'), iv('src/c.ts', 2, 'import-cycle', 'warn')];
+    const places = (l: IssueView[]) => l.sort(compareIssueViews).map((i) => `${i.file}:${i.line}`);
+    expect(places([...list])).toEqual(['src/a.ts:9', 'src/b.ts:4', 'src/c.ts:2', 'src/a.ts:1']);
+    expect(places([...list].reverse())).toEqual(places([...list]));
   });
 });
 

@@ -118,7 +118,7 @@ lay kit add php                  # --dry-run to read it first, --replace to take
 lay kit trust php/php --sha256 <hex>
 ```
 
-The desktop app lists them on its **Packs** page. A library pack is a kit like any other: its code is off
+The desktop app lists them in its side bar at **Packs**, when no folder is open. A library pack is a kit like any other: its code is off
 until you allow it.
 
 | Pack | Reads |

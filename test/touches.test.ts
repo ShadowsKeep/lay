@@ -145,7 +145,7 @@ describe('SystemSession.peek', () => {
     expect(session.peek()).toEqual({ model: fake, state: 'ready' });
     next = 'fail';
     await session.refresh(model);
-    expect(session.peek()).toEqual({ model: fake, state: 'failed' });
+    expect(session.peek()).toEqual({ model: fake, state: 'failed', failed: 'boom' });
     next = 'hang';
     void session.refresh(model);
     expect(session.peek()).toEqual({ model: fake, state: 'pending' }); // queued

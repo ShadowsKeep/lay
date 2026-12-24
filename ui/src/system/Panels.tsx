@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import type { PackRunInfo, SystemModel } from '../../../src/system/types';
 import { EditorLink } from './bits';
 import { formatReport, mapCounts, type CheckItem, type CheckReport } from './checks';
+import { Turn } from '../frame/icons';
 
 export function PackList({ packs, root }: { packs: readonly PackRunInfo[]; root: string }) {
   const rank = (p: PackRunInfo) => (p.error ? 0 : p.applied ? 1 : 2);
@@ -24,7 +25,7 @@ export function PackList({ packs, root }: { packs: readonly PackRunInfo[]; root:
           {p.reason ? <div class="sv-pack-reason">{p.reason}</div> : null}
           {p.applied ? (
             <div class="sv-dim">
-              {p.nodes} nodes · {p.links} links · {p.issues} issues{p.ms !== undefined ? ` · ${p.ms} ms` : ''}
+              {p.nodes} parts, {p.links} links, {p.issues} problems{p.ms !== undefined ? `, ${p.ms} ms` : ''}
             </div>
           ) : null}
           {p.origin ? (
@@ -114,7 +115,7 @@ export function ChecksPanel({
       {report.isolated.length ? (
         <>
           <button class="sv-more" onClick={() => setShowIsolated(!showIsolated)}>
-            {showIsolated ? '▾' : '▸'} {report.isolated.length} isolated node(s) without runtime connections
+            <Turn open={showIsolated} /> {report.isolated.length} isolated node(s) without runtime connections
           </button>
           {showIsolated ? report.isolated.map(row) : null}
         </>

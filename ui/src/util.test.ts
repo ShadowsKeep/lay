@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { qs } from './api';
 import {
-  countSymbols,
   dominantKind,
   edgeStrokeWidth,
   fmtCompact,
   fmtNum,
   idTouchesFiles,
-  joinRoot,
-  kindGlyph,
   kindsSummary,
   parseRelationId,
   relationLabel,
@@ -17,12 +14,10 @@ import {
 
 describe('vscodeLink', () => {
   it('encodes a Windows root with spaces', () => {
-    const abs = joinRoot('C:\\Users\\Some One\\Dev\\app', 'src/api/users.ts');
-    expect(abs).toBe('C:/Users/Some One/Dev/app/src/api/users.ts');
-    expect(vscodeLink(abs, 12, 5)).toBe('vscode://file/C:/Users/Some%20One/Dev/app/src/api/users.ts:12:5');
+    expect(vscodeLink('C:/Users/Some One/Dev/app/src/api/users.ts', 12, 5)).toBe('vscode://file/C:/Users/Some%20One/Dev/app/src/api/users.ts:12:5');
   });
   it('does not double the slash for POSIX roots', () => {
-    expect(vscodeLink(joinRoot('/home/me/app/', 'a.ts'), 3)).toBe('vscode://file/home/me/app/a.ts:3');
+    expect(vscodeLink('/home/me/app/a.ts', 3)).toBe('vscode://file/home/me/app/a.ts:3');
   });
   it('escapes # and ? which encodeURI leaves alone', () => {
     expect(vscodeLink('C:/x/we#ird?.ts', 1, 1)).toBe('vscode://file/C:/x/we%23ird%3F.ts:1:1');
@@ -87,16 +82,9 @@ describe('formatting and tables', () => {
     expect(fmtCompact(1234)).toBe('1.2k');
     expect(fmtCompact(34567)).toBe('35k');
   });
-  it('maps glyphs and labels', () => {
-    expect(kindGlyph('component')).toBe('cmp');
-    expect(kindGlyph('chunk')).toBe('dir');
-    expect(kindGlyph('external')).toBe('ext');
+  it('says what a link is from either end', () => {
     expect(relationLabel('calls', 'in')).toBe('called by');
     expect(relationLabel('imports', 'out')).toBe('imports');
-  });
-  it('sums symbol kinds from meta counts', () => {
-    expect(countSymbols({ file: 10, function: 3, component: 2, method: 1, external: 4 })).toBe(6);
-    expect(countSymbols(undefined)).toBe(0);
   });
   it('picks the dominant kind deterministically', () => {
     expect(dominantKind({ calls: 2, imports: 2, renders: 1 })).toBe('imports');

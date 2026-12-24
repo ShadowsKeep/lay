@@ -63,39 +63,8 @@ export const SYMBOL_KINDS: readonly SymbolKind[] = [
 ];
 export const ENTITY_KINDS: readonly EntityKind[] = [...STRUCTURE_KINDS, ...SYMBOL_KINDS, 'external'];
 
-export const KIND_GLYPH: Record<EntityKind, string> = {
-  project: 'prj',
-  package: 'pkg',
-  chunk: 'dir',
-  file: 'file',
-  component: 'cmp',
-  hook: 'hk',
-  function: 'fn',
-  class: 'cls',
-  method: 'mth',
-  interface: 'if',
-  type: 'ty',
-  enum: 'en',
-  variable: 'var',
-  external: 'ext',
-};
-
-export function kindGlyph(kind: string): string {
-  return (KIND_GLYPH as Record<string, string>)[kind] ?? kind.slice(0, 4);
-}
-
-export function isSymbolKind(kind: string): boolean {
-  return (SYMBOL_KINDS as readonly string[]).includes(kind);
-}
-
 export function isStructureKind(kind: string): boolean {
   return (STRUCTURE_KINDS as readonly string[]).includes(kind);
-}
-
-/** 'structure' | 'symbol' | 'external' family, used for badge styling. */
-export function kindFamily(kind: string): 'structure' | 'symbol' | 'external' {
-  if (kind === 'external') return 'external';
-  return isStructureKind(kind) ? 'structure' : 'symbol';
 }
 
 export const RELATION_LABEL_OUT: Record<RelationKind, string> = {
@@ -127,14 +96,6 @@ export function isRelationKind(s: string): s is RelationKind {
   return (RELATION_KINDS as readonly string[]).includes(s);
 }
 
-/** Sum of symbol-kind counts in a counts record (meta.counts has no aggregate "symbols" key). */
-export function countSymbols(counts: Partial<Record<string, number>> | undefined): number {
-  if (!counts) return 0;
-  let n = 0;
-  for (const k of SYMBOL_KINDS) n += counts[k] ?? 0;
-  return n;
-}
-
 /** 12345 -> "12,345" (locale-independent). */
 export function fmtNum(n: number | undefined | null): string {
   if (n === undefined || n === null || !Number.isFinite(n)) return '–';
@@ -152,14 +113,6 @@ export function fmtCompact(n: number | undefined | null): string {
   if (a < 10000) return `${(n / 1000).toFixed(1)}k`;
   if (a < 1e6) return `${Math.round(n / 1000)}k`;
   return `${(n / 1e6).toFixed(1)}M`;
-}
-
-/** Join the model root and a relative POSIX file path into an absolute forward-slash path. */
-export function joinRoot(root: string, file: string): string {
-  const r = root.replace(/\\/g, '/').replace(/\/+$/, '');
-  const f = file.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!r) return f;
-  return `${r}/${f}`;
 }
 
 /**

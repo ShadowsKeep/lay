@@ -4,14 +4,14 @@
 // The page never names a file to read or write: those are chosen in native dialogs here. Allowing a kit's
 // code, replacing a kit and removing one are confirmed in a native dialog too.
 
-use crate::{file_dialog, find_node, plain, read_recent, recent_file, same_folder, Project, Shared};
+use crate::{as_before, file_dialog, find_node, plain, read_recent, recent_file, same_folder, switch_to, tell, Project};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 /// A kit larger than this is not read at all.
@@ -130,7 +130,9 @@ pub fn forget(app: AppHandle, folder: String) -> Result<(), String> {
     list.retain(|project| !same_folder(&project.folder, &folder));
     let file = recent_file(&app).ok_or("The list could not be saved.")?;
     let text = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
-    fs::write(file, text).map_err(|e| format!("The list could not be saved: {e}"))
+    fs::write(file, text).map_err(|e| format!("The list could not be saved: {e}"))?;
+    tell(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -339,13 +341,12 @@ pub async fn save_skill(app: AppHandle) -> Result<Option<String>, String> {
     Ok(Some(plain(&out)))
 }
 
-/// A folder dropped on the start page is offered for scanning.
+/// A folder dropped on the window is opened, in place of the one that shows.
 pub fn dropped(app: &AppHandle, paths: &[PathBuf]) {
-    if app.state::<Shared>().lock().port.is_some() {
-        return; // lay's own page is showing
-    }
     if let Some(folder) = paths.iter().find(|path| path.is_dir()) {
-        let _ = app.emit("lay://dropped-folder", plain(folder));
+        let project = as_before(&read_recent(app), plain(folder));
+        let app = app.clone();
+        std::thread::spawn(move || switch_to(&app, project, false));
     }
 }
 

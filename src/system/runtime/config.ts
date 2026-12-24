@@ -10,12 +10,20 @@ import { absPosix, isRecord, parseJsonLenient, readTextFile } from './util.js';
 
 export const CONFIG_FILE = 'lay.config.json';
 
+/** A package, a scope or a vendor, with "*" for any part of it. */
+const PACKAGE_PATTERN = /^@?[\w.~*!'()-]+(?:\/[\w.~*!'()-]*)?$/;
+
 export interface LoadedConfig {
   config: LayConfig;
   /** Absolute POSIX path of the file read, when one was. */
   file?: string;
   /** Human-readable problems (a missing default config file is not a problem). */
   warnings: string[];
+  /**
+   * Set when lay cannot know what "security" in this file says. `lay security` then sends nothing: the names
+   * that must not go out may be the ones it cannot read.
+   */
+  broken?: string;
 }
 
 function stringArray(v: unknown): string[] | undefined {
@@ -35,7 +43,7 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
   const warnings: string[] = [];
   const fail = (message: string): LoadedConfig => {
     if (explicit) throw new Error(message);
-    return { config: {}, warnings: [message] };
+    return { config: {}, warnings: [message], broken: message };
   };
   if (!fs.existsSync(file)) {
     if (explicit) throw new Error(`config file not found: ${configPath}`);
@@ -78,7 +86,28 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
       config.packOptions = po;
     } else warnings.push(`${label}: ignoring "packOptions" (expected an object)`);
   }
-  return { config, file: absPosix(file), warnings };
+  let broken: string | undefined;
+  const misplaced = Object.keys(raw).find((key) => key !== 'security' && /^(?:security|never[-_]?send)$/i.test(key));
+  if (misplaced !== undefined) {
+    broken = /^s/i.test(misplaced) ? `${label}: write "${misplaced}" as "security"` : `${label}: "neverSend" belongs inside "security"`;
+    warnings.push(broken);
+  } else if (raw.security !== undefined) {
+    const { neverSend, ...unknown } = isRecord(raw.security) ? raw.security : { security: raw.security };
+    const isList = Array.isArray(neverSend) && neverSend.every((x) => typeof x === 'string' && x.trim() !== '');
+    // a name that is misspelled or left out here would be sent
+    if (Object.keys(unknown).length > 0 || (neverSend !== undefined && !isList)) {
+      broken = `${label}: "security" can only have "neverSend", a list of package names`;
+      warnings.push(broken);
+    } else if (isList) {
+      const strange = (neverSend as string[]).find((name) => !PACKAGE_PATTERN.test(name.trim()));
+      // "npm:@acme/ui" and "@acme/ui@1.0.0" would match nothing, and the name would be sent
+      if (strange !== undefined) {
+        broken = `${label}: "neverSend" has ${JSON.stringify(strange)}, which is not the name of a package. Write it like "@acme/ui", "@acme/*" or "acme/*"`;
+        warnings.push(broken);
+      } else config.security = { neverSend: neverSend as string[] };
+    }
+  }
+  return { config, file: absPosix(file), warnings, ...(broken !== undefined && { broken }) };
 }
 
 /** The config of a scan root (or of an explicit config file). See loadConfigDetailed. */

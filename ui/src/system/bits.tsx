@@ -1,8 +1,11 @@
 /** Small presentational pieces shared by the System view's panels. */
 import { useEffect, useState } from 'preact/hooks';
 import type { Evidence, SystemModel } from '../../../src/system/types';
+import { editorClick } from '../editor';
 import { editorHref, systemApi, type SourceLines } from './api';
 import { linkStyleOf, nodeStyleOf, type Severity } from './graph';
+import { Icon, Turn, type IconName } from '../frame/icons';
+import { knownPart } from '../search';
 
 /** Pack colours are arbitrary CSS colours: mix them towards the theme foreground so they stay legible. */
 export function tint(color: string | undefined): string | undefined {
@@ -10,11 +13,19 @@ export function tint(color: string | undefined): string | undefined {
   return color.startsWith('var(') ? color : `color-mix(in srgb, ${color} 78%, var(--fg, #c9cfd6))`;
 }
 
+/** The sign of a kind of part: lay's own icon, or the letters a pack gave it. */
 export function GlyphTag({ styles, kind }: { styles: SystemModel['styles']; kind: string }) {
   const s = nodeStyleOf(styles, kind);
-  const c = tint(s.color);
+  const title = s.description ? `${s.label}: ${s.description}` : s.label;
+  const icon = knownPart(kind);
+  if (icon)
+    return (
+      <span class={`kind-icon ic-${icon}`} title={title}>
+        <Icon name={icon} />
+      </span>
+    );
   return (
-    <span class="sv-glyph" style={c ? { color: c, borderColor: c } : undefined} title={s.description ? `${s.label}: ${s.description}` : s.label}>
+    <span class="sv-glyph" style={s.color ? { color: tint(s.color) } : undefined} title={title}>
       {s.glyph}
     </span>
   );
@@ -23,19 +34,18 @@ export function GlyphTag({ styles, kind }: { styles: SystemModel['styles']; kind
 export function LinkKindTag({ styles, kind }: { styles: SystemModel['styles']; kind: string }) {
   const s = linkStyleOf(styles, kind);
   return (
-    <span class="sv-lk" style={{ color: tint(s.color) }} title={s.description ? `${kind}: ${s.description}` : kind}>
-      <span class="sv-lk-sw" />
+    <span class="sv-lk" title={s.description ? `${kind}: ${s.description}` : kind}>
       {s.label}
     </span>
   );
 }
 
-const SEV_GLYPH: Record<Severity, string> = { error: '✗', warn: '!', info: 'i' };
+const SEVERITY: Record<Severity, IconName> = { error: 'error', warn: 'warn', info: 'note' };
 
 export function SevGlyph({ severity }: { severity: Severity }) {
   return (
-    <span class={`sv-sev sv-sev-${severity}`} title={severity}>
-      {SEV_GLYPH[severity] ?? '·'}
+    <span class={`sv-sev tone-${severity}`} title={severity}>
+      <Icon name={SEVERITY[severity] ?? 'note'} />
     </span>
   );
 }
@@ -44,8 +54,8 @@ export function EditorLink({ root, file, line, col }: { root: string; file: stri
   const href = editorHref(root, file, line, col);
   if (!href) return null;
   return (
-    <a class="sv-ed" href={href} title={`open in editor\n${file}${line ? `:${line}` : ''}`} onClick={(e) => e.stopPropagation()}>
-      ↗
+    <a class="sv-ed" href={href} title={`open in editor\n${file}${line ? `:${line}` : ''}`} onClick={(e) => editorClick(e, { file, line, col })}>
+      <Icon name="open" />
     </a>
   );
 }
@@ -105,7 +115,7 @@ export function EvidenceRow({ root, ev }: { root: string; ev: Evidence }) {
           setOpen(!open);
         }}
       >
-        <span class="sv-caret">{open ? '▾' : '▸'}</span>
+        <Turn open={open} />
         <span class="sv-loc">
           <bdi>
             {ev.file}

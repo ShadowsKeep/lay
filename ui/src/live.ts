@@ -1,28 +1,61 @@
 /**
- * Live model updates: meta loading + EventSource('/api/events') listening to event "model".
- * On update: remember the revision, flash the changed files, bump dataRev so every pane refetches.
+ * Live updates: meta loading + EventSource('/api/events').
+ * "model": the code was read again. Remember the revision, flash the changed files, bump dataRev so every pane refetches.
+ * "parts": a scan of the parts has ended. Only when it found something else are they asked for again.
+ * The connection is only there while the browser tab is in view: see view.ts.
  */
-import type { ModelEvent } from '../../src/model/api';
+import type { MetaResponse, ModelEvent, PartsEvent } from '../../src/model/api';
 import { EVENTS_URL, api } from './api';
-import { bumpData, flashFiles, store } from './state';
+import { bumpData, flashFiles, metaArrived, store } from './state';
+import { systemData } from './system/data';
 import { errorMessage } from './util';
+import { whileInView } from './view';
 
 let metaSeq = 0;
+let newest: Promise<void> = Promise.resolve();
 
-export async function loadMeta(): Promise<void> {
-  const seq = ++metaSeq;
+/** Ends when the newest question asked so far has its answer. */
+export function loadMeta(): Promise<void> {
+  return (newest = askMeta(++metaSeq));
+}
+
+async function askMeta(seq: number): Promise<void> {
   try {
     const meta = await api.meta();
-    if (seq !== metaSeq) return;
-    store.set((s) => ({
-      meta,
-      metaError: null,
-      serverRevision: Math.max(s.serverRevision, typeof meta.revision === 'number' ? meta.revision : 0),
-    }));
+    if (seq !== metaSeq) return newest;
+    metaArrived(meta);
+    store.set((s) => ({ serverRevision: Math.max(s.serverRevision, typeof meta.revision === 'number' ? meta.revision : 0) }));
   } catch (e) {
-    if (seq !== metaSeq) return;
+    if (seq !== metaSeq) return newest;
     store.set({ metaError: errorMessage(e) });
   }
+}
+
+export const QUIET_MS = 400;
+
+/** Asks for the parts after the first page is there, so that their map and the search need not wait for them. */
+export function askPartsSoon(): void {
+  void newest.then(() => setTimeout(() => store.state.meta?.parts?.parts && systemData.need(), QUIET_MS));
+}
+
+const codeOf = (m: MetaResponse): string => JSON.stringify([m.revision, m.generatedAt, m.refreshing]);
+const partsOf = (m: MetaResponse): string => JSON.stringify(m.parts);
+
+/** Events may have been missed, but the server was there all the time: asks again for what the meta says is new. */
+async function catchUp(): Promise<void> {
+  const before = store.state.meta;
+  await loadMeta();
+  const now = store.state.meta;
+  if (!now || now === before) return;
+  if (!before || codeOf(before) !== codeOf(now)) bumpData();
+  if (!before || partsOf(before) !== partsOf(now)) systemData.refresh();
+}
+
+/** Everything again: the server was gone, and nobody knows what it did meanwhile. */
+function askAll(): void {
+  void loadMeta();
+  bumpData();
+  systemData.refresh();
 }
 
 function parseEvent(data: string): ModelEvent | null {
@@ -41,9 +74,16 @@ function parseEvent(data: string): ModelEvent | null {
 
 /** Start the live connection. Returns a stop function. */
 export function startLive(): () => void {
+  let everOpened = false;
+  return whileInView(() => connection(everOpened, () => (everOpened = true)));
+}
+
+/** One connection, with its retries. `again`: there was one before, which was closed when the tab was hidden. */
+function connection(again: boolean, opened: () => void): () => void {
   let es: EventSource | null = null;
   let stopped = false;
-  let everOpened = false;
+  /** Open since it was started, or refused. */
+  let tried = false;
   let retryMs = 1000;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -57,35 +97,51 @@ export function startLive(): () => void {
     bumpData();
   };
 
+  const onParts = (ev: MessageEvent) => {
+    void loadMeta();
+    try {
+      if ((JSON.parse(String(ev.data)) as PartsEvent).changed) systemData.refresh();
+    } catch {
+      /* not one of ours: the meta says enough */
+    }
+  };
+
   const connect = () => {
     if (stopped) return;
     if (typeof EventSource === 'undefined') {
       store.set({ live: 'offline' });
       return;
     }
-    store.set({ live: everOpened ? 'reconnecting' : 'connecting' });
+    store.set({ live: tried ? 'reconnecting' : 'connecting' });
     let source: EventSource;
     try {
       source = new EventSource(EVENTS_URL);
     } catch {
+      tried = true;
       store.set({ live: 'offline' });
       scheduleRetry();
       return;
     }
     es = source;
     source.addEventListener('model', onModel as EventListener);
+    source.addEventListener('parts', onParts as EventListener);
     source.onopen = () => {
       retryMs = 1000;
       store.set({ live: 'live' });
-      if (everOpened) {
-        // We may have missed events while disconnected: refresh everything.
-        void loadMeta();
-        bumpData();
-      }
-      everOpened = true;
+      if (tried) askAll();
+      else if (again) void catchUp();
+      // the first time: a scan that was running may have ended between the first answer and now
+      else
+        void newest.then(() => {
+          const { meta } = store.state;
+          if (!meta || meta.refreshing || meta.parts?.state === 'pending') void catchUp();
+        });
+      tried = true;
+      opened();
     };
     source.onerror = () => {
       if (stopped) return;
+      tried = true;
       if (source.readyState === EventSource.CLOSED) {
         // The browser gave up (non-200 / wrong content type): reconnect ourselves.
         source.close();

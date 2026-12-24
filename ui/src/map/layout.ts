@@ -2,9 +2,10 @@
  * Map layout: AggregateGraph -> ELK JSON graph (hierarchical, expanded nodes are containers)
  * -> positioned nodes/edges in absolute (root) coordinates. Pure: no DOM, no ELK instance.
  */
+import { textWidth } from '../measure';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import type { AggregateEdge, AggregateGraph, AggregateNode } from '../../../src/model/api';
-import { fmtCompact, isStructureKind, kindGlyph, truncate } from '../util';
+import { fmtCompact, isStructureKind, truncate } from '../util';
 
 export interface Point {
   x: number;
@@ -66,41 +67,31 @@ export interface MapLayout {
 
 // ------------------------------------------------------------------ sizing
 
-export const CHAR_W = 7.05; // monospace advance at 12px
-export const LEAF_H = 36;
-export const HEADER_H = 24;
-export const MAX_NAME = 34;
-const PAD_X = 10;
+export const LEAF_H = 28;
+export const HEADER_H = 28;
+export const MAX_NAME = 40;
+/** Where the name starts, after the icon. */
+export const NAME_X = 30;
+const SMALL = 12;
 
 export function displayName(n: AggregateNode): string {
   return truncate(n.name || n.id, MAX_NAME);
 }
 
-/** Second label line: counts. */
-export function subLabel(n: AggregateNode): string {
-  if (n.kind === 'external') return 'external';
-  if (n.kind === 'file') return `${fmtCompact(n.symbols)} sym · ${fmtCompact(n.loc)} loc`;
-  if (isStructureKind(n.kind)) return `${fmtCompact(n.files)} files · ${fmtCompact(n.symbols)} sym`;
-  return `${fmtCompact(n.loc)} loc${n.symbols ? ` · ${fmtCompact(n.symbols)} sym` : ''}`;
-}
-
-/** Container header counts (shorter). */
+/** How much is in an opened box, beside its name. */
 export function headerCounts(n: AggregateNode): string {
-  if (n.kind === 'file') return `${fmtCompact(n.symbols)}s ${fmtCompact(n.loc)}l`;
-  if (isStructureKind(n.kind)) return `${fmtCompact(n.files)}f ${fmtCompact(n.symbols)}s`;
-  return `${fmtCompact(n.symbols)}s`;
+  if (n.kind === 'external') return '';
+  if (isStructureKind(n.kind)) return `${fmtCompact(n.files)} ${n.files === 1 ? 'file' : 'files'}`;
+  return n.symbols ? `${fmtCompact(n.symbols)} inside` : '';
 }
 
+/** One line: the icon, the name, and an arrow when there is more in it. */
 export function leafSize(n: AggregateNode): { w: number; h: number } {
-  const title = kindGlyph(n.kind).length + 1 + displayName(n).length;
-  const chars = Math.max(title, subLabel(n).length);
-  const w = Math.ceil(chars * CHAR_W + PAD_X * 2 + (n.expandable ? 12 : 0));
-  return { w: Math.max(80, Math.min(300, w)), h: LEAF_H };
+  return { w: Math.ceil(NAME_X + textWidth(displayName(n)) + (n.expandable ? 26 : 10)), h: LEAF_H };
 }
 
 export function headerWidth(n: AggregateNode): number {
-  const chars = kindGlyph(n.kind).length + 1 + displayName(n).length + 2 + headerCounts(n).length;
-  return Math.max(100, Math.ceil(chars * CHAR_W + PAD_X * 2 + 14));
+  return Math.ceil(NAME_X + textWidth(displayName(n)) + 10 + textWidth(headerCounts(n), SMALL) + 30);
 }
 
 // ------------------------------------------------------------------ ELK graph

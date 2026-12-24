@@ -51,13 +51,15 @@ const folder = (p: string): string => {
   }
 };
 
+export const sameFolder = (a: string, b: string): boolean => folder(a) === folder(b);
+
 /**
  * Why a saved scan is not the one asked for, or undefined when it is. A scan with no record (saved by an
  * earlier lay) is taken to cover the whole project.
  */
 export function scanMismatch(model: Model, root: string, wanted: ScanScope): string | undefined {
   const recorded = recordedScope(model);
-  if (recorded && folder(model.root) !== folder(root)) return 'the saved scan is of another folder';
+  if (recorded && !sameFolder(model.root, root)) return 'the saved scan is of another folder';
   const had = recorded ?? scanScopeOf({});
   const value = (s: ScanScope, key: 'include' | 'exclude' | 'tsconfig' | 'ignorePackages') => (key === 'ignorePackages' ? (s.ignorePackages ?? []) : s[key]);
   const differing = (['include', 'exclude', 'tsconfig', 'ignorePackages'] as const).filter((key) => JSON.stringify(value(had, key)) !== JSON.stringify(value(wanted, key)));

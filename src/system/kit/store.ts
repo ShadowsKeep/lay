@@ -12,7 +12,7 @@ import { type Dirent, lstatSync, readdirSync, readFileSync, promises as fsp } fr
 import * as path from 'node:path';
 import { compareStrings } from '../../model/types.js';
 import { assertPlainFile, ensureDir, gitRepoAround, isHomeWorkTree, realPath } from '../../store/outdir.js';
-import { renameWithRetry } from '../persist.js';
+import { renameWithRetry, writeFileAtomic } from '../persist.js';
 import { isRecord } from '../runtime/util.js';
 import { type Kit, KitError, MAX_KIT_BYTES, assertName, parseKit, sha256 } from './format.js';
 
@@ -133,18 +133,6 @@ export function assertStore(dir: string): void {
   const repo = gitRepoAround(real);
   if (repo && !isHomeWorkTree(repo)) {
     throw new KitError('refused', `the pack store ${real} is inside the git repository ${repo}, and lay does not write into repositories; set LAY_HOME to a folder outside it`);
-  }
-}
-
-export async function writeFileAtomic(file: string, data: string): Promise<void> {
-  assertPlainFile(file);
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await fsp.writeFile(tmp, data, { encoding: 'utf8', flag: 'wx' });
-    await renameWithRetry(tmp, file);
-  } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => undefined);
-    throw err;
   }
 }
 

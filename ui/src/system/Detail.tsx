@@ -18,6 +18,7 @@ import {
   type SysIndex,
   type ViewEdge,
 } from './graph';
+import { Turn } from '../frame/icons';
 
 export interface DetailActions {
   /** Select a node and bring it into view. */
@@ -62,7 +63,7 @@ function LinkChips({ link }: { link: SystemLink }) {
   const status = linkStatus(link);
   return (
     <>
-      {link.confidence === 'inferred' ? <span class="sv-chip sv-chip-inferred">inferred</span> : null}
+      {link.confidence === 'inferred' ? <span class="sv-chip sv-chip-inferred">worked out</span> : null}
       {isIntended(link) ? <span class="sv-chip">map</span> : null}
       {status === 'missing' ? <span class="sv-chip sv-chip-missing">✗ missing</span> : null}
       {status === 'confirmed' ? <span class="sv-chip sv-chip-ok">✓ confirmed</span> : null}
@@ -93,7 +94,7 @@ export function Section({ title, count, open = true, children }: { title: string
   return (
     <section class="sv-sec">
       <button class="sv-sec-h" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-        <span class="sv-caret">{isOpen ? '▾' : '▸'}</span>
+        <Turn open={isOpen} />
         <span>{title}</span>
         {count !== undefined ? <span class="sv-count">{count}</span> : null}
       </button>
@@ -216,17 +217,17 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
           )}
           {node.entity && actions.openCode ? (
             <button class="btn btn-xs" title={node.entity} onClick={() => actions.openCode!(node.entity!)}>
-              open code
+              Go to Code
             </button>
           ) : null}
           {(node.kind === 'function' || node.kind === 'endpoint') && actions.openFunction ? (
             <button class="btn btn-xs" title="what it changes, who feels it, what it sends out" onClick={() => actions.openFunction!(node.id)}>
-              ripple page
+              Open Its Page
             </button>
           ) : null}
           {node.kind === 'object' && actions.openFields ? (
             <button class="btn btn-xs" title="who writes, reads and is woken by each field" onClick={() => actions.openFields!(node.id)}>
-              fields of this object
+              Open Its Fields
             </button>
           ) : null}
         </div>
@@ -235,7 +236,7 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
       <Attrs attrs={node.attrs} />
 
       {issues.length ? (
-        <Section title="issues" count={issues.length}>
+        <Section title="Problems" count={issues.length}>
           {issues.map((i) => (
             <div class="sv-issue" key={i.id}>
               <div class="sv-issue-h">
@@ -249,11 +250,11 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
         </Section>
       ) : null}
 
-      <LinkSection key={`out-${id}`} ctx={ctx} title="outgoing" items={outgoing} dir="out" />
-      <LinkSection key={`in-${id}`} ctx={ctx} title="incoming" items={incoming} dir="in" />
+      <LinkSection key={`out-${id}`} ctx={ctx} title="Outgoing" items={outgoing} dir="out" />
+      <LinkSection key={`in-${id}`} ctx={ctx} title="Incoming" items={incoming} dir="in" />
 
       {via.length ? (
-        <Section key={`via-${id}`} title="through children" count={via.length} open={!(outgoing.length || incoming.length)}>
+        <Section key={`via-${id}`} title="Through children" count={via.length} open={!(outgoing.length || incoming.length)}>
           {viaShown.map((v) => (
             <LinkRow
               key={v.link.id}
@@ -278,7 +279,7 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
       ) : null}
 
       {children.length ? (
-        <Section key={`kids-${id}`} title="contains" count={children.length} open={children.length <= 30}>
+        <Section key={`kids-${id}`} title="Contains" count={children.length} open={children.length <= 30}>
           {children.map((c) => (
             <div key={c.id}>
               <NodeRef ctx={ctx} node={c} />
@@ -299,7 +300,7 @@ export function LinkDetailPanel({ model, index, id, actions, onBack }: Ctx & { i
       <header class="sv-dh">
         {onBack ? (
           <button class="sv-crumb" onClick={onBack}>
-            ← back
+            Back
           </button>
         ) : null}
         <div class="sv-title">
@@ -318,11 +319,11 @@ export function LinkDetailPanel({ model, index, id, actions, onBack }: Ctx & { i
         <code class="sv-id">{link.id}</code>
       </header>
       <Attrs attrs={link.attrs} />
-      <Section title="evidence" count={link.evidence.length}>
+      <Section title="Places in the code" count={link.evidence.length}>
         {link.evidence.map((ev, i) => (
           <EvidenceRow key={`${link.id}:${ev.file}:${ev.line}:${ev.col}:${i}`} root={model.root} ev={ev} />
         ))}
-        {!link.evidence.length ? <div class="sv-none">no evidence recorded</div> : null}
+        {!link.evidence.length ? <div class="sv-none">No place in the code is known.</div> : null}
       </Section>
     </div>
   );
@@ -378,11 +379,11 @@ export function Overview({ model }: { model: SystemModel }) {
           <span class="sv-title-name">{model.rootName || 'system'}</span>
         </div>
         <div class="sv-sub">
-          {model.nodes.length} nodes · {model.links.length} links{inferred ? ` (${inferred} inferred)` : ''}
+          {model.nodes.length} parts, {model.links.length} links{inferred ? ` (${inferred} worked out)` : ''}
         </div>
-        <div class="sv-none">Click a node or a link for its evidence. Double-click a box to expand or collapse it.</div>
+        <div class="sv-none">Click a part or a line to see where it is in the code. Double click a part to open it.</div>
       </header>
-      <Section title="nodes" count={model.nodes.length}>
+      <Section title="Parts" count={model.nodes.length}>
         {nodeKinds.map((k) => (
           <div class="sv-kv" key={k}>
             <GlyphTag styles={model.styles} kind={k} />
@@ -391,7 +392,7 @@ export function Overview({ model }: { model: SystemModel }) {
           </div>
         ))}
       </Section>
-      <Section title="links" count={model.links.length}>
+      <Section title="Links" count={model.links.length}>
         {linkKinds.map((k) => (
           <div class="sv-kv" key={k}>
             <LinkKindTag styles={model.styles} kind={k} />

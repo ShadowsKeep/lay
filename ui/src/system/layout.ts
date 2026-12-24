@@ -4,8 +4,9 @@
  * `layoutSystem`, which takes the ELK runner as a parameter (tests pass the bundled ELK in node).
  */
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import { attrLine, nodeStyleOf, truncateText, type ViewEdge, type ViewGraph, type ViewNode } from './graph';
-import type { SystemModel } from '../../../src/system/types';
+import { attrLine, truncateText, type ViewEdge, type ViewGraph, type ViewNode } from './graph';
+import { textWidth } from '../measure';
+import { nodeMarker } from './present';
 
 export interface Point {
   x: number;
@@ -45,14 +46,16 @@ export interface SysLayout {
   captions?: Array<{ x: number; y: number; text: string; col: number }>;
 }
 
-export const CHAR_W = 7.05; // monospace advance at 12px
-export const SMALL_CHAR_W = 6.2; // at 10.5px
-export const LEAF_H = 38;
-export const HEADER_H = 24;
-export const MAX_NAME = 32;
-export const MAX_ATTR = 40;
-const PAD_X = 9;
-const GLYPH_CW = 6.2;
+/** A box with a name, and one with a second line below it. */
+export const LEAF_H = 28;
+export const TALL_H = 44;
+export const HEADER_H = 28;
+/** Where the name starts: after the icon. */
+export const NAME_X = 30;
+export const SMALL = 12;
+export const MAX_NAME = 40;
+const MAX_ATTR = 28;
+const PAD_X = 10;
 
 export const ROOT_ID = '__lay_system_root__';
 
@@ -60,31 +63,25 @@ export function nodeLabel(vn: ViewNode): string {
   return truncateText(vn.node.name || vn.id, MAX_NAME);
 }
 
-/** Second line of a leaf: the attr line, else the kind label. */
-export function nodeSubLabel(vn: ViewNode, styles?: SystemModel['styles']): string {
-  const a = attrLine(vn.node);
-  if (a) return truncateText(a, MAX_ATTR);
-  return nodeStyleOf(styles, vn.node.kind).label;
+/** What stands at the right in a box: how many are in it while it is closed, and how many problems it has. */
+export function boxEnd(vn: ViewNode): { more?: string; marker?: { text: string; level: string; title: string }; w: number } {
+  const more = vn.collapsed ? `+${vn.hiddenCount}` : undefined;
+  const marker = nodeMarker(vn) ?? undefined;
+  const turn = vn.expandable || vn.collapsed ? 16 : 0;
+  return { more, marker, w: (more ? textWidth(more, SMALL) + 8 : 0) + (marker ? textWidth(marker.text, SMALL) + 8 : 0) + turn };
 }
 
-function glyphWidth(glyph: string): number {
-  return glyph.length * GLYPH_CW + 8;
+export function leafSize(vn: ViewNode): { w: number; h: number } {
+  const w = Math.ceil(NAME_X + textWidth(nodeLabel(vn)) + boxEnd(vn).w + PAD_X);
+  return { w: Math.max(72, Math.min(340, w)), h: LEAF_H };
 }
 
-export function leafSize(vn: ViewNode, styles?: SystemModel['styles']): { w: number; h: number } {
-  const glyph = nodeStyleOf(styles, vn.node.kind).glyph;
-  const extra = vn.collapsed ? 4 + `+${vn.hiddenCount}`.length * SMALL_CHAR_W : 0;
-  const titleW = glyphWidth(glyph) + 6 + nodeLabel(vn).length * CHAR_W + extra;
-  const subW = nodeSubLabel(vn, styles).length * SMALL_CHAR_W;
-  const w = Math.ceil(Math.max(titleW, subW) + PAD_X * 2);
-  return { w: Math.max(96, Math.min(340, w)), h: LEAF_H };
-}
+/** The second text in the head of an open box. */
+export const headText = (vn: ViewNode): string => truncateText(attrLine(vn.node), MAX_ATTR);
 
-export function headerWidth(vn: ViewNode, styles?: SystemModel['styles']): number {
-  const glyph = nodeStyleOf(styles, vn.node.kind).glyph;
-  const a = attrLine(vn.node);
-  const attrW = a ? 10 + truncateText(a, 28).length * SMALL_CHAR_W : 0;
-  return Math.max(120, Math.ceil(glyphWidth(glyph) + 6 + nodeLabel(vn).length * CHAR_W + attrW + 26 + PAD_X * 2));
+export function headerWidth(vn: ViewNode): number {
+  const text = headText(vn);
+  return Math.max(120, Math.ceil(NAME_X + textWidth(nodeLabel(vn)) + (text ? 10 + textWidth(text, SMALL) : 0) + boxEnd(vn).w + PAD_X));
 }
 
 export function rootLayoutOptions(nodeCount: number): Record<string, string> {
@@ -134,13 +131,13 @@ export interface SysElkBuild {
   nodeCount: number;
 }
 
-export function buildSysElk(view: ViewGraph, styles?: SystemModel['styles']): SysElkBuild {
+export function buildSysElk(view: ViewGraph): SysElkBuild {
   const elkById = new Map<string, ElkNode>();
   for (const vn of view.nodes) {
     if (vn.container) {
-      elkById.set(vn.id, { id: vn.id, children: [], layoutOptions: containerOptions(headerWidth(vn, styles), HEADER_H + 24) });
+      elkById.set(vn.id, { id: vn.id, children: [], layoutOptions: containerOptions(headerWidth(vn), HEADER_H + 24) });
     } else {
-      const s = leafSize(vn, styles);
+      const s = leafSize(vn);
       elkById.set(vn.id, { id: vn.id, width: s.w, height: s.h });
     }
   }
@@ -229,7 +226,7 @@ export function straightPoints(a: SysPNode, b: SysPNode): Point[] {
 }
 
 /** Deterministic grid layout used when ELK fails. */
-export function gridSysLayout(view: ViewGraph, styles?: SystemModel['styles']): SysLayout {
+export function gridSysLayout(view: ViewGraph): SysLayout {
   const kids = new Map<string | undefined, ViewNode[]>();
   for (const vn of view.nodes) {
     const list = kids.get(vn.parent) ?? [];
@@ -242,12 +239,12 @@ export function gridSysLayout(view: ViewGraph, styles?: SystemModel['styles']): 
   const size = (vn: ViewNode, depth: number): { w: number; h: number } => {
     const children = vn.container ? kids.get(vn.id) ?? [] : [];
     if (!children.length) {
-      const s = vn.container ? { w: headerWidth(vn, styles), h: HEADER_H + 24 } : leafSize(vn, styles);
+      const s = vn.container ? { w: headerWidth(vn), h: HEADER_H + 24 } : leafSize(vn);
       placed.set(vn.id, { id: vn.id, x: 0, y: 0, w: s.w, h: s.h, depth, container: vn.container, vn });
       return s;
     }
     const inner = pack(children, depth + 1);
-    const w = Math.max(headerWidth(vn, styles), inner.w + 24);
+    const w = Math.max(headerWidth(vn), inner.w + 24);
     const h = inner.h + HEADER_H + 24;
     placed.set(vn.id, { id: vn.id, x: 0, y: 0, w, h, depth, container: true, vn });
     return { w, h };
@@ -300,14 +297,14 @@ export function gridSysLayout(view: ViewGraph, styles?: SystemModel['styles']): 
 export type ElkRunner = (graph: ElkNode) => Promise<ElkNode>;
 
 /** Full layout with grid fallback on ELK failure. */
-export async function layoutSystem(view: ViewGraph, run: ElkRunner, styles?: SystemModel['styles']): Promise<SysLayout> {
+export async function layoutSystem(view: ViewGraph, run: ElkRunner): Promise<SysLayout> {
   if (!view.nodes.length) return { width: 0, height: 0, nodes: [], edges: [] };
-  const build = buildSysElk(view, styles);
+  const build = buildSysElk(view);
   try {
     const result = await run(build.elk);
     return readSysLayout(result, view, build);
   } catch {
-    return gridSysLayout(view, styles);
+    return gridSysLayout(view);
   }
 }
 
@@ -337,8 +334,8 @@ export function arrowHead(points: readonly Point[], strokeW: number): { line: Po
   const len = Math.hypot(dx, dy);
   const ux = dx / len;
   const uy = dy / len;
-  const headLen = Math.max(7, strokeW * 2.4);
-  const halfW = Math.max(3.4, strokeW * 1.35);
+  const headLen = Math.max(6, strokeW * 2.4);
+  const halfW = Math.max(3, strokeW * 1.35);
   const bx = end.x - ux * headLen;
   const by = end.y - uy * headLen;
   const nx = -uy;

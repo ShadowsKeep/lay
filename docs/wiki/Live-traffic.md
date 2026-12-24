@@ -6,8 +6,8 @@ how often it failed, and traffic that no code explains.
 For a Node service, with the `lay-map` package installed as in [User maps](User-maps):
 
 ```sh
-node /path/to/lay/dist/cli.js live .                      # map and collector
-node /path/to/lay/dist/cli.js live run "--" npm run dev   # second terminal: your app
+lay live .                      # map and collector
+lay live run "--" npm run dev   # second terminal: your app
 ```
 
 If something else uses port 4777, `lay live` prints another address. Set `LAY_URL` to it in the second

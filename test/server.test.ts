@@ -19,6 +19,7 @@ import type {
   SearchHit,
   SourceExcerpt,
   Summary,
+  SystemState,
   TableResult,
   TouchesResponse,
   TreeNode,
@@ -26,6 +27,7 @@ import type {
 import { diffModels } from '../src/diff/index.js';
 import { ModelIndex, parseRules } from '../src/query/index.js';
 import { type RunningServer, contentTypeFor, isInside, parseAggregateRequest, startServer } from '../src/server/index.js';
+import type { SystemModel } from '../src/system/types.js';
 import { P, fileId, sampleModel, sampleModelChanged, sampleSources, sym } from './helpers/sample-model.js';
 
 const TMP_BASE = process.env.LAY_TEST_TMP || os.tmpdir();
@@ -143,6 +145,46 @@ afterAll(async () => {
   await server?.close();
   rmSync(tmp, { recursive: true, force: true });
   rmSync(root + '-evil', { recursive: true, force: true });
+});
+
+describe('POST /api/open', () => {
+  const asked: unknown[] = [];
+  let editor: RunningServer;
+  beforeAll(async () => {
+    editor = await startServer({ port: 0, root, uiDir, getIndex: () => current, openFile: (at) => void asked.push(at), log: () => {} });
+  });
+  afterAll(() => editor.close());
+  const open = async (body: unknown, origin: string | undefined = editor.url, url = editor.url) => {
+    asked.length = 0;
+    const res = await fetch(`${url}/api/open`, { method: 'POST', headers: origin ? { Origin: origin } : {}, body: JSON.stringify(body) });
+    return res.status;
+  };
+
+  it('asks the editor that started lay to open a file of the project', async () => {
+    expect(await open({ file: 'crlf.ts', line: 3, col: 5 })).toBe(200);
+    expect(asked).toEqual([{ file: 'crlf.ts', line: 3, col: 5 }]);
+    expect(await open({ file: 'crlf.ts' })).toBe(200);
+    expect(asked).toEqual([{ file: 'crlf.ts' }]);
+  });
+
+  it('refuses what is not a file of the project, and lines that are none', async () => {
+    expect(await open({ file: '../outside.txt' })).toBe(403);
+    expect(await open({ file: path.join(root, 'crlf.ts') })).toBe(403);
+    expect(await open({ file: 'src/gone.ts' })).toBe(404);
+    expect(await open({ file: 'src' })).toBe(404);
+    for (const body of [{}, { file: 5 }, { file: 'crlf.ts', line: '3' }, { file: 'crlf.ts', line: 0 }, { file: 'crlf.ts', line: 1, col: 1.5 }, null]) expect(await open(body)).toBe(400);
+    expect(asked).toEqual([]);
+  });
+
+  it('answers lay’s own page only: another site could open files over and over', async () => {
+    expect(await open({ file: 'crlf.ts' }, 'https://example.com')).toBe(403);
+    expect(await open({ file: 'crlf.ts' }, '')).toBe(403);
+    expect(asked).toEqual([]);
+  });
+
+  it('is not there when no editor started lay', async () => {
+    expect(await open({ file: 'crlf.ts' }, server.url, server.url)).toBe(404);
+  });
 });
 
 describe('server basics', () => {
@@ -585,6 +627,79 @@ describe('/api/source', () => {
     } finally {
       await alt.close();
     }
+  });
+});
+
+describe('the parts of the System model', () => {
+  const part = (id: string) => ({ id, kind: 'service', name: id, pack: 'compose' });
+  const parts = (n: number): SystemModel => ({
+    version: 1,
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    root: '/r',
+    rootName: 'r',
+    packs: [
+      { name: 'map', version: '1', applied: true, reason: '', nodes: 0, links: 0, issues: 0, ms: 1 },
+      { name: 'compose', version: '1', applied: true, reason: '', nodes: n, links: 0, issues: 0, ms: 1 },
+      { name: 'twenty', version: '1', applied: false, reason: '', nodes: 0, links: 0, issues: 0, ms: 1 },
+    ],
+    nodes: Array.from({ length: n }, (_, i) => part(`s${i}`)),
+    links: [],
+    issues: [],
+    styles: { nodes: {}, links: {} },
+  }) as SystemModel;
+  const never = () => new Promise<SystemModel>(() => {});
+  type Peek = () => { model?: SystemModel; state: SystemState; failed?: string };
+  const withParts = async <T,>(peek: Peek | undefined, use: (s: RunningServer) => Promise<T>, getSystem: () => Promise<SystemModel | undefined> = never): Promise<T> => {
+    const s = await startServer({ port: 0, root, uiDir, getIndex: () => current, getSystem, ...(peek ? { peekSystem: peek } : {}) });
+    try {
+      return await use(s);
+    } finally {
+      await s.close();
+    }
+  };
+  const metaParts = (peek?: Peek) => withParts(peek, async (s) => (await get<MetaResponse>('/api/meta', undefined, s.url)).body.parts);
+
+  it('are counted in the meta, which never waits for a scan', async () => {
+    expect(await metaParts(() => ({ model: parts(3), state: 'ready' }))).toEqual({ state: 'ready', parts: 3, links: 0, packs: ['compose', 'map'], generatedAt: '2026-01-01T00:00:00.000Z' });
+    expect(await metaParts(() => ({ state: 'pending' }))).toEqual({ state: 'pending' });
+    expect(await metaParts(() => ({ model: parts(2), state: 'pending' }))).toMatchObject({ state: 'pending', parts: 2 });
+    expect(await metaParts(() => ({ state: 'failed' }))).toEqual({ state: 'failed' });
+    expect(await metaParts()).toBeUndefined();
+  });
+
+  it('come with the reason when they could not be read', async () => {
+    const failed = 'my.json: not JSON';
+    expect(await metaParts(() => ({ model: parts(1), state: 'failed', failed }))).toMatchObject({ state: 'failed', parts: 1, failed });
+    await withParts(
+      () => ({ state: 'failed', failed }),
+      async (s) => expect((await get<{ error: string }>('/api/system', undefined, s.url)).body.error).toContain(failed),
+      async () => undefined,
+    );
+  });
+
+  it('are given at once with wait=0 when there are any, and waited for when there are none', async () => {
+    await withParts(
+      () => ({ model: parts(2), state: 'pending' }),
+      async (s) => expect((await get<SystemModel>('/api/system?wait=0', undefined, s.url)).body.nodes).toHaveLength(2),
+    );
+    await withParts(
+      () => ({ state: 'pending' }),
+      async (s) => {
+        const asked = get('/api/system?wait=0', undefined, s.url).catch(() => 'closed');
+        expect(await Promise.race([asked, new Promise((r) => setTimeout(() => r('waiting'), 150))])).toBe('waiting');
+      },
+    );
+  });
+
+  it('have an event of their own, which leaves the revision alone', async () => {
+    const ac = new AbortController();
+    const res = await fetch(server.url + '/api/events', { signal: ac.signal });
+    const before = (await get<MetaResponse>('/api/meta')).body.revision;
+    const seen = readSse(res.body!.getReader(), { text: '' }, (t) => t.includes('event: parts'));
+    server.notifyParts({ state: 'ready', changed: true });
+    expect(await seen).toContain('event: parts\ndata: {"state":"ready","changed":true}\n\n');
+    expect((await get<MetaResponse>('/api/meta')).body.revision).toBe(before);
+    ac.abort();
   });
 });
 

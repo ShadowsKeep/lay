@@ -33,8 +33,9 @@ import {
   serializeKit,
   sha256,
 } from './format.js';
+import { writeFileAtomic } from '../persist.js';
 import { libraryKit, libraryState, readLibrary } from './library.js';
-import { type InstalledKit, installKit, kitExists, notInstalled, packsDir, readKit, readKits, readTrust, removeKit, setTrust, writeFileAtomic } from './store.js';
+import { type InstalledKit, installKit, kitExists, notInstalled, packsDir, readKit, readKits, readTrust, removeKit, setTrust } from './store.js';
 
 export interface KitCliIO {
   stdout(text: string): void;

@@ -1,35 +1,59 @@
 # Getting started
 
-You need [Node.js](https://nodejs.org) 22.12 or newer and git. About 3 minutes.
+You need [Node.js](https://nodejs.org) 22.12 or newer. Then choose one:
 
-1. Get lay and build it:
+- **[Desktop app](Desktop-app)**: download it, open a folder. No terminal.
+- **[In your browser](Web-browser)** with the [npm package](npm-and-terminal): the three steps below. Needs git too.
+- **[VS Code](VS-Code)**: the map beside your code. You build the extension yourself for now.
+
+## With npm, in your browser
+
+About 3 minutes.
+
+1. Install lay:
 
    ```sh
-   git clone https://github.com/ShadowsKeep/lay.git
-   cd lay
-   npm ci
-   npm run build
+   npm install -g @shadowskeep/lay
    ```
 
 2. Point it at a project:
 
    ```sh
-   node dist/cli.js serve /path/to/your/project
+   lay serve /path/to/your/project
    ```
 
 3. Open the address it prints (normally `http://127.0.0.1:4777`).
 
-To try it on the example that ships with lay, use `examples/system-demo` as the project.
+In these guides `lay` is the installed package. To build it from the source, and for the example project:
+[npm and the terminal](npm-and-terminal#from-the-source).
 
-## The tabs
+## The places
 
-| Tab | Shows |
+The icons at the left are the places. Press `/` to search all of them at once, or Ctrl+Shift+P for a list of
+everything lay can do.
+
+| Place | Shows |
 | --- | --- |
-| Map | packages, folders, files and symbols, and what uses what |
-| Broken | unresolved imports and names, missing members, wrong calls |
-| Table, Flow, Summary, Cycles | the same model, sliced differently |
-| Diff | what changed since a git ref (start with `serve <dir> --diff <ref>`) |
-| System | apps, services, datastores, outside services and the links between them |
+| System | apps, services, datastores, outside services and the links between them; functions, routes and timers |
+| Code | packages, folders, files and symbols, and what uses what; import cycles |
+| Problems | unresolved imports and names, missing members, wrong calls, and what is wrong between the parts |
+| Changes | what changed since a git ref (start with `serve <dir> --diff <ref>`) |
+| Packs | what lay can read, and what it found with it |
+
+In a list, click a row to see its code under the list, and double click to go to the map. The side bar has the filters.
+On the map, click a part to see its links in the panel, double click to open it, and right click for the rest. Below the
+places are **Connect AI** (the commands for your assistant) and the wheel, for Settings and the list of keys.
+
+## The window
+
+It works like VS Code.
+
+- **Tabs**: a page opens in one tab that the next page takes over; its title is in italics. A double click keeps it.
+- **Side bar** (`Ctrl+B`): the parts as a tree, and check boxes for what the map shows.
+- **Panel** (`Ctrl+J`): the details of what you picked, the problems by file, and live calls.
+- **Search** (`Ctrl+P`): parts, files and code. Type `>` for commands.
+- **Settings** (`Ctrl+,`): colours, tabs, what the maps start with. They are saved at once. lay is dark or light as your
+  computer is, until you choose one.
 
 ## Large repositories
 

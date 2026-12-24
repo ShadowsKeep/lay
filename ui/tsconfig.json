@@ -9,9 +9,10 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "resolveJsonModule": true,
     "isolatedModules": true,
     "allowImportingTsExtensions": false,
     "types": []
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "../src/model/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "theme/*.ts", "../src/model/*.ts"]
 }

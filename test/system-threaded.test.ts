@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runServe } from '../src/cli.js';
+import type { MetaResponse, PartsEvent } from '../src/model/api.js';
 import type { Model } from '../src/model/types.js';
 import { SystemSession } from '../src/system/session.js';
 import { type SystemScanner, ThreadedScanner } from '../src/system/threaded.js';
@@ -185,6 +186,126 @@ describe('SystemSession with a scan thread', () => {
   });
 });
 
+/** A scanner whose scans end when the test says so. */
+function byHand() {
+  const waiting: Array<{ done: (s: SystemModel) => void; fail: (e: Error) => void }> = [];
+  const all: typeof waiting = [];
+  const scanner: SystemScanner = {
+    scan: () =>
+      new Promise<SystemModel>((done, fail) => {
+        waiting.push({ done, fail });
+        all.push({ done, fail });
+      }),
+    dispose: () => all.forEach((s) => s.fail(new Error('disposed'))),
+  };
+  const next = async () => {
+    for (let i = 0; i < 200 && !waiting.length; i++) await sleep(5);
+    return waiting.shift()!;
+  };
+  return { scanner, next, waiting };
+}
+
+describe('SystemSession says when a scan has ended', () => {
+  const start = (name: string, saved?: SystemModel) => {
+    const { scanner, next, waiting } = byHand();
+    const settled: PartsEvent[] = [];
+    const session = new SystemSession({ root: tmp, outDir: path.join(tmp, name), log: () => {}, scanner, ...(saved ? { saved } : {}), onSettled: (e) => settled.push(e) });
+    return { session, next, waiting, settled };
+  };
+
+  it('after the first scan, after a change, after no change, and after a failure', async () => {
+    const { session, next, settled } = start('settled 1');
+    const steps: Array<[SystemModel | Error, PartsEvent]> = [
+      [system('a'), { state: 'ready', changed: true }],
+      [system('b'), { state: 'ready', changed: true }],
+      [system('b'), { state: 'ready', changed: false }],
+      [new Error('no'), { state: 'failed', changed: false }],
+    ];
+    for (const [result, event] of steps) {
+      const ended = session.refresh(model('m'));
+      const scan = await next();
+      expect(session.peek().state).toBe('pending');
+      if (result instanceof Error) scan.fail(result);
+      else scan.done(result);
+      await ended;
+      expect(settled.pop()).toEqual(event);
+      // what the page asks for next has to have the answer already
+      expect(session.peek().state).toBe(event.state);
+    }
+    expect(settled).toEqual([]);
+    await session.close();
+  });
+
+  it('once for changes that were folded into one scan, and not while the next one waits', async () => {
+    const { session, next, settled, waiting } = start('settled 2');
+    void session.refresh(model('m'));
+    const first = await next();
+    void session.refresh(undefined, ['a.yml']);
+    void session.refresh(undefined, ['b.yml']);
+    first.done(system('a'));
+    (await next()).done(system('b'));
+    await session.idle();
+    expect(waiting).toEqual([]);
+    expect(settled).toEqual([{ state: 'ready', changed: true }]);
+    await session.close();
+  });
+
+  it('still tells of a change that the scan before it found but did not tell', async () => {
+    const { session, next, settled } = start('settled 6');
+    void session.refresh(model('m'));
+    const first = await next();
+    void session.refresh(undefined, ['a.yml']);
+    first.done(system('a'));
+    (await next()).done(system('a'));
+    await session.idle();
+    expect(settled).toEqual([{ state: 'ready', changed: true }]);
+    await session.close();
+  });
+
+  it('says nothing after it was closed', async () => {
+    const { session, next, settled } = start('settled 3');
+    void session.refresh(model('m'));
+    const scan = await next();
+    const closed = session.close();
+    scan.done(system('a'));
+    await closed;
+    expect(settled).toEqual([]);
+  });
+
+  it('shows the parts saved last time until a scan has ended, and never answers from them', async () => {
+    const { session, next, settled } = start('settled 4', system('saved'));
+    expect(session.peek()).toMatchObject({ state: 'pending', model: { rootName: 'saved' } });
+    void session.refresh(model('m'));
+    const scan = await next();
+    let answered: SystemModel | undefined | null = null;
+    const asked = session.get().then((s) => (answered = s));
+    await sleep(30);
+    expect(answered).toBeNull();
+    scan.done({ ...system('saved'), generatedAt: '2026-02-02T00:00:00.000Z' });
+    await asked;
+    expect(answered).toMatchObject({ generatedAt: '2026-02-02T00:00:00.000Z' });
+    expect(settled).toEqual([{ state: 'ready', changed: false }]);
+    await session.close();
+  });
+
+  it('keeps showing the saved parts when the scan fails, and get() still has nothing', async () => {
+    const { session, next } = start('settled 5', system('saved'));
+    const ended = session.refresh(model('m'));
+    (await next()).fail(new Error('no'));
+    await ended;
+    expect(session.peek()).toMatchObject({ state: 'failed', model: { rootName: 'saved' }, failed: 'no' });
+    expect(await session.get()).toBeUndefined();
+    // the next scan: no reason while it runs, and none after it
+    const again = session.refresh(model('m'));
+    const scan = await next();
+    expect(session.peek().failed).toBeUndefined();
+    scan.done(system('new'));
+    await again;
+    expect(session.peek()).toEqual({ state: 'ready', model: system('new') });
+    await session.close();
+  });
+});
+
 describe('lay serve with a System scan that takes seconds', () => {
   const SLOW_MS = 2500;
   const busy = (ms: number): void => {
@@ -239,4 +360,42 @@ describe('lay serve with a System scan that takes seconds', () => {
     expect(ms).toBeLessThan(1500);
     expect(rootName).toBe('threaded');
   });
+});
+
+describe('lay serve and the parts it saved last time', () => {
+  const serve = async (outDir: string, scanner: SystemScanner, log: (l: string) => void = () => undefined) => {
+    const root = path.join(tmp, 'saved root');
+    const uiDir = path.join(tmp, 'ui');
+    for (const dir of [root, uiDir]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(uiDir, 'index.html'), '<!doctype html><title>lay</title>');
+    const analyzer = { analyze: async () => ({ ...sampleModel(), root: root.replace(/\\/g, '/') }), IncrementalAnalyzer: class {} as never };
+    return runServe({ root, outDir, uiDir, port: 0, log, analyzer, systemScanner: scanner });
+  };
+  const parts = async (url: string) => ((await (await fetch(`${url}/api/meta`)).json()) as MetaResponse).parts;
+
+  it('shows them at once on the next start, and ignores a damaged file', async () => {
+    const outDir = path.join(tmp, 'saved out');
+    const one = byHand();
+    const first = await serve(outDir, one.scanner);
+    expect(await parts(first.url)).toEqual({ state: 'pending' });
+    (await one.next()).done({ ...system('first'), root: path.join(tmp, 'saved root'), nodes: [{ id: 'a', kind: 'service', name: 'a', pack: 'compose' }] as SystemModel['nodes'] });
+    await first.system();
+    await first.stop();
+
+    const two = byHand();
+    const second = await serve(outDir, two.scanner);
+    expect(await parts(second.url)).toMatchObject({ state: 'pending', parts: 1, links: 0, packs: [] });
+    await second.stop();
+
+    const file = path.join(outDir, 'system.json');
+    const whole = fs.readFileSync(file, 'utf8');
+    for (const damaged of [whole.slice(0, whole.length / 2), whole.replace('"version": 1', '"version": 999'), whole.replace(/"root": "[^"]*"/, '"root": "/another/project"')]) {
+      expect(damaged).not.toBe(whole);
+      fs.writeFileSync(file, damaged);
+      const three = byHand();
+      const third = await serve(outDir, three.scanner);
+      expect(await parts(third.url)).toEqual({ state: 'pending' });
+      await third.stop();
+    }
+  }, 10_000);
 });

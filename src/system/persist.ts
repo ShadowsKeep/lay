@@ -1,7 +1,9 @@
 /**
  * <outDir>/system.json: the last System scan, written next to the code model. It is scan OUTPUT for
- * other tools to read; lay itself always recomputes the System model from the repo's current files.
+ * other tools to read. lay itself always recomputes the System model from the repo's current files; only the
+ * page of `lay serve` shows this one, marked as being updated, until that is done.
  */
+import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 import { assertPlainFile, assertUnmoved, ensureDir } from '../store/outdir.js';
@@ -24,6 +26,19 @@ export async function renameWithRetry(from: string, to: string): Promise<void> {
       if (!['EPERM', 'EBUSY', 'EACCES'].includes(code) || attempt >= 8) throw err;
       await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
     }
+  }
+}
+
+/** The whole file or nothing: through a temp file next to it and a rename, and never through a link. */
+export async function writeFileAtomic(file: string, data: string): Promise<void> {
+  assertPlainFile(file);
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await fsp.writeFile(tmp, data, { encoding: 'utf8', flag: 'wx' });
+    await renameWithRetry(tmp, file);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
   }
 }
 
@@ -55,5 +70,6 @@ export async function loadSystem(outDir: string): Promise<SystemModel | undefine
     throw err;
   }
   const system = JSON.parse(text) as SystemModel;
-  return system.version === SYSTEM_VERSION ? system : undefined;
+  const whole = [system?.nodes, system?.links, system?.packs, system?.issues].every(Array.isArray);
+  return whole && system.version === SYSTEM_VERSION ? system : undefined;
 }

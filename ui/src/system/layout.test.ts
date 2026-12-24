@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { textWidth } from '../measure';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkNode } from 'elkjs/lib/elk-api';
 import { IDS, bigModel, twentyModel } from './fixture';
@@ -64,7 +65,7 @@ describe('buildSysElk', () => {
     const m = twentyModel();
     const idx = buildIndex(m);
     const view = viewOf(m);
-    const { elk, edgeSeeds } = buildSysElk(view, m.styles);
+    const { elk, edgeSeeds } = buildSysElk(view);
     expect(edgeSeeds.size).toBe(view.edges.length);
     for (const ve of edgeSeeds.values()) {
       expect(isAncestorOf(idx, ve.from, ve.to)).toBe(false);
@@ -80,7 +81,7 @@ describe('layoutSystem', () => {
   it('lays out the hierarchy with ELK in root coordinates', async () => {
     const m = twentyModel();
     const view = viewOf(m);
-    const layout = await layoutSystem(view, run, m.styles);
+    const layout = await layoutSystem(view, run);
     expect(layout.fallback).toBeUndefined();
     checkGeometry(layout, view);
     // containers are painted first, outermost first
@@ -89,17 +90,25 @@ describe('layoutSystem', () => {
 
   it('is deterministic', async () => {
     const m = twentyModel();
-    const a = await layoutSystem(viewOf(m), run, m.styles);
-    const b = await layoutSystem(viewOf(m), run, m.styles);
+    const a = await layoutSystem(viewOf(m), run);
+    const b = await layoutSystem(viewOf(m), run);
     expect(b).toEqual(a);
+  });
+
+  it('gives a box one line of text, and the room that line needs', async () => {
+    const m = twentyModel();
+    const layout = await layoutSystem(viewOf(m), run);
+    const leaves = layout.nodes.filter((n) => !n.container);
+    expect(new Set(leaves.map((n) => n.h))).toEqual(new Set([28]));
+    for (const n of leaves) expect(n.w).toBeGreaterThanOrEqual(Math.min(300, textWidth(n.vn.node.name) + 30));
   });
 
   it('handles a larger collapsed and expanded graph', async () => {
     const m = bigModel(6, 14);
     const collapsed = defaultCollapsed(buildIndex(m));
-    const small = await layoutSystem(viewOf(m, collapsed), run, m.styles);
+    const small = await layoutSystem(viewOf(m, collapsed), run);
     checkGeometry(small, viewOf(m, collapsed));
-    const full = await layoutSystem(viewOf(m), run, m.styles);
+    const full = await layoutSystem(viewOf(m), run);
     expect(full.fallback).toBeUndefined();
     checkGeometry(full, viewOf(m));
   });

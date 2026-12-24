@@ -1,34 +1,70 @@
 /**
  * Global workbench state: one tiny observable store shared by every pane.
- * Selection, tab, Map expansion and Map filters are mirrored into location.hash.
+ * The open page, what is picked, Map expansion and Map filters are mirrored into location.hash; the open tabs
+ * are kept for this browser window only.
  */
 import { useEffect, useReducer, useRef } from 'preact/hooks';
 import type { MetaResponse, TableSortKey } from '../../src/model/api';
-import type { EntityId, IssueKind, IssueSeverity, RelationKind } from '../../src/model/types';
-import { decodeHash, encodeHash, normalizeKinds, selectionEquals, type Selection, type Tab } from './hash';
+import type { EntityId, IssueSeverity, RelationKind } from '../../src/model/types';
+import { decodeHash, encodeHash, normalizeKinds, pageIn, selectionEquals, type Selection } from './hash';
+import { keepInApp } from './desktop';
+import { DEFAULT_SIZES, readSizes, widthOf, type Sizes } from './frame/sizes';
+import type { MenuItem } from './frame/Menu';
+import { pickTheme, readHost, type Theme } from './host';
+import { readSettings, valueOf, withSetting, type Saved, type SettingId, type Values } from './settings';
 import { DEFAULT_SEVERITIES, SEVERITIES } from './issues';
-import { DEFAULT_FLOW_KINDS, DEFAULT_MAP_KINDS, DEFAULT_MAP_LIMIT } from './util';
+import { LATER, PAGES, homeFor, homeOf, isPageKind, type PageKind, type PageRef, type PlaceId } from './pages';
+import { NO_TABS, closeIn, keepIn, lastIn, onlyIn, openIn, pageKey, placeOf, type OpenTab, type TabGroup } from './tabs';
+import { DEFAULT_FLOW_KINDS, DEFAULT_MAP_KINDS } from './util';
 
-export type { Selection, Tab } from './hash';
+export type { Selection } from './hash';
+export type { Theme } from './host';
 
 export type LiveStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
-export type Theme = 'dark' | 'light';
+export type ThemeChoice = Theme | 'system';
+export type PanelTab = 'details' | 'problems' | 'live' | 'output';
+
+/** A short list in the search box: themes, folders. */
+export interface QuickPick {
+  /** In the empty field. */
+  hint: string;
+  items: ReadonlyArray<{ text: string; about?: string; now?: boolean; on: () => void; /** While it is the one that Enter would take. */ look?: () => void }>;
+  /** It was closed without a choice. */
+  left?: () => void;
+}
+
+/** The folder that lay's own window is opening, or could not open. */
+export interface Opening {
+  /** Empty when it failed before it was known which. */
+  folder: string;
+  /** `opening`: lay is ready, and its page is waited for. */
+  phase: 'scanning' | 'opening' | 'failed';
+  seconds: number;
+  log: readonly string[];
+  error?: string;
+}
+
+/** One step of back and forward: a page, and what was picked on it. */
+export interface Step {
+  page: PageRef;
+  selection: Selection;
+  system: string | null;
+}
 
 export interface TableState {
   kind: string; // 'all' | 'symbol' | 'structure' | EntityKind
   sort: TableSortKey;
   dir: 'asc' | 'desc';
   q: string;
-  offset: number;
-  scoped: boolean;
+  /** Only what is inside this. */
+  scopeId: EntityId | null;
 }
 
-/** Broken tab filters (kept in the store so they survive tab switches). */
+/** What the Problems page shows (kept in the store so that it survives a change of page). */
 export interface BrokenState {
-  /** Never empty (an empty server filter would mean "all"). */
   severities: IssueSeverity[];
-  /** Empty = every kind. */
-  kinds: IssueKind[];
+  /** The kinds that are not shown. */
+  kindsOff: string[];
   groupBy: 'kind' | 'file';
   q: string;
   /**
@@ -36,7 +72,6 @@ export interface BrokenState {
    * clicking a row (which selects that issue's scope entity) does not re-scope the list.
    */
   scopeId: EntityId | null;
-  offset: number;
 }
 
 export interface AppState {
@@ -49,11 +84,12 @@ export interface AppState {
   live: LiveStatus;
   flash: { files: string[]; at: number } | null;
 
-  tab: Tab;
+  /** The open pages. Empty until it is known what to open first. */
+  main: TabGroup;
   selection: Selection;
-  history: Selection[];
+  history: Step[];
   historyIndex: number;
-  /** Ancestor ids (nearest first) of the selected entity, once the Inspector has loaded it. */
+  /** Ancestor ids (nearest first) of the selected entity, once Details has read it. */
   selAncestors: { id: EntityId; ancestors: EntityId[] } | null;
 
   expanded: EntityId[];
@@ -78,19 +114,52 @@ export interface AppState {
   table: TableState;
   broken: BrokenState;
 
-  /** System tab selection (a System node or link id). */
+  /** What is picked on the System map (a System node or link id). */
   systemSelection: string | null;
 
-  searchOpen: boolean;
+  /** What the search starts with, while it is open: ">" for the commands. */
+  search: string | null;
+  pick: QuickPick | null;
+  /** The menu of a right click, and where. */
+  menuAt: { x: number; y: number; items: readonly MenuItem[] } | null;
+  /** The box over the page. */
+  box: 'settings' | 'keys' | null;
+  /** The settings that differ from the default. */
+  settings: Saved;
+  themeChoice: ThemeChoice;
   theme: Theme;
-  leftWidth: number;
-  rightWidth: number;
+  sizes: Sizes;
+  panelTab: PanelTab;
+  /** The panel has the whole height. Never saved. */
+  panelFull: boolean;
+  /** Said in the status bar about a key: the second one is waited for, or the two are no command. */
+  keyNote: string | null;
+  /** In a narrow window: the side bar lies over the page. Never saved. */
+  sideOver: boolean;
+  /** Without room for a second column: the details are under the page. Never saved. */
+  detailsOpen: boolean;
+  /** The scan's own messages are shown. */
+  messagesOpen: boolean;
+  /** Live traffic is shown on the pages about the parts. */
+  liveOn: boolean;
+
+  /** lay's own window without a folder: src/start/. Nothing can be asked of a server then. */
+  noFolder: boolean;
+  /** Without a folder no page decides which place the side bar shows. */
+  sidePlace: PlaceId;
+  opening: Opening | null;
 }
 
 type Listener = () => void;
 
+const LS_SETTINGS = 'lay.settings';
+/** Also read by public/theme.js, before the first paint. */
 const LS_THEME = 'lay.theme';
+const LS_LIVE_WINDOW = 'lay.live.window';
+const LS_SIZES = 'lay.sizes';
+/** What 0.5.1 saved. */
 const LS_PANES = 'lay.panes';
+const SS_TABS = 'lay.tabs';
 
 function readLocal(key: string): string | null {
   try {
@@ -100,32 +169,30 @@ function readLocal(key: string): string | null {
   }
 }
 
-function writeLocal(key: string, value: string): void {
+function writeLocal(key: string, value: string | null): void {
   try {
-    window.localStorage.setItem(key, value);
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
   } catch {
     /* storage unavailable: ignore */
   }
+  keepInApp();
 }
 
-export const DEFAULT_LEFT = 280;
-export const DEFAULT_RIGHT = 400;
+export const host = readHost(typeof location !== 'undefined' ? (location.search ?? '') : '');
+
+const computer = (): MediaQueryList | undefined =>
+  typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : undefined;
+
+const themeOf = (choice: ThemeChoice): Theme => pickTheme(choice, host, computer()?.matches ?? true);
 
 function initialState(): AppState {
   const fromHash = typeof location !== 'undefined' ? decodeHash(location.hash) : {};
-  const savedTheme = typeof window !== 'undefined' ? readLocal(LS_THEME) : null;
-  let leftWidth = DEFAULT_LEFT;
-  let rightWidth = DEFAULT_RIGHT;
-  const panes = typeof window !== 'undefined' ? readLocal(LS_PANES) : null;
-  if (panes) {
-    try {
-      const p = JSON.parse(panes) as { left?: unknown; right?: unknown };
-      if (typeof p.left === 'number' && p.left >= 120) leftWidth = p.left;
-      if (typeof p.right === 'number' && p.right >= 160) rightWidth = p.right;
-    } catch {
-      /* ignore */
-    }
-  }
+  const page = pageIn(fromHash);
+  const system = fromHash.system ?? null;
+  const saved = (key: string) => (typeof window !== 'undefined' ? readLocal(key) : null);
+  const settings = readSettings(saved(LS_SETTINGS), { theme: saved(LS_THEME), liveWindow: saved(LS_LIVE_WINDOW) });
+  const themeChoice = valueOf(settings, 'workbench.colorTheme');
   const selection = fromHash.selection ?? null;
   return {
     meta: null,
@@ -134,16 +201,16 @@ function initialState(): AppState {
     serverRevision: 0,
     live: 'connecting',
     flash: null,
-    tab: fromHash.tab ?? 'map',
+    main: page ? openIn(NO_TABS, page, true) : NO_TABS,
     selection,
-    history: selection ? [selection] : [],
-    historyIndex: selection ? 0 : -1,
+    history: page ? [{ page, selection, system }] : [],
+    historyIndex: page ? 0 : -1,
     selAncestors: null,
     expanded: fromHash.expanded ?? [],
     mapKinds: fromHash.kinds ?? [...DEFAULT_MAP_KINDS],
-    externals: fromHash.externals ?? false,
-    hideTests: fromHash.hideTests ?? false,
-    mapLimit: DEFAULT_MAP_LIMIT,
+    externals: fromHash.externals ?? valueOf(settings, 'codeMap.showOutsidePackages'),
+    hideTests: fromHash.hideTests ?? valueOf(settings, 'codeMap.hideTests'),
+    mapLimit: valueOf(settings, 'codeMap.mostParts'),
     mapIssuesOnly: fromHash.issuesOnly ?? false,
     mapRoot: null,
     diffOverlay: false,
@@ -152,13 +219,27 @@ function initialState(): AppState {
     flowDirection: 'out',
     flowKinds: [...DEFAULT_FLOW_KINDS],
     flowDepth: 3,
-    table: { kind: 'symbol', sort: 'fanIn', dir: 'desc', q: '', offset: 0, scoped: false },
-    broken: { severities: [...DEFAULT_SEVERITIES], kinds: [], groupBy: 'kind', q: '', scopeId: null, offset: 0 },
-    systemSelection: fromHash.system ?? null,
-    searchOpen: false,
-    theme: savedTheme === 'light' ? 'light' : 'dark',
-    leftWidth,
-    rightWidth,
+    table: { kind: 'symbol', sort: 'fanIn', dir: 'desc', q: '', scopeId: null },
+    broken: { severities: [...DEFAULT_SEVERITIES], kindsOff: [], groupBy: 'file', q: '', scopeId: null },
+    systemSelection: system,
+    search: null,
+    pick: null,
+    menuAt: null,
+    box: null,
+    settings,
+    themeChoice,
+    theme: themeOf(themeChoice),
+    sizes: readSizes(saved(LS_SIZES), saved(LS_PANES)),
+    panelTab: 'details',
+    panelFull: false,
+    keyNote: null,
+    sideOver: false,
+    detailsOpen: false,
+    messagesOpen: false,
+    liveOn: valueOf(settings, 'live.enabled'),
+    noFolder: false,
+    sidePlace: 'system',
+    opening: null,
   };
 }
 
@@ -219,19 +300,136 @@ export function useStore<T>(selector: (s: AppState) => T): T {
 
 const HISTORY_MAX = 200;
 
-export function select(sel: Selection, opts?: { keepFlowRoot?: boolean }): void {
+/** Whether the panel was open with a project: what is done to it without one is not saved. */
+let panelWithFolder = false;
+
+/** The page of lay's own window without a folder. Before anything is drawn. */
+export function withoutFolder(): void {
+  const { sizes } = store.state;
+  panelWithFolder = sizes.panelOpen;
+  store.set({ noFolder: true, sizes: { ...sizes, panelOpen: false }, panelTab: 'problems' });
+}
+
+/** The place whose side bar is shown. */
+export function placeShown(s: AppState): PlaceId {
+  return s.noFolder ? s.sidePlace : placeOf(s.main);
+}
+
+/** The page that is shown. Undefined until the first one is known: see metaArrived. */
+export function activePage(s: AppState): PageRef | undefined {
+  return s.main.tabs[s.main.active]?.page;
+}
+
+/** The pages about code have the details of what is picked in a column of their own. */
+export function hasDetailsColumn(s: AppState): boolean {
+  const kind = activePage(s)?.kind;
+  const place = kind && PAGES[kind].place;
+  return !!place && place !== 'system' && place !== 'packs';
+}
+
+const sameStep = (a: Step | undefined, b: Step): boolean =>
+  !!a && pageKey(a.page) === pageKey(b.page) && a.system === b.system && selectionEquals(a.selection, b.selection);
+
+/** What the store holds after `to`, with it as the newest step of the history. */
+function stepTo(s: AppState, to: Step): Partial<AppState> {
+  const patch: Partial<AppState> = { selection: to.selection, systemSelection: to.system };
+  if (to.selection?.type === 'entity' && !selectionEquals(to.selection, s.selection)) patch.flowRoot = to.selection.id;
+  if (sameStep(s.history[s.historyIndex], to)) return patch;
+  const history = [...s.history.slice(0, s.historyIndex + 1), to].slice(-HISTORY_MAX);
+  return { ...patch, history, historyIndex: history.length - 1 };
+}
+
+/** The last tab was closed: the home page of its place comes back. Without a folder there is none, and the page is empty. */
+function closedAll(place: PlaceId): void {
+  if (store.state.noFolder) store.set({ main: NO_TABS });
+  else show(openIn(NO_TABS, { kind: homeOf(place) }, true));
+}
+
+/** Shows the active page of `main`; a page about a part picks that part. */
+function show(main: TabGroup, pick: { selection?: Selection; system?: string | null } = {}): void {
   const s = store.state;
-  if (selectionEquals(s.selection, sel)) return;
-  let history = s.history;
-  let historyIndex = s.historyIndex;
-  if (sel) {
-    history = history.slice(0, historyIndex + 1);
-    history.push(sel);
-    if (history.length > HISTORY_MAX) history = history.slice(history.length - HISTORY_MAX);
-    historyIndex = history.length - 1;
+  const page = main.tabs[main.active].page;
+  const system = (PAGES[page.kind].subject === 'part' && page.id) || (pick.system === undefined ? s.systemSelection : pick.system);
+  const selection = pick.selection === undefined ? s.selection : pick.selection;
+  store.set({ main, sideOver: false, ...stepTo(s, { page, selection, system }) });
+}
+
+interface Pick {
+  selection?: Selection;
+  system?: string;
+}
+
+/** Opens a page, or shows its tab when it is open. Without `keep` it goes into the preview tab. `pick`: what to pick on it. */
+export function openPage(page: PageRef, keep = false, pick?: Pick): void {
+  const s = store.state;
+  const main = openIn(s.main, page, keep || !valueOf(s.settings, 'workbench.editor.enablePreview'));
+  const active = activePage(s);
+  // the page that is shown already: only its tab or line changes, and nothing is picked again
+  if (!pick && active && pageKey(active) === pageKey(page)) store.set({ main });
+  else show(main, pick);
+}
+
+export function keepPage(key: string): void {
+  store.set((s) => ({ main: keepIn(s.main, key) }));
+}
+
+export function closePage(key: string): void {
+  const s = store.state;
+  const main = closeIn(s.main, key);
+  if (main === s.main) return;
+  const closed = s.main.tabs.find((t) => pageKey(t.page) === key)!.page;
+  if (!main.tabs.length) closedAll(PAGES[closed.kind].place ?? 'system');
+  else if (pageKey(main.tabs[main.active].page) === pageKey(activePage(s)!)) store.set({ main });
+  else show(main);
+}
+
+/** Closes all tabs but the one, all to the right of it, or all of them. */
+export function closePages(which: 'all' | 'others' | 'right', key?: string): void {
+  const s = store.state;
+  const at = s.main.tabs.findIndex((t) => pageKey(t.page) === key);
+  const last = activePage(s);
+  if (which === 'all') {
+    if (last) closedAll(PAGES[last.kind].place ?? placeOf(s.main));
+  } else if (at >= 0) show(onlyIn(s.main, (i) => (which === 'others' ? i === at : i <= at), key!));
+}
+
+/** To the next tab, or the one before. */
+export function stepTab(by: 1 | -1): void {
+  const { tabs, active } = store.state.main;
+  if (tabs.length > 1) openPage(tabs[(active + by + tabs.length) % tabs.length].page);
+}
+
+/** The tab of a place that was used last, else its home page; its home page too when the place is shown already. */
+export function goPlace(place: PlaceId): void {
+  const s = store.state;
+  if (s.noFolder) {
+    store.set({ sidePlace: place, sideOver: widthOf(window.innerWidth) === 'narrow' });
+    if (!s.sizes.sideOpen) setSizes({ sideOpen: true });
+    return;
   }
-  const patch: Partial<AppState> = { selection: sel, history, historyIndex };
-  if (!opts?.keepFlowRoot && sel?.type === 'entity') patch.flowRoot = sel.id;
+  const active = activePage(s);
+  const here = !!active && PAGES[active.kind].place === place;
+  openPage((!here && lastIn(s.main, place)) || { kind: homeOf(place) });
+}
+
+/** The icon bar: a place with its side bar, and a second click hides the side bar. */
+export function clickPlace(place: PlaceId): void {
+  const s = store.state;
+  if (placeShown(s) === place) return toggleSide();
+  goPlace(place);
+  if (!s.sizes.sideOpen) setSizes({ sideOpen: true });
+}
+
+export function setTab(kind: PageKind): void {
+  openPage({ kind }, true);
+}
+
+export function select(selection: Selection, opts?: { keepFlowRoot?: boolean }): void {
+  const s = store.state;
+  if (selectionEquals(s.selection, selection)) return;
+  const page = activePage(s);
+  const patch = selection && page ? stepTo(s, { page, selection, system: s.systemSelection }) : { selection };
+  if (opts?.keepFlowRoot) delete (patch as Partial<AppState>).flowRoot;
   store.set(patch);
 }
 
@@ -243,13 +441,34 @@ export function clearSelection(): void {
   select(null);
 }
 
+export function setSystemSelection(id: string | undefined): void {
+  const s = store.state;
+  const page = activePage(s);
+  if ((id ?? null) === s.systemSelection) return;
+  store.set(id && page ? stepTo(s, { page, selection: s.selection, system: id }) : { systemSelection: id ?? null });
+}
+
+/** What was picked has been cleared since the newest step: going back brings it back first. */
+function cleared(s: AppState): boolean {
+  const page = activePage(s);
+  return !!page && !sameStep(s.history[s.historyIndex], { page, selection: s.selection, system: s.systemSelection });
+}
+
+export function canGoBack(s: AppState): boolean {
+  return s.historyIndex > 0 || cleared(s);
+}
+
+export function canGoForward(s: AppState): boolean {
+  return s.historyIndex < s.history.length - 1;
+}
+
 function goHistory(delta: number): void {
   const s = store.state;
-  const i = s.historyIndex + delta;
-  if (i < 0 || i >= s.history.length) return;
-  const sel = s.history[i];
-  const patch: Partial<AppState> = { historyIndex: i, selection: sel };
-  if (sel?.type === 'entity') patch.flowRoot = sel.id;
+  const i = s.historyIndex + (delta < 0 && cleared(s) ? 0 : delta);
+  const step = s.history[i];
+  if (!step) return;
+  const patch: Partial<AppState> = { historyIndex: i, main: openIn(s.main, step.page, false), selection: step.selection, systemSelection: step.system };
+  if (step.selection?.type === 'entity') patch.flowRoot = step.selection.id;
   store.set(patch);
 }
 
@@ -261,12 +480,91 @@ export function forward(): void {
   goHistory(1);
 }
 
-export function setTab(tab: Tab): void {
-  store.set({ tab });
+// ---------------------------------------------------------------- the first page and the saved tabs
+
+export function writeTabs(main: TabGroup, root: string): string {
+  return JSON.stringify({ root, main });
 }
 
-export function setSystemSelection(id: string | undefined): void {
-  store.set({ systemSelection: id ?? null });
+/** The tabs of this window, unless they are of another project or make no sense. */
+export function readTabs(text: string | null, root: string): TabGroup | undefined {
+  let saved: { root?: unknown; main?: { tabs?: unknown; active?: unknown; recent?: unknown } | null } | null;
+  try {
+    saved = JSON.parse(text ?? 'null') as typeof saved;
+  } catch {
+    return undefined;
+  }
+  const main = saved?.main;
+  if (saved?.root !== root || !main || !Array.isArray(main.tabs)) return undefined;
+  const pageOf = (tab: unknown): PageRef | undefined => {
+    const page = (tab as { page?: { kind?: unknown; id?: unknown; line?: unknown } } | null)?.page;
+    if (typeof page?.kind !== 'string' || !isPageKind(page.kind) || page.kind in LATER) return undefined;
+    return { kind: page.kind, ...(typeof page.id === 'string' ? { id: page.id } : {}), ...(typeof page.line === 'number' ? { line: page.line } : {}) };
+  };
+  const tabs: OpenTab[] = [];
+  const open = new Set<string>();
+  for (const tab of main.tabs as unknown[]) {
+    const page = pageOf(tab);
+    if (!page || open.has(pageKey(page))) continue;
+    open.add(pageKey(page));
+    tabs.push({ page, preview: (tab as { preview?: unknown }).preview === true && !tabs.some((t) => t.preview) });
+  }
+  if (!tabs.length) return undefined;
+  const last = pageOf((main.tabs as unknown[])[main.active as number]);
+  const wanted = [last && pageKey(last), ...(Array.isArray(main.recent) ? (main.recent as unknown[]) : [])];
+  const recent = [...new Set(wanted.filter((k): k is string => typeof k === 'string' && open.has(k)))];
+  if (!recent.length) recent.push(pageKey(tabs[0].page));
+  return { tabs, active: tabs.findIndex((t) => pageKey(t.page) === recent[0]), recent };
+}
+
+function sessionTabs(root: string): TabGroup | undefined {
+  try {
+    return readTabs(window.sessionStorage.getItem(SS_TABS), root);
+  } catch {
+    return undefined;
+  }
+}
+
+function saveTabs(): void {
+  const { main, meta } = store.state;
+  if (!meta || !main.tabs.length) return;
+  try {
+    window.sessionStorage.setItem(SS_TABS, writeTabs(main, meta.root));
+  } catch {
+    /* storage unavailable: the tabs are gone after a reload */
+  }
+}
+
+/** The answer of /api/meta. The first one brings back the tabs and, without an address, says what to open. */
+export function metaArrived(meta: MetaResponse): void {
+  const known = store.state.meta;
+  if (known && known.root !== meta.root) {
+    // another project is served on this address now: nothing on this page is about it, so the page starts again
+    location.replace(location.pathname + location.search);
+    return;
+  }
+  const first = !known;
+  store.set({ meta, metaError: null });
+  if (first) {
+    const shown = store.state.main;
+    const saved = sessionTabs(meta.root);
+    if (saved) {
+      let main = saved;
+      const isOpen = (page: PageRef) => saved.tabs.some((t) => pageKey(t.page) === pageKey(page));
+      for (const { page, preview } of shown.tabs) main = openIn(main, page, !preview && !isOpen(page));
+      if (shown.tabs.length) store.set({ main: openIn(main, shown.tabs[shown.active].page, false) });
+      else show(main);
+    }
+    let last = store.state.main;
+    saveTabs();
+    store.subscribe(() => {
+      if (store.state.main === last) return;
+      last = store.state.main;
+      saveTabs();
+    });
+  }
+  const home = store.state.main.tabs.length ? undefined : homeFor(meta, valueOf(store.state.settings, 'workbench.startPage'));
+  if (home) openPage({ kind: home }, true);
 }
 
 export function setSelAncestors(id: EntityId, ancestors: EntityId[]): void {
@@ -302,27 +600,103 @@ export function requestFit(): void {
   store.set((s) => ({ fitToken: s.fitToken + 1 }));
 }
 
-export function openSearch(): void {
-  store.set({ searchOpen: true });
+/** `text`: what is in it already. ">" lists the commands. */
+export function openSearch(text = ''): void {
+  store.state.pick?.left?.();
+  store.set({ search: text, pick: null, box: null, menuAt: null });
+}
+
+export function openPick(pick: QuickPick): void {
+  store.set({ search: '', pick, box: null, menuAt: null });
 }
 
 export function closeSearch(): void {
-  store.set({ searchOpen: false });
+  const { pick } = store.state;
+  store.set({ search: null, pick: null });
+  pick?.left?.();
 }
 
-export function setTheme(theme: Theme): void {
-  store.set({ theme });
-  writeLocal(LS_THEME, theme);
-  applyTheme(theme);
+export function openMenu(e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }, items: readonly MenuItem[]): void {
+  e.preventDefault();
+  e.stopPropagation();
+  store.set({ menuAt: items.length ? { x: e.clientX, y: e.clientY, items } : null });
 }
+
+/** `value` undefined: back to the default. It counts at once and is saved at once. */
+export function setSetting<K extends SettingId>(id: K, value: Values[K] | undefined): void {
+  const settings = withSetting(store.state.settings, id, value);
+  writeLocal(LS_SETTINGS, JSON.stringify(settings));
+  store.set({ settings });
+  const now = valueOf(settings, id);
+  if (id === 'workbench.colorTheme') {
+    const themeChoice = now as ThemeChoice;
+    writeLocal(LS_THEME, themeChoice === 'system' ? null : themeChoice);
+    const theme = themeOf(themeChoice);
+    store.set({ themeChoice, theme });
+    applyTheme(theme);
+  } else if (id === 'live.enabled') store.set({ liveOn: now as boolean });
+  else if (id === 'codeMap.showOutsidePackages') store.set({ externals: now as boolean });
+  else if (id === 'codeMap.hideTests') store.set({ hideTests: now as boolean });
+  else if (id === 'codeMap.mostParts') store.set({ mapLimit: now as number });
+}
+
+export const setThemeChoice = (choice: ThemeChoice): void => setSetting('workbench.colorTheme', choice);
 
 export function applyTheme(theme: Theme): void {
   if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme;
 }
 
-export function setPaneWidths(left: number, right: number, persist: boolean): void {
-  store.set({ leftWidth: Math.round(left), rightWidth: Math.round(right) });
-  if (persist) writeLocal(LS_PANES, JSON.stringify({ left: Math.round(left), right: Math.round(right) }));
+/** Changes with the computer's own setting, while no other choice was made. */
+export function followComputer(): void {
+  computer()?.addEventListener('change', () => {
+    const theme = themeOf(store.state.themeChoice);
+    store.set({ theme });
+    applyTheme(theme);
+  });
+}
+
+/** `save` is false while an edge is being dragged. */
+export function setSizes(patch: Partial<Sizes>, save = true): void {
+  const sizes = { ...store.state.sizes, ...patch };
+  store.set({ sizes });
+  if (save) writeLocal(LS_SIZES, JSON.stringify(store.state.noFolder ? { ...sizes, panelOpen: panelWithFolder } : sizes));
+}
+
+export function resetSizes(): void {
+  setSizes(DEFAULT_SIZES);
+}
+
+/** The panel was closed by hand: it does not open by itself again. */
+let panelShut = false;
+
+export function togglePanel(): void {
+  const open = !store.state.sizes.panelOpen;
+  panelShut = !open;
+  store.set({ panelFull: false });
+  setSizes({ panelOpen: open });
+}
+
+/** Opens the panel with a list. `again`: closes it when that list is what it shows, as the list's key does in VS Code. */
+export function showPanel(panelTab: PanelTab, again = false): void {
+  const s = store.state;
+  if (again && s.sizes.panelOpen && s.panelTab === panelTab) return togglePanel();
+  panelShut = false;
+  store.set({ panelTab });
+  if (!s.sizes.panelOpen) setSizes({ panelOpen: true });
+}
+
+/** Something was picked on the System map: its details are in the panel. */
+export function pickedOnMap(): void {
+  const s = store.state;
+  if (s.sizes.panelOpen) store.set({ panelTab: 'details' });
+  else if (!panelShut && valueOf(s.settings, 'workbench.panel.openOnPick')) showPanel('details');
+}
+
+/** The side bar: beside the page, or over it in a narrow window. */
+export function toggleSide(): void {
+  const s = store.state;
+  if (widthOf(window.innerWidth) === 'narrow') store.set({ sideOver: !s.sideOver });
+  else setSizes({ sideOpen: !s.sizes.sideOpen });
 }
 
 export function setTable(patch: Partial<TableState>): void {
@@ -330,21 +704,17 @@ export function setTable(patch: Partial<TableState>): void {
 }
 
 export function setBroken(patch: Partial<BrokenState>): void {
-  store.set((s) => {
-    const next = { ...s.broken, ...patch };
-    if (!next.severities.length) next.severities = [...DEFAULT_SEVERITIES];
-    return { broken: next };
-  });
+  store.set((s) => ({ broken: { ...s.broken, ...patch } }));
 }
 
 /**
- * Open the Broken tab. `scope`: pin the list to that subtree (null clears it, undefined keeps it).
- * Makes sure errors and warnings are visible, since this is reached from error / warn badges.
+ * Opens Problems. `scope`: only those inside it (null: all, undefined: as it was). It is reached from a count of
+ * errors and warnings, so no other filter may hide one of those.
  */
 export function openBroken(opts?: { scope?: EntityId | null }): void {
   const cur = store.state.broken;
   const sev = new Set<IssueSeverity>([...cur.severities, 'error', 'warn']);
-  const patch: Partial<BrokenState> = { severities: SEVERITIES.filter((x) => sev.has(x)), offset: 0 };
+  const patch: Partial<BrokenState> = { severities: SEVERITIES.filter((x) => sev.has(x)), kindsOff: [], q: '' };
   if (opts && opts.scope !== undefined) patch.scopeId = opts.scope;
   setBroken(patch);
   setTab('broken');
@@ -370,9 +740,11 @@ function sameArray(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
-function currentHash(s: AppState): string {
-  return encodeHash({
-    tab: s.tab,
+/** Undefined while there is no page yet: the address then stays empty. */
+function currentHash(s: AppState): string | undefined {
+  const page = activePage(s);
+  return page && encodeHash({
+    page,
     selection: s.selection,
     expanded: s.expanded,
     kinds: s.mapKinds,
@@ -388,7 +760,7 @@ export function startHashSync(): () => void {
   let last = '';
   const write = () => {
     const h = currentHash(store.state);
-    if (h === last) return;
+    if (h === undefined || h === last) return;
     last = h;
     const want = `#${h}`;
     if (location.hash !== want) {
@@ -403,7 +775,6 @@ export function startHashSync(): () => void {
     const d = decodeHash(location.hash);
     const s = store.state;
     const patch: Partial<AppState> = {};
-    if (d.tab && d.tab !== s.tab) patch.tab = d.tab;
     const expanded = [...new Set(d.expanded ?? [])].sort();
     if (!sameArray(expanded, s.expanded)) patch.expanded = expanded;
     const kinds = d.kinds ?? [...DEFAULT_MAP_KINDS];
@@ -411,11 +782,10 @@ export function startHashSync(): () => void {
     patch.externals = d.externals ?? false;
     patch.hideTests = d.hideTests ?? false;
     patch.mapIssuesOnly = d.issuesOnly ?? false;
-    patch.systemSelection = d.system ?? null;
     last = location.hash.replace(/^#/, '');
     store.set(patch);
-    const sel = d.selection ?? null;
-    if (!selectionEquals(sel, store.state.selection)) select(sel);
+    const page = pageIn(d) ?? activePage(s);
+    if (page) show(openIn(s.main, page, true), { selection: d.selection ?? null, system: d.system ?? null });
   };
   const unsub = store.subscribe(write);
   window.addEventListener('hashchange', onHashChange);
