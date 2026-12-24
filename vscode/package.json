@@ -2,7 +2,7 @@
   "name": "lay",
   "displayName": "lay",
   "description": "See how your apps and code connect, with a file and line behind every link.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "shadowskeep",
   "license": "MIT",
   "repository": {

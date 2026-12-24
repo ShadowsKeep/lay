@@ -1,6 +1,6 @@
 {
   "name": "@shadowskeep/lay",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "See how your apps and code connect, with a file and line behind every link.",
   "keywords": [
     "typescript",
