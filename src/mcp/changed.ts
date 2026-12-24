@@ -7,8 +7,6 @@ import path from 'node:path';
 import { compareStrings } from '../model/types.js';
 import { segmentsBelow } from '../store/outdir.js';
 
-const MAX_LISTED = 20;
-
 export function changedSince(root: string, scannedAt: string, files: Iterable<string>): string[] {
   const scanned = Date.parse(scannedAt);
   let isProject = false;
@@ -29,5 +27,5 @@ export function changedSince(root: string, scannedAt: string, files: Iterable<st
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') changed.push(file);
     }
   }
-  return changed.sort(compareStrings).slice(0, MAX_LISTED);
+  return changed.sort(compareStrings);
 }

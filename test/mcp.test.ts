@@ -414,6 +414,31 @@ describe('tools', () => {
     await s.close();
   });
 
+  it('says how many files changed when it names only 20 of them', async () => {
+    const many = path.join(base, 'many');
+    const callers = Array.from({ length: 25 }, (_, i) => `src/caller-${String(i).padStart(2, '0')}.ts`);
+    put(many, 'package.json', '{"name":"many"}\n');
+    put(many, 'src/target.ts', 'export function target(): void {}\n');
+    callers.forEach((file, i) => put(many, file, `import { target } from './target';\nexport function caller${i}(): void {\n  target();\n}\n`));
+    await scanned(many);
+    const s = start(['--root', many]);
+    await s.init();
+    const later = new Date(Date.now() + 60_000);
+    const edit = (files: string[]) => files.forEach((file) => utimesSync(path.join(many, file), later, later));
+    const ask = async () => (await s.call('touches', { target: 'src/target.ts#target', limit: 50 })).data;
+
+    edit(callers.slice(0, 20));
+    const all = await ask();
+    expect(all.changedSinceScan).toEqual(callers.slice(0, 20));
+    expect(all).not.toHaveProperty('changedSinceScanTotal');
+
+    edit(callers);
+    const cut = await ask();
+    expect(cut.changedSinceScan).toEqual(callers.slice(0, 20));
+    expect(cut.changedSinceScanTotal).toBe(25);
+    await s.close();
+  });
+
   it('takes only a little of "*" in a node name, where more would hang the server', async () => {
     const s = start();
     await s.init();

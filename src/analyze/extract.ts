@@ -912,6 +912,23 @@ function makeResolver(env: ExtractEnv, sf?: ts.SourceFile): Resolver {
     }
   };
 
+  /**
+   * An external taken from a package's module object (`await import('pkg')`, a namespace) is named after that
+   * package, as with a static import, not after the one it re-exports from.
+   */
+  const refineByModule = (from: ts.Node, r: Resolved): Resolved => {
+    if (!r.id.startsWith('ext:')) return r;
+    let decl: ts.Declaration | undefined;
+    try {
+      decl = checker.getTypeAtLocation(from).getSymbol()?.declarations?.[0];
+    } catch {
+      return r;
+    }
+    // a module's own file only: a built-in is declared by name inside @types/node, and keeps its full id
+    const x = decl && ts.isSourceFile(decl) ? extForDecl(decl) : undefined;
+    return x ? { id: liftUndeclaredExternal(x, decl!), lifted: false } : r;
+  };
+
   const resolveSymbol = (sym: ts.Symbol | undefined, depth = 0): Resolved | undefined => {
     if (!sym) return undefined;
     let alias: ts.Symbol | undefined;
@@ -957,7 +974,7 @@ function makeResolver(env: ExtractEnv, sf?: ts.SourceFile): Resolver {
       for (const d of decls) {
         const member = destructuredMember(d);
         const r = member && resolveSymbol(member, depth + 1);
-        if (r) return r;
+        if (r) return refineByModule(d.parent, r);
       }
     }
     for (const d of decls) {
@@ -976,11 +993,9 @@ function makeResolver(env: ExtractEnv, sf?: ts.SourceFile): Resolver {
     else if (p && ts.isQualifiedName(p) && p.right === name) qualifier = p.left;
     if (!qualifier) return r;
     const left = leftmostIdentifier(qualifier);
-    if (!left) return r;
-    const s = symbolAt(left);
-    if (!s || !(s.flags & ts.SymbolFlags.Alias)) return r;
-    const x = aliasBareExt(s);
-    return x ? { id: x, lifted: false } : r;
+    const s = left && symbolAt(left);
+    const x = s && s.flags & ts.SymbolFlags.Alias ? aliasBareExt(s) : undefined;
+    return x ? { id: x, lifted: false } : refineByModule(qualifier, r);
   };
 
   const resolveName = (id: ts.Node): Resolved | undefined => refineByQualifier(id, resolveSymbol(symbolAt(id)));
