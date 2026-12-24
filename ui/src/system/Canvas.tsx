@@ -4,31 +4,36 @@
  * Layout is keyed on its input only, so selection, hover and the text filter never relayout.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { iconPath } from '../frame/icons';
+import { IconButton } from '../frame/TitleRow';
 import type { SystemModel } from '../../../src/system/types';
 import { liveEdgeClass, liveNodeClass, liveStrokeWidth, type LinkDecoration, type LiveDecorations } from '../live/decorate';
 import { LiveNodeBadge } from '../live/LiveBadge';
+import { cutTo, textWidth } from '../measure';
+import { knownPart } from '../search';
 import { tint } from './bits';
 import { runSystemElk } from './elk';
-import { attrLine, linkStyleOf, nodeStyleOf, truncateText, type Highlight, type Selection, type ViewEdge, type ViewGraph, type ViewNode } from './graph';
+import { linkStyleOf, nodeStyleOf, type Highlight, type Selection, type ViewEdge, type ViewGraph, type ViewNode } from './graph';
 import {
-  CHAR_W,
   HEADER_H,
-  SMALL_CHAR_W,
+  NAME_X,
+  SMALL,
   anchorTransform,
   arrowHead,
+  boxEnd,
   buildSysElk,
   frameBoxes,
   fitTransform,
+  headText,
   layoutSystem,
   midpoint,
   nodeLabel,
-  nodeSubLabel,
   pathFor,
   type SysLayout,
   type SysPEdge,
   type SysPNode,
 } from './layout';
-import { edgeClass, edgeLabel, edgeStrokeWidth, edgeTooltip, nodeClass, nodeMarker, nodeTooltip, type VisualState } from './present';
+import { edgeClass, edgeLabel, edgeStrokeWidth, edgeTooltip, nodeClass, nodeTooltip, type VisualState } from './present';
 
 const MIN_K = 0.04;
 const MAX_K = 3;
@@ -46,17 +51,24 @@ export interface CanvasProps {
   textActive: boolean;
   /** Live traffic on the drawn edges and boxes; absent while the overlay is off. */
   live?: LiveDecorations;
-  /** Centre on this node once it is laid out; bump `n` to repeat. */
   /** Boxes to bring into view (one node, or a link's two ends); `n` changes on every request. */
   focus?: { ids: string[]; n: number };
   /** Bump to fit the whole graph. */
   fitToken: number;
   onSelect: (sel: Selection | undefined) => void;
+  /** Opens or closes a box that holds others. */
   onToggle: (id: string) => void;
+  /** A double click on a box, or Enter. */
+  onOpen?: (id: string) => void;
+  /** A right click: on a box, a line, or neither. */
+  onMenu?: (e: MouseEvent, on: { node?: string; edge?: ViewEdge }) => void;
+  /** The explanation of the lines, bottom left. */
+  showKey?: boolean;
   /** Focus views: lay the boxes out in columns (instant) instead of running ELK. */
   columns?: (view: ViewGraph) => SysLayout;
-  /** Return true when a click on a line was handled (it opened something). */
+  /** Return true when a click on a line was handled. */
   onEdge?: (edge: ViewEdge) => boolean;
+  onEdgeOpen?: (edge: ViewEdge) => void;
   /**
    * Part of a scrolling page: the diagram scales with the page width (not below readable, then it scrolls
    * sideways), and the wheel and the page keep scrolling. No pan, zoom or fit.
@@ -74,13 +86,13 @@ interface Laid {
   key: string;
 }
 
-export function Canvas({ view, styles, highlight, textActive, live, focus, fitToken, onSelect, onToggle, columns, onEdge, page, label }: CanvasProps) {
+export function Canvas({ view, styles, highlight, textActive, live, focus, fitToken, onSelect, onToggle, onOpen, onMenu, showKey = true, columns, onEdge, onEdgeOpen, page, label }: CanvasProps) {
   const key = useMemo(
     () =>
       columns
         ? JSON.stringify([view.nodes.map((n) => [n.id, n.title, n.sub]), view.edges.map((e) => [e.key, e.label])])
-        : JSON.stringify(buildSysElk(view, styles).elk),
-    [view, styles],
+        : JSON.stringify(buildSysElk(view).elk),
+    [view],
   );
   const columnsRef = useRef(columns);
   columnsRef.current = columns;
@@ -100,7 +112,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     if (columns) return;
     const my = ++seq.current;
     setBusy(true);
-    layoutSystem(view, runSystemElk, styles).then((layout) => {
+    layoutSystem(view, runSystemElk).then((layout) => {
       if (my !== seq.current) return;
       setLaid({ layout, key });
       setBusy(false);
@@ -161,12 +173,40 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const nodes = laidRef.current?.layout.nodes ?? [];
     const boxes = ids.flatMap((id) => nodes.find((n) => n.id === id) ?? []);
     const { w, h } = viewport();
+    const { x, y, k } = tf.current;
+    const seen = (at: number, size: number, room: number) => at >= 0 && at + size <= room;
+    // already in sight and large enough to read: the map stays where it is
+    if (boxes.length && w && h && k >= 0.5 && boxes.every((b) => seen(b.x * k + x, b.w * k, w) && seen(b.y * k + y, b.h * k, h))) return true;
     const next = frameBoxes(boxes, w, h, Math.min(1.25, Math.max(0.8, tf.current.k)));
     if (!next) return false;
     tf.current = next;
     autoFit.current = false;
     applyTf();
     return true;
+  };
+  const pickedNow = useRef<string[]>([]);
+  pickedNow.current = highlight ? [...highlight.selected, ...(highlight.edges.size ? highlight.neighbours : [])] : [];
+  /** Moves the map no further than needed to have these boxes in sight. */
+  const reveal = (ids: readonly string[]) => {
+    const box = laidRef.current?.layout.nodes.find((n) => ids.includes(n.id));
+    const { w, h } = viewport();
+    if (!box || !w || !h) return;
+    const t = tf.current;
+    const into = (at: number, size: number, room: number) => (at < 16 ? 16 - at : at + size > room - 16 ? Math.max(16 - at, room - 16 - at - size) : 0);
+    const dx = into(box.x * t.k + t.x, box.w * t.k, w);
+    const dy = into(box.y * t.k + t.y, box.h * t.k, h);
+    if (!dx && !dy) return;
+    tf.current = { ...t, x: t.x + dx, y: t.y + dy };
+    applyTf();
+  };
+  /** Around the middle. */
+  const zoom = (by: number) => {
+    const { w, h } = viewport();
+    const { x, y, k } = tf.current;
+    const k2 = Math.min(MAX_K, Math.max(MIN_K, k * by));
+    tf.current = { k: k2, x: w / 2 - (w / 2 - x) * (k2 / k), y: h / 2 - (h / 2 - y) * (k2 / k) };
+    autoFit.current = false;
+    applyTf();
   };
   const anyVisible = () => {
     const l = laidRef.current?.layout;
@@ -219,7 +259,15 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const el = wrapRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
+      // the whole map stays in sight, unless its words would get much smaller: then it is what is picked
+      const before = tf.current;
       if (autoFit.current) fit();
+      if (!pickedNow.current.length) return;
+      if (autoFit.current && tf.current.k < before.k * 0.8) {
+        tf.current = before;
+        applyTf();
+      }
+      reveal(pickedNow.current);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -349,18 +397,19 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
 
   const nodeEl = (p: SysPNode) => {
     const vn = vnOf(p);
-    const Component = p.container ? ContainerNode : LeafNode;
     const badge = live?.nodes.get(p.id);
     return (
       <g key={p.id}>
-        <Component
+        <Box
           p={p}
           vn={vn}
           styles={styles}
           cls={`${nodeClass(vn, nodeState(p.id))} ${liveNodeClass(badge)}${vn.tone ? ` sn-tone-${vn.tone}` : ''}${vn.action ? ' sn-go' : ''}`}
-          once={!!columns}
+          once={!!page || vn.action === 'more' || vn.action === 'list'}
           onClick={() => onSelect({ type: 'node', id: p.id })}
+          onOpen={() => (vn.expandable ? toggle(p, vn) : onOpen?.(p.id))}
           onToggle={() => toggle(p, vn)}
+          onMenu={onMenu && ((e) => onMenu(e, { node: p.id }))}
         />
         {badge ? (
           <g transform={`translate(${p.x},${p.y})`}>
@@ -371,13 +420,29 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     );
   };
 
+  /** The words on a line. Without words of its own a line only says what it does while it is picked, or is one of what is picked. */
+  const written: Array<{ x: number; y: number; w: number }> = [];
+  const wordsOf = (e: SysPEdge, ve: ViewEdge): { text: string; at: { x: number; y: number } } | undefined => {
+    if (ve.label && e.labelAt) return { text: ve.label, at: e.labelAt };
+    if (ve.plain || !highlight || !(highlight.edges.has(e.key) || highlight.near.has(e.key)) || highlight.near.size > MOST_WORDS) return undefined;
+    const n = ve.links.length;
+    const text = `${linkStyleOf(styles, ve.kind).label}${n > 1 ? ` ×${n}` : ''}`;
+    if (e.labelAt) return { text, at: e.labelAt };
+    // only where they do not cover a box or other words: the tip and the details say it as well
+    const part = flatPart(e.points);
+    const w = textWidth(text, SMALL) + 8;
+    if (part.length < w + 8 || written.some((x) => Math.abs(x.x - part.x) < (x.w + w) / 2 && Math.abs(x.y - part.y) < 16)) return undefined;
+    written.push({ ...part, w });
+    return { text, at: part };
+  };
+
   return (
     <div class={`sv-canvas${page ? ' sv-canvas-page' : ''}`} ref={wrapRef}>
       <svg
         ref={svgRef}
         class="sv-svg"
         role="img"
-        aria-label={label ?? 'system topology'}
+        aria-label={label ?? 'How the parts connect'}
         viewBox={page && layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
         style={page && layout ? { maxWidth: `${layout.width}px`, minWidth: `${Math.round(layout.width * READABLE_K)}px` } : undefined}
         onPointerDown={page ? undefined : onPointerDown}
@@ -386,6 +451,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
         onPointerCancel={page ? undefined : endDrag}
         onClickCapture={onClickCapture}
         onClick={() => onSelect(undefined)}
+        onContextMenu={onMenu && ((e) => onMenu(e, {}))}
       >
         {layout && layout.nodes.length ? (
           <g ref={vpRef}>
@@ -398,16 +464,17 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
                     key={e.key}
                     e={e}
                     ve={ve}
-                    styles={styles}
                     cls={`${edgeClass(ve, edgeState(e.key))} ${liveEdgeClass(live?.edges.get(e.key))}${ve.dashed ? ' se-dash' : ''}${ve.plain ? ' se-plain' : ''}${ve.weak ? ' se-weak' : ''}`}
                     deco={live?.edges.get(e.key)}
                     title={[ve.plain ? '' : (ve.tip ?? (page ? edgeLabel(ve, styles) : edgeTooltip(ve, names, styles))), live?.edges.get(e.key)?.title].filter(Boolean).join('\n')}
                     onEnter={() => showTip(e, ve)}
                     onLeave={hideTip}
+                    onMenu={onMenu && ((ev) => onMenu(ev, { edge: ve }))}
                     onClick={() => {
                       if (onEdge?.(ve) || !ve.links.length) return;
                       onSelect(ve.links.length === 1 ? { type: 'link', id: ve.links[0].id } : { type: 'edge', key: ve.key });
                     }}
+                    onOpen={onEdgeOpen && (() => onEdgeOpen(ve))}
                   />
                 );
               })}
@@ -419,14 +486,14 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
               </text>
             ))}
             {layout.edges.map((e) => {
-              const text = veOf(e).label;
-              if (!text || !e.labelAt) return null;
-              const w = text.length * SMALL_CHAR_W + 8;
+              const words = wordsOf(e, veOf(e));
+              if (!words) return null;
+              const w = textWidth(words.text, SMALL) + 8;
               return (
-                <g key={e.key} class={`se-label${highlight && !highlight.near.has(e.key) && !highlight.edges.has(e.key) ? ' se-dim' : ''}`} transform={`translate(${e.labelAt.x},${e.labelAt.y})`}>
-                  <rect x={-w / 2} y={-7.5} width={w} height={15} />
-                  <text y={3.5} text-anchor="middle">
-                    {text}
+                <g key={e.key} class={`se-label${highlight && !highlight.near.has(e.key) && !highlight.edges.has(e.key) ? ' se-dim' : ''}`} transform={`translate(${words.at.x},${words.at.y})`}>
+                  <rect x={-w / 2} y={-8} width={w} height={16} rx={3} />
+                  <text y={4} text-anchor="middle">
+                    {words.text}
                   </text>
                 </g>
               );
@@ -436,184 +503,167 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
       </svg>
       <div class="sv-tip" ref={tipRef} />
       {page ? null : (
-        <div class="sv-status">
-          {busy ? <span class="sv-busy">laying out…</span> : null}
-          {layout?.fallback ? <span class="sv-warntext">ELK failed: grid layout</span> : null}
-          <span>
-            {view.nodes.length} {columns ? 'boxes' : 'nodes'} · {view.edges.length} {columns ? 'lines' : 'edges'} · {zoomPct}%
-          </span>
+        <div class="sv-zoom" role="group" aria-label="Zoom">
+          {layout?.fallback ? <span class="sv-warntext">drawn as a plain grid</span> : null}
+          <IconButton name="minus" label="Zoom Out" on={() => zoom(1 / 1.25)} />
+          <span class="sv-zoom-n">{zoomPct}%</span>
+          <IconButton name="plus" label="Zoom In" on={() => zoom(1.25)} />
+          <IconButton name="fit" label="Fit to Window" hint="f" on={fit} />
         </div>
       )}
-      <div class="sv-legend" aria-label="line styles">
-        {columns ? (
-          <>
-            {(
-              [
-                ['writes', 'writes', ''],
-                ['reads', 'reads', ''],
-                ['http', 'calls', ''],
-                ['triggers', 'saving starts', ' sv-ls-inferred'],
-              ] as const
-            ).map(([kind, label, dash]) => (
-              <span key={kind}>
-                <i class={`sv-ls${dash}`} style={{ borderTopColor: tint(linkStyleOf(styles, kind).color) }} />
-                {label}
-              </span>
-            ))}
-            {view.edges.some((e) => e.weak) ? (
-              <span>
-                <i class="sv-ls sv-ls-weak" />
-                same record
-              </span>
-            ) : null}
-            {view.edges.some((e) => e.intended) ? (
-              <span>
-                <i class="sv-ls sv-ls-map" />
-                your map
-              </span>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <span>
-              <i class="sv-ls" />
-              declared
-            </span>
-            <span>
-              <i class="sv-ls sv-ls-inferred" />
-              inferred
-            </span>
-            <span>
-              <i class="sv-ls sv-ls-map" />
-              user map
-            </span>
-            <span class="sv-legend-missing">✗ missing</span>
-            <span class="sv-legend-ok">✓ confirmed</span>
-          </>
-        )}
-      </div>
-      {page ? null : <div class="sv-help">{columns ? 'click a box to open it · scroll · ctrl+wheel zoom · esc back' : 'click select · dbl-click expand/collapse · drag pan · wheel zoom · f fit'}</div>}
+      {busy ? <div class="sv-progress" role="progressbar" aria-label="Drawing the map" /> : null}
+      {showKey && layout?.edges.length ? <MapKey edges={layout.edges.map(veOf)} live={!!live} /> : null}
+    </div>
+  );
+}
+
+/** Above this many lines around what is picked, their words would cover the map. */
+const MOST_WORDS = 14;
+
+/** The middle of the longest level part of a line: where words fit best. */
+function flatPart(points: SysPEdge['points']): { x: number; y: number; length: number } {
+  let best: { x: number; y: number } | undefined;
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [p, q] = [points[i - 1], points[i]];
+    const w = Math.abs(q.x - p.x);
+    if (Math.abs(q.y - p.y) < 1 && w > length) {
+      length = w;
+      best = { x: (p.x + q.x) / 2, y: p.y };
+    }
+  }
+  return { ...(best ?? midpoint(points)), length };
+}
+
+/** Only the kinds of line that are on the screen now. */
+function MapKey({ edges, live }: { edges: ViewEdge[]; live: boolean }) {
+  const some = (is: (e: ViewEdge) => boolean) => edges.some((e) => !e.plain && is(e));
+  const rows: Array<[shown: boolean, cls: string, text: string]> = [
+    [some((e) => !e.inferred && !e.dashed && !e.weak && e.status !== 'missing'), 'sv-ls', 'Seen in the code'],
+    [some((e) => e.inferred && !e.dashed), 'sv-ls sv-ls-inferred', 'Worked out'],
+    [some((e) => !!e.dashed), 'sv-ls sv-ls-saving', 'Saving starts it'],
+    [some((e) => !!e.weak), 'sv-ls sv-ls-weak', 'Same record'],
+    [some((e) => e.status === 'confirmed'), 'sv-ls-tick', 'In your map, found'],
+    [some((e) => e.status === 'missing'), 'sv-ls-cross', 'In your map, not found'],
+    [live, 'sv-ls sv-ls-live', 'Live traffic'],
+  ];
+  return (
+    <div class="sv-legend" aria-label="Kinds of line">
+      {rows.map(([shown, cls, text]) =>
+        shown ? (
+          <span key={text}>
+            <i class={cls}>{cls === 'sv-ls-tick' ? '✓' : cls === 'sv-ls-cross' ? '✗' : ''}</i>
+            {text}
+          </span>
+        ) : null,
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- pieces
 
-interface NodeProps {
+interface BoxProps {
   p: SysPNode;
   vn: ViewNode;
   cls: string;
   styles: SystemModel['styles'];
   /** A double click counts once: the first click may have changed the whole picture. */
-  once?: boolean;
+  once: boolean;
   onClick: () => void;
+  onOpen: () => void;
   onToggle: () => void;
+  onMenu?: (e: MouseEvent) => void;
 }
 
-const GLYPH_X = 7;
-const glyphBox = (glyph: string) => glyph.length * 6.2 + 8;
-
-function nodeHandlers(p: NodeProps) {
-  return {
-    onClick: (e: MouseEvent) => {
-      e.stopPropagation();
-      if (p.once && e.detail > 1) return;
-      p.onClick();
-    },
-    onDblClick: (e: MouseEvent) => {
-      e.stopPropagation();
-      p.onToggle();
-    },
-  };
-}
-
-function Glyph({ styles, kind, y }: { styles: SystemModel['styles']; kind: string; y: number }) {
+/** lay's icon for a kind it knows. A kind that a pack made up has the pack's short text, in the pack's colour. */
+function KindMark({ styles, kind, y }: { styles: SystemModel['styles']; kind: string; y: number }) {
+  // a box that is no part: "3 more", or a note that there is nothing
+  if (kind === 'more') return null;
+  const icon = knownPart(kind);
+  if (icon) return <path class={`sn-icon ic-${icon}`} d={iconPath(icon)} transform={`translate(8,${y})`} />;
   const s = nodeStyleOf(styles, kind);
-  const w = glyphBox(s.glyph);
   const c = tint(s.color);
   return (
     <>
-      <rect class="sn-tag" x={GLYPH_X} y={y} width={w} height={14} style={c ? { stroke: c } : undefined} />
-      <text class="sn-glyph" x={GLYPH_X + w / 2} y={y + 10.5} text-anchor="middle" style={c ? { fill: c } : undefined}>
-        {s.glyph}
+      <rect class="sn-tag" x={8} y={y} width={16} height={16} rx={3} style={c ? { stroke: c } : undefined} />
+      <text class="sn-glyph" x={16} y={y + 11.5} text-anchor="middle" style={c ? { fill: c } : undefined}>
+        {s.glyph.slice(0, 2)}
       </text>
     </>
   );
 }
 
-function Marker({ p, vn, onClick }: { p: SysPNode; vn: ViewNode; onClick: () => void }) {
-  const m = nodeMarker(vn);
-  if (!m) return null;
-  const w = Math.max(14, m.text.length * SMALL_CHAR_W + 8);
+function Box({ p, vn, cls, styles, once, onClick, onOpen, onToggle, onMenu }: BoxProps) {
+  const end = boxEnd(vn);
+  const tall = p.h > HEADER_H && !p.container;
+  const icon = tall ? (p.h - 16) / 2 : (HEADER_H - 16) / 2;
+  const room = p.w - NAME_X - end.w - 8;
+  // the overview brings its own text and one width for a column: cut it to the box
+  const name = vn.title === undefined ? nodeLabel(vn) : cutTo(vn.title, room);
+  const more = p.container ? headText(vn) : '';
+  let right = p.w - 8;
+  const place = (w: number) => (right -= w) + w;
+  const turn = vn.expandable || vn.collapsed ? place(16) - 13 : undefined;
+  const count = end.more ? place(textWidth(end.more, SMALL) + 8) : 0;
+  const mark = end.marker ? place(textWidth(end.marker.text, SMALL) + 8) : 0;
+  const left = vn.node.kind === 'more' ? 10 : NAME_X;
   return (
     <g
-      class={`sn-marker sn-marker-${m.level}`}
-      transform={`translate(${p.w - w + 5},-6)`}
+      class={cls}
+      data-nid={p.id}
+      transform={`translate(${p.x},${p.y})`}
       onClick={(e) => {
         e.stopPropagation();
-        onClick();
+        if (!once || e.detail < 2) onClick();
       }}
+      onDblClick={(e) => {
+        e.stopPropagation();
+        if (!once) onOpen();
+      }}
+      onContextMenu={onMenu}
     >
-      <title>{m.title}</title>
-      <rect width={w} height={13} rx={2} />
-      <text x={w / 2} y={10} text-anchor="middle">
-        {m.text}
-      </text>
-    </g>
-  );
-}
-
-function LeafNode(props: NodeProps) {
-  const { p, vn, cls, styles } = props;
-  const titleX = GLYPH_X + glyphBox(nodeStyleOf(styles, vn.node.kind).glyph) + 6;
-  // focus views bring their own text and a fixed width: cut it to the box
-  const title = vn.title === undefined ? nodeLabel(vn) : truncateText(vn.title, Math.floor((p.w - titleX - 6) / CHAR_W));
-  const line = vn.sub === undefined ? nodeSubLabel(vn, styles) : truncateText(vn.sub, Math.floor((p.w - 14) / SMALL_CHAR_W));
-  return (
-    <g class={cls} data-nid={p.id} transform={`translate(${p.x},${p.y})`} {...nodeHandlers(props)}>
       <title>{vn.title === undefined ? nodeTooltip(vn, styles) : `${vn.node.kind === 'more' ? vn.title : vn.node.name}\n${vn.sub}`}</title>
-      {vn.collapsed ? <rect class="sn-stack" x={3} y={3} width={p.w} height={p.h} /> : null}
-      <rect class="sn-box" width={p.w} height={p.h} />
-      <Glyph styles={styles} kind={vn.node.kind} y={5} />
-      <text class="sn-title" x={titleX} y={16}>
-        {title}
+      <rect class="sn-box" width={p.w} height={p.h} rx={4} />
+      {p.container ? <path class="sn-rule" d={`M0 ${HEADER_H}H${p.w}`} /> : null}
+      <KindMark styles={styles} kind={vn.node.kind} y={icon} />
+      <text class="sn-title" x={left} y={18.5}>
+        {name}
       </text>
-      <text class="sn-sub" x={8} y={31}>
-        {line}
-      </text>
-      {vn.collapsed ? (
-        <text class="sn-more" x={p.w - 6} y={16} text-anchor="end">
-          +{vn.hiddenCount}
+      {tall ? (
+        <text class="sn-sub" x={left} y={34.5}>
+          {cutTo(vn.sub ?? '', p.w - left - 8, SMALL)}
+        </text>
+      ) : more ? (
+        <text class="sn-sub" x={left + textWidth(name) + 10} y={18.5}>
+          {more}
         </text>
       ) : null}
-      <Marker p={p} vn={vn} onClick={props.onClick} />
-    </g>
-  );
-}
-
-function ContainerNode(props: NodeProps) {
-  const { p, vn, cls, styles } = props;
-  const titleX = GLYPH_X + glyphBox(nodeStyleOf(styles, vn.node.kind).glyph) + 6;
-  const label = nodeLabel(vn);
-  const attr = attrLine(vn.node);
-  return (
-    <g class={cls} data-nid={p.id} transform={`translate(${p.x},${p.y})`} {...nodeHandlers(props)}>
-      <title>{nodeTooltip(vn, styles)}</title>
-      <rect class="sn-box" width={p.w} height={p.h} />
-      <rect class="sn-head" width={p.w} height={HEADER_H} />
-      <Glyph styles={styles} kind={vn.node.kind} y={5} />
-      <text class="sn-title" x={titleX} y={16}>
-        {label}
-      </text>
-      {attr ? (
-        <text class="sn-sub" x={titleX + label.length * CHAR_W + 10} y={16}>
-          {truncateText(attr, 28)}
+      {end.marker ? (
+        <text class={`sn-marker sn-marker-${end.marker.level}`} x={mark} y={18.5} text-anchor="end">
+          <title>{end.marker.title}</title>
+          {end.marker.text}
         </text>
       ) : null}
-      <text class="sn-toggle" x={p.w - 9} y={16} text-anchor="end">
-        −
-      </text>
-      <Marker p={p} vn={vn} onClick={props.onClick} />
+      {end.more ? (
+        <text class="sn-more" x={count} y={18.5} text-anchor="end">
+          {end.more}
+        </text>
+      ) : null}
+      {turn === undefined ? null : (
+        <g
+          class="sn-toggle"
+          transform={`translate(${turn},7)`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
+          onDblClick={(e) => e.stopPropagation()}
+        >
+          <rect width={16} height={16} />
+          <path d={iconPath(p.container ? 'down' : 'right')} transform="translate(2,2) scale(0.75)" />
+        </g>
+      )}
     </g>
   );
 }
@@ -621,37 +671,32 @@ function ContainerNode(props: NodeProps) {
 interface EdgeProps {
   e: SysPEdge;
   ve: ViewEdge;
-  styles: SystemModel['styles'];
   cls: string;
   title: string;
   deco?: LinkDecoration;
   onEnter: () => void;
   onLeave: () => void;
   onClick: () => void;
+  onOpen?: () => void;
+  onMenu?: (e: MouseEvent) => void;
 }
 
-function EdgeShape({ e, ve, styles, cls, title, deco, onEnter, onLeave, onClick }: EdgeProps) {
+function EdgeShape({ e, ve, cls, title, deco, onEnter, onLeave, onClick, onOpen, onMenu }: EdgeProps) {
   const full = pathFor(e.points);
   if (!full) return null;
-  const missing = ve.status === 'missing';
-  const color = missing ? 'var(--sev-error, #dc6f6f)' : tint(linkStyleOf(styles, ve.kind).color);
   const w = liveStrokeWidth(edgeStrokeWidth(ve), deco);
-  // User-map links are drawn as two parallel rails: a wide stroke with a background-coloured core.
-  const outer = ve.intended ? w + 3 : w;
-  const ah = ve.plain ? null : arrowHead(e.points, ve.intended ? w + 1.4 : w);
-  const line = ah ? pathFor(ah.line) : full;
-  const mid = ve.status ? midpoint(e.points) : null;
+  const ah = ve.plain ? null : arrowHead(e.points, w);
+  const mid = ve.status ? flatPart(e.points) : null;
   return (
     <g class={cls} data-ekey={e.key}>
       <path class="se-halo" d={full} />
-      <path class="se-line" d={line} style={{ stroke: color, strokeWidth: outer }} />
-      {ve.intended ? <path class="se-core" d={line} style={{ strokeWidth: Math.max(1, outer - 2.4) }} /> : null}
-      {ah ? <path class="se-head" d={ah.head} style={ve.intended ? { stroke: color } : { fill: color }} /> : null}
+      <path class="se-line" d={ah ? pathFor(ah.line) : full} style={{ strokeWidth: w }} />
+      {ah ? <path class="se-head" d={ah.head} /> : null}
       {mid ? (
         <g class={`se-mark se-mark-${ve.status}`} transform={`translate(${mid.x},${mid.y})`}>
-          <circle r={missing ? 7.5 : 6} />
-          <text y={missing ? 3.8 : 3.2} text-anchor="middle">
-            {missing ? '✗' : '✓'}
+          <circle r={7} />
+          <text y={4} text-anchor="middle">
+            {ve.status === 'missing' ? '✗' : '✓'}
           </text>
         </g>
       ) : null}
@@ -660,9 +705,14 @@ function EdgeShape({ e, ve, styles, cls, title, deco, onEnter, onLeave, onClick 
         d={full}
         onMouseEnter={onEnter}
         onMouseLeave={onLeave}
+        onContextMenu={onMenu}
         onClick={(ev) => {
           ev.stopPropagation();
-          onClick();
+          if (ev.detail < 2) onClick();
+        }}
+        onDblClick={(ev) => {
+          ev.stopPropagation();
+          onOpen?.();
         }}
       >
         <title>{title}</title>

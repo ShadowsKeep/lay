@@ -3,7 +3,7 @@
 A user map is your own statement of how the system should connect. lay shows it as a layer on top of what it
 detects, and treats every declared connection as a test: **no detected connection, no pass.**
 
-Run `lay test` to check it (section 7). The System tab of `lay serve` shows the same results.
+Run `lay test` to check it (section 7). The page "Your map" of `lay serve` shows the same results.
 (`lay` on this page is short for `node /path/to/lay/dist/cli.js`.)
 
 ## 1. Install

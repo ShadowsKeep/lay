@@ -11,7 +11,7 @@ mod opening;
 mod screen;
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 #[cfg(unix)]
@@ -27,7 +27,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem, Submenu};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
@@ -48,6 +48,14 @@ const MAX_HEAP_MB: u64 = 16384;
 const START_PAGE: &str = "http://tauri.localhost/index.html";
 #[cfg(unix)]
 const START_PAGE: &str = "tauri://localhost/index.html";
+/// The guide that the page's Help menu links to: GUIDE in ui/src/frame/menus.ts.
+const GUIDE: &str = "https://github.com/ShadowsKeep/lay#readme";
+/// What a page may ask of the window, by going to `lay:<action>`: DESKTOP_ACTIONS in ui/src/desktop.ts.
+const ACTIONS: [&str; 9] = ["open", "open-with", "recent", "rescan", "browser", "close-folder", "minimize", "maximize", "exit"];
+/// What the page saves that is kept for the next start and for the app's other page: KEPT in ui/src/desktop.ts.
+const KEPT: [&str; 3] = ["lay.settings", "lay.sizes", "lay.commands"];
+/// The most of it that is taken.
+const KEPT_MAX: usize = 32 * 1024;
 /// The name Node's program has on PATH.
 #[cfg(windows)]
 const NODE: &str = "node.exe";
@@ -106,6 +114,9 @@ struct Inner {
     log: VecDeque<String>,
     error: Option<String>,
     out_of_memory: bool,
+    /// The folders as the page was last told them: it asks for one by its number.
+    recent: Vec<Project>,
+    maximized: bool,
 }
 
 #[derive(Default, Clone)]
@@ -162,16 +173,14 @@ fn file_dialog(app: &AppHandle) -> FileDialogBuilder<tauri::Wry> {
     }
 }
 
-#[tauri::command]
-async fn pick_folder(app: AppHandle) -> Option<String> {
-    app.state::<Shared>().lock().error = None;
-    let picked = file_dialog(&app).set_title("Choose a project folder").blocking_pick_folder()?;
+/// Both wait for an answer: not for the main thread.
+fn choose_folder(app: &AppHandle) -> Option<String> {
+    let picked = file_dialog(app).set_title("Choose a project folder").blocking_pick_folder()?;
     picked.into_path().ok().map(|p| plain(&p))
 }
 
-#[tauri::command]
-async fn pick_config(app: AppHandle) -> Option<String> {
-    let picked = file_dialog(&app)
+fn choose_config(app: &AppHandle) -> Option<String> {
+    let picked = file_dialog(app)
         .set_title("Choose a lay settings file")
         .add_filter("lay settings (.json)", &["json"])
         .blocking_pick_file()?;
@@ -179,13 +188,19 @@ async fn pick_config(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-fn open(app: AppHandle, project: Project) -> Result<(), String> {
-    start(&app, project, false)
+async fn pick_config(app: AppHandle) -> Option<String> {
+    choose_config(&app)
 }
 
 #[tauri::command]
-fn cancel(shared: tauri::State<'_, Shared>) {
+fn open(app: AppHandle, project: Project) {
+    switch_to(&app, project, false);
+}
+
+#[tauri::command]
+fn cancel(app: AppHandle, shared: tauri::State<'_, Shared>) {
     stop(&mut shared.lock());
+    go_to_start_page(&app);
 }
 
 /// A path as text, without the `\\?\` prefix that Node cannot load modules from.
@@ -501,9 +516,12 @@ fn show(app: &AppHandle, shared: &Shared, generation: u64, url: Url) {
         }
         inner.opening = false;
         inner.port = Some(port);
+        let folder = inner.project.as_ref().map(|p| p.folder.clone());
         drop(inner);
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.navigate(url);
+            let name = folder.as_deref().and_then(|f| Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
+            let _ = window.set_title(&name.map_or("lay".to_string(), |n| format!("{n} - lay")));
+            let _ = window.navigate(page_address(&app, url));
         }
     });
 }
@@ -559,6 +577,12 @@ fn read_recent(app: &AppHandle) -> Vec<Project> {
         .unwrap_or_default()
 }
 
+/// A folder that is opened by itself: with the settings file it was opened with before, if that is still there.
+fn as_before(recent: &[Project], folder: String) -> Project {
+    let config = recent.iter().find(|p| same_folder(&p.folder, &folder)).and_then(|p| p.config.clone());
+    Project { folder, config: config.filter(|file| Path::new(file).is_file()) }
+}
+
 fn remember(app: &AppHandle, project: &Project) {
     let mut list = read_recent(app);
     list.retain(|p| !same_folder(&p.folder, &project.folder));
@@ -570,6 +594,7 @@ fn remember(app: &AppHandle, project: &Project) {
         }
         let _ = fs::write(file, text);
     }
+    tell(app);
 }
 
 /// `--folder <dir> [--config <file>]` opens a project straight away (for shortcuts).
@@ -600,6 +625,11 @@ fn allowed(url: &Url, port: Option<u16>) -> bool {
 /// A link that opens a file in the editor. No other vscode: link is passed on: one could drive an extension.
 fn editor_link(url: &Url) -> bool {
     url.scheme() == "vscode" && url.host_str() == Some("file")
+}
+
+/// The one link of the page that opens in the browser. No other is passed on: the page shows text from scanned code.
+fn outside_link(url: &Url) -> Option<&'static str> {
+    (url.as_str() == GUIDE).then_some(GUIDE)
 }
 
 /// The page of the server this app started, for a browser: `lay.localhost` is a name that browsers on this
@@ -664,16 +694,135 @@ fn opened_outside(url: &Url) -> bool {
     true
 }
 
-fn go_to_start_page(app: &AppHandle) {
-    if let (Ok(url), Some(window)) = (Url::parse(START_PAGE), app.get_webview_window("main")) {
-        let _ = window.navigate(url);
+/// `lay:recent/2`: what a page asks for, if it is on the list.
+fn page_asks(url: &Url) -> Option<(&'static str, Option<usize>)> {
+    if url.scheme() != "lay" || !url.cannot_be_a_base() || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let (name, at) = match url.path().split_once('/') {
+        Some((name, at)) => (name, Some(at.parse().ok()?)),
+        None => (url.path(), None),
+    };
+    let action = ACTIONS.into_iter().find(|a| *a == name)?;
+    (at.is_some() == (action == "recent")).then_some((action, at))
+}
+
+/// `lay:keep?<JSON>`: what the page saved, as text by its name. Only the names in KEPT are taken.
+fn page_keeps(url: &Url) -> Option<String> {
+    if url.scheme() != "lay" || url.path() != "keep" || url.fragment().is_some() {
+        return None;
+    }
+    let (text, _) = url.query_pairs().next()?;
+    if text.len() > KEPT_MAX {
+        return None;
+    }
+    let mut all: BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
+    all.retain(|name, _| KEPT.contains(&name.as_str()));
+    serde_json::to_string(&all).ok()
+}
+
+fn kept_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join("page.json"))
+}
+
+fn save_kept(app: &AppHandle, text: &str) {
+    if let Some(file) = kept_file(app) {
+        if let Some(dir) = file.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(file, text);
     }
 }
 
-fn menu_event(app: &AppHandle, id: &str) {
+/// The address of a page with what was kept, which public/theme.js in ui/ takes over before anything is drawn. The start
+/// page and lay's page have different addresses, and so a storage each.
+fn with_kept(mut url: Url, kept: Option<String>) -> Url {
+    if let Some(kept) = kept.filter(|text| text.len() <= KEPT_MAX) {
+        url.query_pairs_mut().append_pair("kept", &kept);
+    }
+    url
+}
+
+fn page_address(app: &AppHandle, url: Url) -> Url {
+    with_kept(url, kept_file(app).and_then(|file| fs::read_to_string(file).ok()))
+}
+
+/// What the page knows of the window: `Desktop` in ui/src/desktop.ts. `bare`: the page draws the title row.
+fn told(recent: &[Project], maximized: bool) -> String {
+    let folders: Vec<&str> = recent.iter().map(|p| p.folder.as_str()).collect();
+    let desktop = serde_json::json!({ "bare": cfg!(windows), "maximized": maximized, "recent": folders });
+    format!("window.layDesktop={desktop};window.dispatchEvent(new Event('lay-desktop'));")
+}
+
+fn tell(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let recent = read_recent(app);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let script = told(&recent, maximized);
+    {
+        let shared = app.state::<Shared>();
+        let mut inner = shared.lock();
+        inner.recent = recent;
+        inner.maximized = maximized;
+    }
+    let _ = window.eval(script);
+}
+
+/// The start page that is showing already stays as it is.
+fn go_to_start_page(app: &AppHandle) {
+    if let (Ok(url), Some(window)) = (Url::parse(START_PAGE), app.get_webview_window("main")) {
+        let _ = window.set_title("lay");
+        if !window.url().is_ok_and(|now| now.scheme() == url.scheme() && now.host_str() == url.host_str()) {
+            let _ = window.navigate(page_address(app, url));
+        }
+    }
+}
+
+/// Another project in place of the one that shows. The start page says how far it is.
+fn switch_to(app: &AppHandle, project: Project, rescan: bool) {
+    go_to_start_page(app);
+    start_or_say(app, project, rescan);
+}
+
+/// What goes wrong is in the next `status`.
+fn start_or_say(app: &AppHandle, project: Project, rescan: bool) {
+    let name = Path::new(&project.folder).file_name().map(|n| n.to_string_lossy().into_owned());
+    if let (Some(name), Some(window)) = (name, app.get_webview_window("main")) {
+        let _ = window.set_title(&format!("{name} - lay"));
+    }
+    if let Err(e) = start(app, project.clone(), rescan) {
+        let shared = app.state::<Shared>();
+        let mut inner = shared.lock();
+        stop(&mut inner); // the old map is no longer on screen
+        inner.project = Some(project);
+        inner.error = Some(e);
+    }
+}
+
+/// From the page, or from the menu where the system has one. It can wait for an answer: not for the main thread.
+fn act(app: &AppHandle, action: &str, at: Option<usize>) {
     let shared = app.state::<Shared>().inner().clone();
-    match id {
+    let window = app.get_webview_window("main");
+    match action {
         "open" => {
+            if let Some(folder) = choose_folder(app) {
+                switch_to(app, as_before(&read_recent(app), folder), false);
+            }
+        }
+        "open-with" => {
+            if let Some(folder) = choose_folder(app) {
+                if let Some(config) = choose_config(app) {
+                    switch_to(app, Project { folder, config: Some(config) }, false);
+                }
+            }
+        }
+        "recent" => {
+            let project = at.and_then(|at| shared.lock().recent.get(at).cloned());
+            if let Some(project) = project {
+                switch_to(app, project, false);
+            }
+        }
+        "close-folder" => {
             {
                 let mut inner = shared.lock();
                 stop(&mut inner);
@@ -685,12 +834,7 @@ fn menu_event(app: &AppHandle, id: &str) {
         "rescan" => {
             let project = shared.lock().project.clone();
             if let Some(project) = project {
-                go_to_start_page(app);
-                if let Err(e) = start(app, project, true) {
-                    let mut inner = shared.lock();
-                    stop(&mut inner); // the old map is no longer on screen
-                    inner.error = Some(e);
-                }
+                switch_to(app, project, true);
             }
         }
         "browser" => {
@@ -700,9 +844,39 @@ fn menu_event(app: &AppHandle, id: &str) {
                 open_with_system(&browser_url(port));
             }
         }
-        "quit" => app.exit(0),
+        "minimize" => {
+            let _ = window.map(|w| w.minimize());
+        }
+        "maximize" => {
+            let _ = window.map(|w| if w.is_maximized().unwrap_or(false) { w.unmaximize() } else { w.maximize() });
+        }
+        "exit" => app.exit(0),
         _ => {}
     }
+}
+
+/// The menu bar of macOS and Linux. On Windows the page has the menus, in the one row at the top of the window.
+#[cfg(not(windows))]
+fn add_menu(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    let handle = app.handle();
+    let open_item = MenuItem::with_id(handle, "close-folder", "Open another project", true, None::<&str>)?;
+    let rescan_item = MenuItem::with_id(handle, "rescan", "Scan again", true, None::<&str>)?;
+    let browser_item = MenuItem::with_id(handle, "browser", "Open in browser", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(handle, "exit", "Quit", true, None::<&str>)?;
+    let project_menu = Submenu::with_items(handle, "Project", true, &[&open_item, &rescan_item, &browser_item, &quit_item])?;
+    // macOS needs its app and Edit menus, or Cmd+Q, Cmd+C and Cmd+V do nothing.
+    #[cfg(target_os = "macos")]
+    let menu = {
+        let menu = Menu::default(handle)?;
+        menu.insert(&project_menu, 1)?;
+        menu
+    };
+    #[cfg(not(target_os = "macos"))]
+    let menu = Menu::with_items(handle, &[&project_menu])?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| act(app, event.id().as_ref(), None));
+    Ok(())
 }
 
 fn main() {
@@ -712,35 +886,47 @@ fn main() {
         .manage(shared.clone())
         .manage(screen::Looked::default())
         .invoke_handler(tauri::generate_handler![
-            status, recent, pick_folder, pick_config, open, cancel,
+            status, recent, pick_config, open, cancel,
             screen::projects, screen::forget, screen::packs, screen::kit_preview, screen::kit_import, screen::kit_show, screen::kit_trust,
             screen::kit_untrust, screen::kit_remove, screen::kit_export, screen::kit_library, screen::kit_add, screen::ai_setup, screen::save_skill
         ])
         .setup(|app| {
-            let handle = app.handle();
-            let open_item = MenuItem::with_id(handle, "open", "Open another project", true, None::<&str>)?;
-            let rescan_item = MenuItem::with_id(handle, "rescan", "Scan again", true, None::<&str>)?;
-            let browser_item = MenuItem::with_id(handle, "browser", "Open in browser", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
-            let project_menu = Submenu::with_items(handle, "Project", true, &[&open_item, &rescan_item, &browser_item, &quit_item])?;
-            // macOS needs its app and Edit menus, or Cmd+Q, Cmd+C and Cmd+V do nothing.
-            #[cfg(target_os = "macos")]
-            let menu = {
-                let menu = Menu::default(handle)?;
-                menu.insert(&project_menu, 1)?;
-                menu
-            };
-            #[cfg(not(target_os = "macos"))]
-            let menu = Menu::with_items(handle, &[&project_menu])?;
-            app.set_menu(menu)?;
-            app.on_menu_event(|app, event| menu_event(app, event.id().as_ref()));
+            #[cfg(not(windows))]
+            add_menu(app)?;
 
             let navigation = app.state::<Shared>().inner().clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let asked = app.handle().clone();
+            let first = page_address(app.handle(), Url::parse(START_PAGE)?);
+            let page = format!("index.html{}", first.query().map(|q| format!("?{q}")).unwrap_or_default());
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page.into()))
                 .title("lay")
                 .inner_size(1400.0, 900.0)
-                .on_navigation(move |url| !opened_outside(url) && allowed(url, navigation.lock().port))
-                .build()?;
+                .min_inner_size(400.0, 270.0)
+                .initialization_script(told(&read_recent(app.handle()), false))
+                .on_page_load(|window, page| {
+                    if page.event() == tauri::webview::PageLoadEvent::Finished {
+                        tell(window.app_handle());
+                    }
+                })
+                .on_navigation(move |url| {
+                    if let Some((action, at)) = page_asks(url) {
+                        let app = asked.clone();
+                        thread::spawn(move || act(&app, action, at));
+                    } else if let Some(kept) = page_keeps(url) {
+                        save_kept(&asked, &kept);
+                    }
+                    !opened_outside(url) && allowed(url, navigation.lock().port)
+                })
+                .on_new_window(|url, _| {
+                    if let Some(link) = outside_link(&url) {
+                        open_with_system(link);
+                    }
+                    NewWindowResponse::Deny
+                });
+            // One row at the top, drawn by the page: it moves the window and has its buttons.
+            #[cfg(windows)]
+            let window = window.decorations(false).shadow(true);
+            window.build()?;
 
             if let Some(window) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
@@ -748,13 +934,19 @@ fn main() {
                     if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                         screen::dropped(&handle, paths);
                     }
+                    #[cfg(windows)]
+                    if let WindowEvent::Resized(_) = event {
+                        let now = handle.get_webview_window("main").and_then(|w| w.is_maximized().ok()).unwrap_or(false);
+                        let before = handle.state::<Shared>().lock().maximized;
+                        if now != before {
+                            tell(&handle);
+                        }
+                    }
                 });
             }
 
             if let Some(project) = project_from_args(std::env::args().skip(1)) {
-                if let Err(e) = start(app.handle(), project, false) {
-                    app.state::<Shared>().lock().error = Some(e);
-                }
+                start_or_say(app.handle(), project, false);
             }
             Ok(())
         })
@@ -797,6 +989,65 @@ mod tests {
         assert!(editor("vscode://file/home/a/b.ts:1:2"));
         assert!(!editor("vscode://publisher.extension/run"));
         assert!(!editor("https://file/a.ts"));
+    }
+
+    #[test]
+    fn only_the_guide_opens_in_the_browser() {
+        let outside = |u: &str| outside_link(&Url::parse(u).unwrap());
+        assert_eq!(outside("https://github.com/ShadowsKeep/lay#readme"), Some(GUIDE));
+        assert_eq!(outside("https://github.com/ShadowsKeep/lay/issues"), None);
+        assert_eq!(outside("https://example.com/"), None);
+        assert_eq!(outside("vscode://publisher.extension/run"), None);
+    }
+
+    #[test]
+    fn a_page_can_only_ask_for_what_is_on_the_list() {
+        let ask = |address: &str| page_asks(&Url::parse(address).unwrap());
+        assert_eq!(ask("lay:open"), Some(("open", None)));
+        assert_eq!(ask("lay:recent/2"), Some(("recent", Some(2))));
+        for no in ["lay:recent", "lay:open/1", "lay:recent/-1", "lay:recent/x", "lay:delete", "lay:", "lay://open", "lay:open?x", "http://lay/open", "vscode:open"] {
+            assert_eq!(ask(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn a_page_can_only_keep_what_is_on_the_list() {
+        let keep = |address: &str| page_keeps(&Url::parse(address).unwrap());
+        // written by keepAddress: test/desktop-links.test.ts
+        let from_page = "lay:keep?%7B%22lay.settings%22%3A%22%7B%5C%22a%5C%22%3A%5C%22b%20%26%20c%2Bd%20%C3%A9%5C%22%7D%22%7D";
+        assert_eq!(keep(from_page).unwrap(), r#"{"lay.settings":"{\"a\":\"b & c+d é\"}"}"#);
+        assert_eq!(keep("lay:keep?%7B%22other%22%3A%22x%22%7D").unwrap(), "{}");
+        for no in ["lay:keep", "lay:keep?x", "lay:keep?%7B%22lay.sizes%22%3A1%7D", "lay:open?%7B%7D", "http://lay/keep?%7B%7D"] {
+            assert_eq!(keep(no), None, "{no}");
+        }
+        assert_eq!(keep(&format!("lay:keep?%7B%22lay.sizes%22%3A%22{}%22%7D", "x".repeat(KEPT_MAX))), None);
+    }
+
+    #[test]
+    fn a_page_gets_what_was_kept_with_its_address() {
+        let page = Url::parse("http://127.0.0.1:4777/").unwrap();
+        assert_eq!(with_kept(page.clone(), None).as_str(), "http://127.0.0.1:4777/");
+        let kept = r#"{"lay.settings":"b & c+d"}"#;
+        let url = with_kept(page, Some(kept.to_string()));
+        assert_eq!(url.query_pairs().next().unwrap().1, kept);
+        assert!(allowed(&url, Some(4777)));
+    }
+
+    #[test]
+    fn a_folder_opens_with_the_settings_it_had() {
+        let file = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let before = [Project { folder: "/a".into(), config: Some(file.clone()) }, Project { folder: "/b".into(), config: Some("/gone.json".into()) }];
+        assert_eq!(as_before(&before, "/a".into()).config, Some(file));
+        assert_eq!(as_before(&before, "/b".into()).config, None);
+        assert_eq!(as_before(&before, "/c".into()).config, None);
+    }
+
+    #[test]
+    fn the_page_is_told_folders_as_text() {
+        let project = |folder: &str| Project { folder: folder.into(), config: None };
+        let script = told(&[project("C:\\a\"b"), project("C:\\c")], true);
+        let told = format!(r#"window.layDesktop={{"bare":{},"maximized":true,"recent":["C:\\a\"b","C:\\c"]}};"#, cfg!(windows));
+        assert!(script.starts_with(&told), "{script}");
     }
 
     #[test]

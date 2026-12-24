@@ -16,25 +16,25 @@ export function CronPage({ model, onOpenFunction }: CronPageProps) {
   if (!rows.length) {
     return (
       <div class="sv-page">
-        <h2 class="sv-page-h">Crons</h2>
+        <h2 class="sv-page-h">Timers</h2>
         <p class="sv-dim">No scheduled functions found in this scan.</p>
       </div>
     );
   }
   return (
     <div class="sv-page">
-      <h2 class="sv-page-h">Crons</h2>
+      <h2 class="sv-page-h">Timers</h2>
       <p class="sv-dim sv-page-sub">
         {rows.length} {rows.length === 1 ? 'schedule' : 'schedules'}. The pattern is shown as written in the code; objects are what the function reads and writes.
       </p>
       <table class="sv-table">
         <thead>
           <tr>
-            <th>when</th>
-            <th>function</th>
-            <th>app</th>
-            <th>reads</th>
-            <th>writes</th>
+            <th>When</th>
+            <th>Function</th>
+            <th>App</th>
+            <th>Reads</th>
+            <th>Writes</th>
           </tr>
         </thead>
         <tbody>

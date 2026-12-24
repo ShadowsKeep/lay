@@ -298,13 +298,18 @@ function render({ name, version, licence, source, notes, texts }) {
   return ['='.repeat(78), `${name} ${version}`, `Licence: ${licence ?? 'see the text below'}`, `Source: ${source}`, ...notes, ...body, ''].join('\n');
 }
 
+/** The notice of what tokens.json is taken from: colours, so no source map and no package names them. */
+export function themeNotice(lay) {
+  return ['='.repeat(78), readText(path.join(lay, 'ui', 'theme', 'NOTICE-vscode.txt')), ''].join('\n');
+}
+
 /** Writes dist/ui/THIRD-PARTY-NOTICES.txt for the code Vite bundled into the UI of the built lay folder. */
 export function writeUiNotices(lay) {
   const ui = path.join(lay, 'dist', 'ui');
   const dirs = new Set([...bundledPackages(ui), ...BUILD_HELPERS.map((name) => path.join(lay, 'node_modules', name))]);
   const npm = [...dirs].map(npmEntry).sort(byName);
   const head = 'THIRD-PARTY NOTICES\n\nThe files in this folder carry the software below, each under its own licence.\n';
-  writeFileSync(path.join(ui, 'THIRD-PARTY-NOTICES.txt'), [head, ...npm.map(render)].join('\n'));
+  writeFileSync(path.join(ui, 'THIRD-PARTY-NOTICES.txt'), [head, ...npm.map(render), themeNotice(lay)].join('\n'));
   return npm.length;
 }
 
@@ -334,7 +339,7 @@ export function writeNotices({ lay, out, manifest }) {
     '',
   ].join('\n');
   const section = (title, entries) => [`\n## ${title} (${entries.length})\n`, ...entries.map(render)].join('\n');
-  writeFileSync(path.join(out, 'THIRD-PARTY-NOTICES.txt'), head + section('npm packages', npm) + section('Rust', rust));
+  writeFileSync(path.join(out, 'THIRD-PARTY-NOTICES.txt'), [head + section('npm packages', npm) + section('Rust', rust), '\n## Colours\n', themeNotice(lay)].join('\n'));
   copyFileSync(path.join(lay, 'LICENSE'), path.join(out, 'LICENSE'));
   const without = [...npm, ...rust].filter((one) => !one.texts.length).map((one) => `${one.name} ${one.version}`);
   return { npm: npm.length, rust: rust.length, without };

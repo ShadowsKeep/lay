@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { TreeNode } from '../../../src/model/api';
 import { api } from '../api';
-import { countsLabel } from '../issues';
-import { openBroken, selectEntity, useStore } from '../state';
-import { errorMessage, fmtCompact, fmtNum, idTouchesFiles } from '../util';
-import { ErrorBox, KindBadge, Loading } from './common';
-import { IssueBadge } from './Issues';
+import { CodeIcon } from '../code/Thing';
+import { codeMenu, showOnCodeMap } from '../code/code-menu';
+import { many } from '../code/rows';
+import { badgeFor } from '../issues';
+import { openBroken, openMenu, selectEntity, useStore } from '../state';
+import { errorMessage, fmtCompact, idTouchesFiles } from '../util';
+import { ErrorBox, Loading } from './common';
+import { Turn } from '../frame/icons';
 
 const ROOT = '\u0000root';
 
 type Row =
   | { type: 'node'; node: TreeNode; depth: number; parentId: string | null }
   | { type: 'status'; key: string; depth: number; loading: boolean; error?: string };
+
+/** What was opened and read stays when the side bar is closed or shows something else. */
+const kept = { rev: -1, children: new Map<string, TreeNode[]>(), open: new Set<string>(), opened: false };
 
 export function Tree() {
   const rev = useStore((s) => s.dataRev);
@@ -20,16 +26,17 @@ export function Tree() {
   const flash = useStore((s) => s.flash);
   const selectedId = selection?.type === 'entity' ? selection.id : null;
 
-  const [children, setChildren] = useState<Map<string, TreeNode[]>>(() => new Map());
+  const [children, setChildren] = useState(kept.children);
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
   const [errors, setErrors] = useState<Map<string, string>>(() => new Map());
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [open, setOpen] = useState(kept.open);
   const [cursor, setCursor] = useState<string | null>(selectedId);
   const childrenRef = useRef(children);
   childrenRef.current = children;
+  kept.children = children;
+  kept.open = open;
   const inflight = useRef(new Set<string>());
   const listRef = useRef<HTMLDivElement>(null);
-  const autoOpened = useRef(false);
 
   const load = (key: string, force = false) => {
     if (inflight.current.has(key)) return;
@@ -58,23 +65,17 @@ export function Tree() {
   };
 
   // initial load + live refresh of everything already loaded
-  const firstRev = useRef(true);
   useEffect(() => {
-    if (firstRev.current) {
-      firstRev.current = false;
-      load(ROOT);
-      return;
-    }
-    const keys = [...childrenRef.current.keys()];
-    if (!keys.includes(ROOT)) keys.push(ROOT);
-    for (const k of keys) load(k, true);
+    const changed = kept.rev !== rev;
+    kept.rev = rev;
+    for (const k of new Set([ROOT, ...childrenRef.current.keys(), ...open])) load(k, changed);
   }, [rev]);
 
   // a single top-level node (the project) opens by itself
   const rootList = children.get(ROOT);
   useEffect(() => {
-    if (autoOpened.current || !rootList) return;
-    autoOpened.current = true;
+    if (kept.opened || !rootList) return;
+    kept.opened = true;
     if (rootList.length === 1 && rootList[0].hasChildren) {
       const id = rootList[0].id;
       setOpen((prev) => new Set(prev).add(id));
@@ -82,7 +83,7 @@ export function Tree() {
     }
   }, [rootList]);
 
-  // reveal the selection: open its ancestors once the Inspector has resolved them
+  // reveal the selection: open its ancestors once Details has read them
   useEffect(() => {
     if (!selectedId) return;
     setCursor(selectedId);
@@ -195,26 +196,21 @@ export function Tree() {
   const rootError = errors.get(ROOT);
   return (
     <div class="tree">
-      <div class="tree-cols">
-        <span class="tc-name">name</span>
-        <span class="tr-c">files</span>
-        <span class="tr-c">sym</span>
-        <span class="tr-c tr-loc">loc</span>
-      </div>
-      <div class="tree-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown} role="tree" aria-label="project tree">
-        {!rootList && rootError ? <ErrorBox error={rootError} what="tree" /> : null}
-        {!rootList && !rootError ? <Loading label="tree" /> : null}
-        {rootList && rootList.length === 0 ? <div class="state state-empty">Empty model.</div> : null}
+      <div class="tree-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown} role="tree" aria-label="Files">
+        {!rootList && rootError ? <ErrorBox error={rootError} what="files" /> : null}
+        {!rootList && !rootError ? <Loading text="Reading the files…" /> : null}
+        {rootList && rootList.length === 0 ? <p class="side-note">No files were found.</p> : null}
         {rows.map((r) => {
           if (r.type === 'status') {
             return (
               <div key={`status:${r.key}`} class="tr tr-status" style={{ paddingLeft: `${4 + (r.depth + 1) * 12}px` }}>
-                {r.error ? <span class="err">error: {r.error}</span> : <span class="dim">loading…</span>}
+                <span class="dim">{r.error ? `Could not be read: ${r.error}` : 'Reading…'}</span>
               </div>
             );
           }
           const n = r.node;
           const isOpen = open.has(n.id);
+          const wrong = badgeFor(n.issues);
           const cls =
             'tr' +
             (n.id === selectedId ? ' sel' : '') +
@@ -225,6 +221,7 @@ export function Tree() {
             idTouchesFiles(n.id, flash.files)
               ? ' flash'
               : '') +
+            (wrong ? ` tone-${wrong.level}` : '') +
             (n.tags?.includes('test') ? ' is-test' : '');
           return (
             <div
@@ -234,14 +231,16 @@ export function Tree() {
               role="treeitem"
               aria-expanded={n.hasChildren ? isOpen : undefined}
               aria-selected={n.id === selectedId}
-              title={`${n.id}\n${fmtNum(n.files)} files · ${fmtNum(n.symbols)} symbols · ${fmtNum(n.loc)} loc${
-                n.tags?.length ? `\ntags: ${n.tags.join(', ')}` : ''
-              }${countsLabel(n.issues) ? `\nissues: ${countsLabel(n.issues)}` : ''}`}
+              title={[n.id.slice(n.id.indexOf(':') + 1), [n.files > 1 && many(n.files, 'file'), many(n.loc, 'line')].filter(Boolean).join(', '), n.tags?.join(', ')].filter(Boolean).join('\n')}
               onClick={() => {
                 setCursor(n.id);
                 selectEntity(n.id);
               }}
-              onDblClick={() => toggle(n)}
+              onDblClick={() => (n.hasChildren && n.kind !== 'file' && n.kind !== 'class' ? toggle(n) : showOnCodeMap(n.id))}
+              onContextMenu={(e) => {
+                setCursor(n.id);
+                openMenu(e, codeMenu(n));
+              }}
             >
               <span class="tr-indent">
                 {Array.from({ length: r.depth }, (_, i) => (
@@ -256,24 +255,26 @@ export function Tree() {
                   toggle(n);
                 }}
               >
-                {n.hasChildren ? (isOpen ? '▾' : '▸') : ''}
+                {n.hasChildren ? <Turn open={isOpen} /> : ''}
               </span>
-              <KindBadge kind={n.kind} />
-              <span class={`tr-name${n.exported ? ' el-exp' : ''}`}>{n.name}</span>
-              <IssueBadge
-                counts={n.issues}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCursor(n.id);
-                  selectEntity(n.id);
-                  openBroken({ scope: n.id });
-                }}
-              />
-              {n.tags?.includes('entry') ? <span class="flag">entry</span> : null}
-              {n.tags?.includes('route') ? <span class="flag">route</span> : null}
-              <span class="tr-c">{n.files ? fmtCompact(n.files) : ''}</span>
-              <span class="tr-c">{n.symbols ? fmtCompact(n.symbols) : ''}</span>
-              <span class="tr-c tr-loc">{n.loc ? fmtCompact(n.loc) : ''}</span>
+              <CodeIcon kind={n.kind} />
+              <span class="tr-name">{n.name}</span>
+              {n.tags?.includes('entry') || n.tags?.includes('route') ? <span class="dim">{n.tags.includes('route') ? 'route' : 'entry'}</span> : null}
+              {wrong ? (
+                <button
+                  class="tr-count"
+                  tabIndex={-1}
+                  title={`${many(wrong.count, wrong.level === 'error' ? 'error' : 'warning')}. Click to list ${wrong.count === 1 ? 'it' : 'them'}.`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCursor(n.id);
+                    selectEntity(n.id);
+                    openBroken({ scope: n.id });
+                  }}
+                >
+                  {fmtCompact(wrong.count)}
+                </button>
+              ) : null}
             </div>
           );
         })}

@@ -40,6 +40,7 @@ import type {
   IssueView,
   IssuesResponse,
   ModelDiff,
+  OpenRequest,
   PathResult,
   RelationGroup,
   SearchHit,
@@ -73,10 +74,10 @@ import { type RunningServer, DEFAULT_HOST, DEFAULT_PORT, isLoopbackBind, startSe
 import { defaultOutDir, loadModel, loadRules, modelPath, saveModel } from './store/index.js';
 import { OutputRefused, assertOutDir, prepareOutDir, resolveOutDir } from './store/outdir.js';
 import { SECURITY_USAGE } from './security/usage.js';
-import { saveSystem } from './system/persist.js';
+import { loadSystem, saveSystem } from './system/persist.js';
 import { type Project, type ProjectOptions, loadProject, scanSystem } from './system/project.js';
 import { CONFIG_FILE } from './system/runtime/config.js';
-import { type ScanScope, scanAge, scanLimits, scanMismatch, scanScopeOf, withScanScope } from './system/scan-scope.js';
+import { type ScanScope, sameFolder, scanAge, scanLimits, scanMismatch, scanScopeOf, withScanScope } from './system/scan-scope.js';
 import { type InputWatcher, SystemSession, watchPackInputs } from './system/session.js';
 import { type SystemScanner, ThreadedScanner } from './system/threaded.js';
 import type { SystemModel } from './system/types.js';
@@ -908,6 +909,8 @@ export interface ServeOptions {
   /** Progress and per-update log lines. */
   log: (line: string) => void;
   debounceMs?: number;
+  /** Asks the editor that started lay to open a file. */
+  openFile?: (at: OpenRequest) => void;
   /** Test hook: analyzer module override (structurally what src/analyze/index.ts exports). */
   analyzer?: AnalyzerLike;
   /** Test hook: what runs the System scans (default: a thread of their own, or this one where there is none). */
@@ -989,6 +992,10 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       mismatched = true;
     }
   }
+  // the parts saved with that scan are shown, like the scan itself, until they are read again
+  const partsOnDisk = model && (await loadSystem(o.outDir).catch((err: unknown) => void log(`ignoring unreadable parts (${errorMessage(err)})`)));
+  // an --out that two projects share can hold the code of one and the parts of the other
+  const savedSystem = partsOnDisk && typeof partsOnDisk.root === 'string' && sameFolder(partsOnDisk.root, o.root) ? partsOnDisk : undefined;
 
   let incremental: IncrementalLike | undefined;
   let backgroundInit = false;
@@ -1044,6 +1051,8 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       server.notify({ revision, changedFiles: files, generatedAt: current.generatedAt });
       log(`[${clock()}] r${revision} · system updated: ${changeSummary(files)}`);
     },
+    onSettled: (event) => server.notifyParts(event),
+    ...(savedSystem ? { saved: savedSystem } : {}),
   });
 
   // Live traffic: what `lay live`, `lay ingest` and the capture preload stored under <out>/live, shown in
@@ -1069,6 +1078,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
     getIndex: () => index,
     getDiff: () => diff,
     watching: !!o.watch,
+    ...(o.openFile ? { openFile: o.openFile } : {}),
     log,
   }).catch(async (err: unknown) => {
     await ownLive?.handler.close();
@@ -1428,6 +1438,8 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
     );
   }
 
+  // lay's VS Code extension reads this line and opens the file: `openAsked` in vscode/src/server.ts
+  if (process.env.LAY_HOST === 'vscode') serveOpts.openFile = (at) => io.stdout(`open in the editor: ${JSON.stringify(at)}\n`);
   const parent = process.env.LAY_EXIT_WITH_PARENT === '1' ? watchParent(io.stdin ?? process.stdin) : undefined;
   try {
     const session = await runServe(serveOpts);

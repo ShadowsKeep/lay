@@ -641,6 +641,6 @@ describe('the desktop app shows kit code', () => {
   const unseen = (file: string): string => /const UNSEEN = (\/.+\/gu);/.exec(readFileSync(new URL(file, import.meta.url), 'utf8'))![1]!;
 
   it('spells out the same hidden characters as "kit show"', () => {
-    expect(unseen('../desktop/ui/app.js')).toBe(unseen('../src/system/kit/cli.ts'));
+    expect(unseen('../ui/src/start/model.ts')).toBe(unseen('../src/system/kit/cli.ts'));
   });
 });

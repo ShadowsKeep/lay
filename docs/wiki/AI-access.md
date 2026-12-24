@@ -19,7 +19,7 @@ Or add the server by hand:
 claude mcp add --transport stdio --scope user lay "--" node /path/to/lay/dist/cli.js mcp
 ```
 
-The desktop app shows this line with the right paths on its **Connect AI** page. It names the Node it found: if
+The desktop app shows this line with the right paths at **Connect AI**, when no folder is open. It names the Node it found: if
 you switch Node with a version manager and remove that version, add it again.
 
 ## The skill
@@ -35,6 +35,7 @@ The plugin brings it. Without the plugin, copy `skills/lay/SKILL.md` to `~/.clau
 | "what does this file touch?" | callers, callees and system links |
 | "what is broken?" | code and system issues with file and line |
 | "what actually ran?" | live traffic, if you collect it |
+| "is a package vulnerable?" | the answer of your last [security check](Security-check). The AI tool cannot start one |
 
 Other tools and details: [docs/AI.md](https://github.com/ShadowsKeep/lay/blob/main/docs/AI.md).
 

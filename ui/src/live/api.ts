@@ -25,10 +25,6 @@ export const ERROR_MIN_COUNT: typeof DEFAULT_ERROR_MIN_COUNT = 20;
 export const LIVE_API_BASE = '/api/live';
 export const LIVE_STREAM_URL = `${LIVE_API_BASE}/stream`;
 
-export function isWindowPreset(v: unknown): v is WindowPreset {
-  return typeof v === 'string' && (WINDOW_KEYS as readonly string[]).includes(v);
-}
-
 export class LiveApiError extends Error {
   /** HTTP status; 0 for a network error. */
   readonly status: number;

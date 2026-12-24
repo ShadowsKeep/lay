@@ -2,25 +2,26 @@
 import { useMemo } from 'preact/hooks';
 import { objectTable } from '../../../src/system/ripple';
 import type { SystemModel } from '../../../src/system/types';
-import { FnList, nameMap } from './FunctionsPage';
+import { FnList, PageNav, nameMap } from './FunctionsPage';
 
 export interface ObjectTablePageProps {
   model: SystemModel;
   objectId: string;
-  onBack: () => void;
+  /** Back to the page this one was reached from. */
+  onBack?: () => void;
+  /** Open the list of functions and routes. */
+  onAll: () => void;
   /** Open a function's page. */
   onOpenFunction: (functionId: string) => void;
 }
 
-export function ObjectTablePage({ model, objectId, onBack, onOpenFunction }: ObjectTablePageProps) {
+export function ObjectTablePage({ model, objectId, onBack, onAll, onOpenFunction }: ObjectTablePageProps) {
   const table = useMemo(() => objectTable(model, objectId), [model, objectId]);
   const names = useMemo(() => nameMap(model), [model]);
   if (!table) {
     return (
       <div class="sv-page">
-        <button class="sv-ref rp-back" onClick={onBack}>
-          functions
-        </button>
+        <PageNav onBack={onBack} onAll={onAll} />
         <p class="sv-dim">This object is not in the scan any more. Re-scan, or pick another.</p>
       </div>
     );
@@ -28,9 +29,7 @@ export function ObjectTablePage({ model, objectId, onBack, onOpenFunction }: Obj
   const { object, fields, unnamed } = table;
   return (
     <div class="sv-page">
-      <button class="sv-ref rp-back" onClick={onBack}>
-        functions
-      </button>
+      <PageNav onBack={onBack} onAll={onAll} />
       <h2 class="sv-page-h">Fields of {object.name}</h2>
       <p class="sv-dim sv-page-sub">
         What the scanned code does with each field. A dash means nothing in the scanned code, not that the field is unused: the CRM or the database itself may set or read it.
@@ -39,11 +38,11 @@ export function ObjectTablePage({ model, objectId, onBack, onOpenFunction }: Obj
         <table class="sv-table">
           <thead>
             <tr>
-              <th>field</th>
-              <th>written by</th>
-              <th>read by</th>
-              <th>selected on by</th>
-              <th>wakes when updated</th>
+              <th>Field</th>
+              <th>Written by</th>
+              <th>Read by</th>
+              <th>Selected on by</th>
+              <th>Wakes when updated</th>
             </tr>
           </thead>
           <tbody>

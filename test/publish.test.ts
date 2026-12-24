@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { themeNotice } from '../desktop/scripts/notices.mjs';
 import { VERSION } from '../src/version.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -47,6 +48,14 @@ describe('the package that goes to npm', () => {
     const notices = readFileSync(path.join(ROOT, 'dist', 'ui', 'THIRD-PARTY-NOTICES.txt'), 'utf8');
     expect(notices).toMatch(/^preact \d/m);
     expect(notices).toContain('Permission is hereby granted');
+    expect(notices.split('Visual Studio Code - Open Source')).toHaveLength(2);
+  });
+
+  it('names where its colours come from', () => {
+    const notice = themeNotice(ROOT);
+    expect(notice).toContain('Visual Studio Code');
+    expect(notice).toContain('MIT License');
+    expect(notice).toContain('Copyright (c) 2015 - present Microsoft Corporation');
   });
 
   // elkjs is EPL-2.0. A copy inside lay puts that licence on lay; a dependency keeps it on elkjs.

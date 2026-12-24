@@ -1,5 +1,6 @@
 /**
- * System view client: GET /api/system (whole SystemModel) and GET /api/system/node?id= (detail).
+ * System view client: GET /api/system?wait=0 (the whole SystemModel: the last one at once, waited for only when
+ * there is none) and GET /api/system/node?id= (detail).
  * Self-contained on purpose (no dependency on ui/src/api.ts or the app store) so the view can be
  * mounted anywhere. Types are imported type-only from the System contract (src/system/types.ts).
  */
@@ -80,7 +81,7 @@ export function normalizeSystemModel(raw: unknown): SystemModel {
 
 export const systemApi = {
   async model(signal?: AbortSignal): Promise<SystemModel> {
-    return normalizeSystemModel(await getJson<unknown>('/system', signal));
+    return normalizeSystemModel(await getJson<unknown>('/system?wait=0', signal));
   },
   node(id: string, signal?: AbortSignal): Promise<SystemNodeDetail> {
     return getJson<SystemNodeDetail>(`/system/node?id=${encodeURIComponent(id)}`, signal);

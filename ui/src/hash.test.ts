@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TABS, TAB_LABEL, decodeHash, encodeHash, selectionEquals, type HashState } from './hash';
+import { decodeHash, encodeHash, pageIn, selectionEquals, type HashState } from './hash';
 import { DEFAULT_MAP_KINDS } from './util';
 
 const nasty = [
@@ -14,7 +14,7 @@ const nasty = [
 
 function base(extra: Partial<HashState> = {}): HashState {
   return {
-    tab: 'map',
+    page: { kind: 'map' },
     selection: null,
     expanded: [],
     kinds: [...DEFAULT_MAP_KINDS],
@@ -37,9 +37,9 @@ describe('hash encode/decode', () => {
   });
 
   it('round-trips edge selections', () => {
-    const s = base({ tab: 'table', selection: { type: 'edge', from: nasty[0], to: nasty[1] } });
+    const s = base({ page: { kind: 'table' }, selection: { type: 'edge', from: nasty[0], to: nasty[1] } });
     const d = decodeHash(encodeHash(s));
-    expect(d.tab).toBe('table');
+    expect(d.page).toEqual({ kind: 'table' });
     expect(d.selection).toEqual({ type: 'edge', from: nasty[0], to: nasty[1] });
   });
 
@@ -72,19 +72,77 @@ describe('hash encode/decode', () => {
 
   it('round-trips the System tab selection', () => {
     for (const id of ['compose:service:api', 'depends-on|compose:service:api|compose:datastore:db', 'http:endpoint:a b/GET /x?y=1&z=#']) {
-      const h = encodeHash(base({ tab: 'system', system: id }));
+      const h = encodeHash(base({ page: { kind: 'system' }, system: id }));
       expect(h).not.toContain('#');
-      expect(decodeHash(`#${h}`)).toMatchObject({ tab: 'system', system: id });
+      expect(decodeHash(`#${h}`)).toMatchObject({ page: { kind: 'system' }, system: id });
     }
-    expect(encodeHash(base({ tab: 'system' }))).toBe('tab=system');
+    expect(encodeHash(base({ page: { kind: 'system' } }))).toBe('tab=system');
   });
 
-  it('has the Broken tab second (keyboard 1-8) and round-trips it', () => {
-    expect(TABS).toEqual(['map', 'broken', 'table', 'flow', 'summary', 'diff', 'cycles', 'system']);
-    expect(TAB_LABEL.broken).toBe('Broken');
-    const h = encodeHash(base({ tab: 'broken', selection: { type: 'entity', id: 'chunk:src/api' } }));
-    expect(h).toBe('tab=broken&sel=chunk:src/api');
-    expect(decodeHash(`#${h}`).tab).toBe('broken');
+  // what a link made in 0.5.1 looks like, for each of its eight tabs
+  it('opens every address of 0.5.1 as it was', () => {
+    const rest = 'sel=chunk:src/api&x=chunk:src&k=imports,calls&ext=1&nt=1&iss=1';
+    for (const kind of ['map', 'broken', 'table', 'flow', 'summary', 'diff', 'cycles'] as const) {
+      expect(decodeHash(`#tab=${kind}&${rest}`)).toEqual({
+        page: { kind },
+        selection: { type: 'entity', id: 'chunk:src/api' },
+        expanded: ['chunk:src'],
+        kinds: ['imports', 'calls'],
+        externals: true,
+        hideTests: true,
+        issuesOnly: true,
+      });
+    }
+    expect(decodeHash('#tab=flow&edge=chunk:a,chunk:b')).toEqual({ page: { kind: 'flow' }, selection: { type: 'edge', from: 'chunk:a', to: 'chunk:b' } });
+    expect(decodeHash('#tab=system&sys=compose:service:api')).toEqual({ page: { kind: 'system' }, system: 'compose:service:api' });
+  });
+
+  it('round-trips the new pages', () => {
+    for (const kind of ['timers', 'checks', 'packs', 'ai', 'settings', 'function'] as const) {
+      expect(encodeHash(base({ page: { kind } }))).toBe(`tab=${kind}`);
+      expect(decodeHash(`#tab=${kind}`)).toEqual({ page: { kind } });
+    }
+  });
+
+  it('round-trips a page about one part, whatever its id holds', () => {
+    for (const id of ['twenty:function:a&b,c#d', 'http:endpoint:a b/GET /x?y=1&z=#', 'part%20']) {
+      for (const kind of ['function', 'fields'] as const) {
+        const h = encodeHash(base({ page: { kind, id }, system: 'something else' }));
+        expect(h).not.toContain('#');
+        expect(decodeHash(`#${h}`)).toEqual({ page: { kind, id }, system: id });
+      }
+    }
+    // the list is not the page of what was picked last
+    expect(encodeHash(base({ page: { kind: 'function' }, system: 'a' }))).toBe('tab=function');
+    // a field table is always about one record
+    expect(decodeHash('#tab=fields')).toEqual({ page: { kind: 'function' } });
+  });
+
+  it('keeps how many steps away the map shows', () => {
+    expect(encodeHash(base({ page: { kind: 'system' }, system: 'a', near: 2 }))).toBe('tab=system&sys=a&near=2');
+    expect(decodeHash('#tab=system&sys=a&near=3')).toMatchObject({ near: 3 });
+    for (const bad of ['1', '4', 'x', '']) expect(decodeHash(`#tab=system&near=${bad}`).near).toBeUndefined();
+  });
+
+  it('names the pack of a page about one', () => {
+    expect(encodeHash(base({ page: { kind: 'packs', id: 'expo-router' } }))).toBe('tab=packs&pack=expo-router');
+    expect(decodeHash('#tab=packs&pack=expo-router').page).toEqual({ kind: 'packs', id: 'expo-router' });
+    expect(decodeHash('#tab=packs').page).toEqual({ kind: 'packs' });
+    expect(decodeHash('#tab=map&pack=x').page).toEqual({ kind: 'map' });
+  });
+
+  it('gives a page that comes later the nearest one there is', () => {
+    expect(decodeHash('#tab=source&sel=file:a%20b.ts&line=12')).toEqual({ page: { kind: 'map' }, selection: { type: 'entity', id: 'file:a b.ts' } });
+    expect(decodeHash('#tab=security&row=x').page).toBeUndefined();
+  });
+
+  it('knows the page of an address that names none', () => {
+    const page = (h: string) => pageIn(decodeHash(h));
+    // 0.5.1 opened these on the map
+    for (const h of ['#sel=file:a.ts', '#edge=a,b', '#x=chunk:a', '#k=calls', '#ext=1', '#tab=nope&sel=file:a.ts']) expect(page(h)).toEqual({ kind: 'map' });
+    expect(page('#sys=compose:service:api')).toEqual({ kind: 'system' });
+    expect(page('#tab=table&sel=file:a.ts')).toEqual({ kind: 'table' });
+    for (const h of ['', '#', '#zzz=1', '#tab=nope']) expect(page(h)).toBeUndefined();
   });
 
   it('encodes the Map "only issues" toggle', () => {

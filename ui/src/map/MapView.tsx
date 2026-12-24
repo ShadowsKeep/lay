@@ -3,10 +3,15 @@
  * Layout is keyed on the graph data only; selection / hover / flash are applied as classes
  * (hover via direct DOM class toggles, so pointer movement never re-renders 150+ nodes).
  */
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AggregateGraph, AggregateRequest, ModelDiff } from '../../../src/model/api';
 import type { RelationKind } from '../../../src/model/types';
 import { api } from '../api';
+import { iconPath } from '../frame/icons';
+import { IconButton } from '../frame/TitleRow';
+import { textWidth } from '../measure';
+import { codeIcon } from '../search';
+import { codeMap } from './handle';
 import { ErrorBox, Loading } from '../components/common';
 import { useActiveRev, useAsync } from '../hooks';
 import { badgeFor, countsLabel } from '../issues';
@@ -15,13 +20,11 @@ import {
   requestFit,
   select,
   setExpanded,
-  setMapKinds,
   store,
   toggleExpanded,
   useStore,
 } from '../state';
 import {
-  RELATION_KINDS,
   dominantKind,
   edgeStrokeWidth,
   errorMessage,
@@ -29,7 +32,6 @@ import {
   fmtCompact,
   idTouchesFiles,
   isSyntheticNode,
-  kindGlyph,
   kindsSummary,
   MAP_LIMIT_STEP,
 } from '../util';
@@ -37,6 +39,7 @@ import { EMPTY_OVERLAY, computeDiffOverlay, type DiffOverlay } from './diffOverl
 import { LayoutSuperseded, runElk } from './elk';
 import {
   HEADER_H,
+  NAME_X,
   arrowHead,
   buildElkGraph,
   descendantsInGraph,
@@ -47,16 +50,12 @@ import {
   pathFor,
   readLayout,
   resolveParents,
-  subLabel,
   type LayoutInput,
   type MapLayout,
   type PEdge,
   type PNode,
 } from './layout';
 
-const GLYPH_CW = 6.1; // glyph font is 10px
-const BADGE_CW = 6.2; // badge font is 10px
-const BADGE_H = 13;
 const MIN_K = 0.03;
 const MAX_K = 4;
 
@@ -92,7 +91,7 @@ export function MapView({ active }: { active: boolean }) {
   const diffSt = useAsync<ModelDiff | null>(() => (showDiff ? api.diff() : null), `diff:${showDiff}`, effRev);
 
   const graph = agg.data;
-  // Remember the frontier's root: the Inspector sends it (with the expanded set) to /api/edge.
+  // Remember the frontier's root: Details sends it (with the expanded set) to /api/edge.
   useEffect(() => {
     if (graph && typeof graph.root === 'string' && graph.root && store.state.mapRoot !== graph.root) {
       store.set({ mapRoot: graph.root });
@@ -392,16 +391,26 @@ export function MapView({ active }: { active: boolean }) {
   }, [flash, layoutGraph]);
 
   // ---------------------------------------------------------------- actions
-  const toggleKind = (k: RelationKind) => {
-    const cur = store.state.mapKinds;
-    setMapKinds(cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]);
+  /** Around the middle. */
+  const zoom = (by: number) => {
+    const [w, h] = [wrapRef.current?.clientWidth ?? 0, wrapRef.current?.clientHeight ?? 0];
+    const { x, y, k } = tf.current;
+    const k2 = Math.min(MAX_K, Math.max(MIN_K, k * by));
+    tf.current = { k: k2, x: w / 2 - (w / 2 - x) * (k2 / k), y: h / 2 - (h / 2 - y) * (k2 / k) };
+    autoFit.current = false;
+    applyTf();
   };
   const expandLevel = () => {
     if (!graph) return;
     const more = (graph.nodes ?? []).filter((n) => n.expandable && !n.expanded && !isSyntheticNode(n)).map((n) => n.id);
     setExpanded([...store.state.expanded, ...more]);
   };
-  const collapseAll = () => setExpanded([]);
+  useLayoutEffect(() => {
+    codeMap.unfold = expandLevel;
+    return () => {
+      codeMap.unfold = undefined;
+    };
+  });
   const onNodeDbl = (n: PNode) => {
     if (!layoutGraph || isSyntheticNode(n.node)) return;
     if (n.node.expandable || n.node.expanded || store.state.expanded.includes(n.id)) {
@@ -410,82 +419,19 @@ export function MapView({ active }: { active: boolean }) {
   };
 
   // ---------------------------------------------------------------- render
-  const nodeCount = graph?.nodes?.length ?? 0;
-  const edgeCount = graph?.edges?.length ?? 0;
-  const enabled = new Set(kinds);
-  const issueNodes = (graph?.nodes ?? []).filter((n) => !isSyntheticNode(n) && badgeFor(n.issues)).length;
-  const anyErrorNode = (graph?.nodes ?? []).some((n) => badgeFor(n.issues)?.level === 'error');
-  const anyWarnNode = (graph?.nodes ?? []).some((n) => badgeFor(n.issues)?.level === 'warn');
-
   let body;
   if (agg.error && !layout) {
-    body = <ErrorBox error={agg.error} what="aggregate" />;
+    body = <ErrorBox error={agg.error} what="code map" />;
   } else if (!layout) {
-    body = <Loading label={graph ? 'laying out' : 'aggregating'} />;
+    body = <Loading text={graph ? 'Drawing the map…' : 'Reading the code…'} />;
   } else if (layout.nodes.length === 0) {
-    body = <div class="state state-empty">No nodes to show. Check the relation kinds / test filters.</div>;
+    body = <p class="page-note">There is nothing to draw with what is chosen under "Shown on the Map".</p>;
   } else {
     body = null;
   }
 
   return (
     <div class="map">
-      <div class="map-tools">
-        <span class="kinds" role="group" aria-label="relation kinds">
-          {RELATION_KINDS.map((k) => (
-            <button
-              key={k}
-              class={`kt kt-${k}${enabled.has(k) ? ' on' : ''}`}
-              onClick={() => toggleKind(k)}
-              title={`${enabled.has(k) ? 'hide' : 'show'} ${k} relations`}
-              aria-pressed={enabled.has(k)}
-            >
-              <span class="sw" />
-              {k}
-            </button>
-          ))}
-        </span>
-        <label class="chk" title="include external packages (ext:*)">
-          <input type="checkbox" checked={externals} onChange={(e) => store.set({ externals: e.currentTarget.checked })} />
-          externals
-        </label>
-        <label class="chk" title="hide files tagged test">
-          <input type="checkbox" checked={hideTests} onChange={(e) => store.set({ hideTests: e.currentTarget.checked })} />
-          hide tests
-        </label>
-        <label class="chk" title="dim nodes without error / warn issues (red badge = errors, amber = warnings only)">
-          <input
-            type="checkbox"
-            checked={issuesOnly}
-            onChange={(e) => store.set({ mapIssuesOnly: e.currentTarget.checked })}
-          />
-          only issues{issueNodes ? <span class="dim"> ({fmtNum(issueNodes)})</span> : null}
-        </label>
-        {hasDiff ? (
-          <label class="chk" title="colour structure edges from /api/diff">
-            <input type="checkbox" checked={diffOverlay} onChange={(e) => store.set({ diffOverlay: e.currentTarget.checked })} />
-            diff overlay
-          </label>
-        ) : null}
-        <span class="sep" />
-        <button class="btn" onClick={expandLevel} title="expand every visible expandable node">
-          expand +1
-        </button>
-        <button class="btn" onClick={collapseAll} title="collapse everything">
-          collapse all
-        </button>
-        <button class="btn" onClick={requestFit} title="fit to view (f)">
-          fit
-        </button>
-        <span class="grow" />
-        <span class="map-status">
-          {busy ? <span class="busy">laying out…</span> : null}
-          {agg.loading && !busy ? <span class="busy">loading…</span> : null}
-          <span>
-            {fmtNum(nodeCount)} nodes · {fmtNum(edgeCount)} edges · {zoomPct}%
-          </span>
-        </span>
-      </div>
       {graph?.hidden ? (
         <div class="map-limit" role="status">
           <span>
@@ -557,21 +503,25 @@ export function MapView({ active }: { active: boolean }) {
         ) : null}
         {layout && agg.error ? (
           <div class="map-overlay-msg">
-            <ErrorBox error={agg.error} what="refresh" />
+            <ErrorBox error={agg.error} what="newest code" />
           </div>
         ) : null}
         {layoutError ? <div class="map-overlay-msg warn">{layoutError}</div> : null}
         {showDiff && diffSt.error ? (
           <div class="map-overlay-msg">
-            <ErrorBox error={diffSt.error} what="diff" />
+            <ErrorBox error={diffSt.error} what="changes" />
           </div>
         ) : null}
-        {layout && layout.nodes.length ? (
-          <Legend kinds={kinds} diff={showDiff} errors={anyErrorNode} warns={anyWarnNode} />
+        {layout?.nodes.length ? (
+          <div class="sv-zoom" role="group" aria-label="Zoom">
+            <IconButton name="minus" label="Zoom Out" on={() => zoom(1 / 1.25)} />
+            <span class="sv-zoom-n">{zoomPct}%</span>
+            <IconButton name="plus" label="Zoom In" on={() => zoom(1.25)} />
+            <IconButton name="fit" label="Fit to Window" hint="f" on={requestFit} />
+          </div>
         ) : null}
-        {layout && layout.nodes.length ? (
-          <div class="map-help">click select · dbl-click expand/collapse · drag pan · wheel zoom · f fit</div>
-        ) : null}
+        {busy || agg.loading ? <div class="sv-progress" role="progressbar" aria-label="Drawing the map" /> : null}
+        {layout ? <Legend mutual={layout.edges.some((e) => e.edge?.mutual)} diff={showDiff} /> : null}
       </div>
     </div>
   );
@@ -610,27 +560,25 @@ function nodeTitle(p: PNode): string {
   const iss = countsLabel(n.issues);
   return [
     n.id,
-    `${n.kind} · ${n.files} files · ${n.symbols} symbols · ${n.loc} loc`,
-    `in ${n.degreeIn} · out ${n.degreeOut}`,
-    iss ? `issues: ${iss} (click the badge: open in Broken)` : '',
+    `${n.kind}, ${n.files} files, ${n.symbols} symbols, ${n.loc} lines`,
+    `used by ${n.degreeIn}, uses ${n.degreeOut}`,
+    iss ? `problems: ${iss}` : '',
     n.expandable ? (n.expanded ? 'double-click to collapse' : 'double-click to expand') : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** Error (red) / warn-only (amber) count badge straddling the node's top-right corner. */
-function NodeBadge({ n }: { n: PNode }) {
+/** How many problems are in it, as text at the end of the name. */
+function Problems({ n, x }: { n: PNode; x: number }) {
   const b = isSyntheticNode(n.node) ? null : badgeFor(n.node.issues);
   if (!b) return null;
-  const label = fmtCompact(b.count);
-  const w = Math.max(BADGE_H + 2, Math.ceil(label.length * BADGE_CW + 8));
-  const x = n.w - w + 4;
-  const y = -Math.round(BADGE_H / 2);
+  const text = fmtCompact(b.count);
+  const w = Math.max(16, Math.ceil(textWidth(text, 11)) + 8);
   return (
     <g
       class={`n-ib n-ib-${b.level}`}
-      transform={`translate(${x},${y})`}
+      transform={`translate(${x},-8)`}
       onClick={(e) => {
         e.stopPropagation();
         select({ type: 'entity', id: n.id });
@@ -638,19 +586,22 @@ function NodeBadge({ n }: { n: PNode }) {
       }}
       onDblClick={(e) => e.stopPropagation()}
     >
-      <title>{`${countsLabel(n.node.issues)}\nclick: open in Broken (scoped here)`}</title>
-      <rect width={w} height={BADGE_H} rx={2} />
-      <text x={w / 2} y={BADGE_H - 3} text-anchor="middle">
-        {label}
+      <title>{`${countsLabel(n.node.issues)}\nclick: show the problems in it`}</title>
+      <rect x={-w} width={w} height={16} rx={8} />
+      <text x={-w / 2} y={12} text-anchor="middle">
+        {text}
       </text>
     </g>
   );
 }
 
+function Sign({ n }: { n: PNode }) {
+  const icon = isSyntheticNode(n.node) ? 'external' : codeIcon(n.node.kind);
+  return <path class={`sn-icon ic-${icon}`} d={iconPath(icon)} transform="translate(8,6)" />;
+}
+
 function ContainerNode(p: NodeProps) {
   const { n } = p;
-  const glyph = kindGlyph(n.node.kind);
-  const titleX = 8 + glyph.length * GLYPH_CW + 6;
   return (
     <g
       class={nodeClass('n n-cont', p)}
@@ -666,37 +617,24 @@ function ContainerNode(p: NodeProps) {
       }}
     >
       <title>{nodeTitle(n)}</title>
-      <rect class="n-box" width={n.w} height={n.h} />
-      <rect
-        class="n-head"
-        width={n.w}
-        height={HEADER_H}
-        onMouseEnter={() => p.onHover(n.id)}
-        onMouseLeave={p.onLeave}
-      />
-      <text class="n-glyph" x={8} y={16}>
-        {glyph}
-      </text>
-      <text class="n-title" x={titleX} y={16}>
+      <rect class="n-box" width={n.w} height={n.h} rx={3} />
+      <rect class="n-head" width={n.w} height={HEADER_H} rx={3} onMouseEnter={() => p.onHover(n.id)} onMouseLeave={p.onLeave} />
+      <path class="n-rule" d={`M0 ${HEADER_H}h${n.w}`} />
+      <Sign n={n} />
+      <text class="n-title" x={NAME_X} y={18.5}>
         {displayName(n.node)}
       </text>
-      <text class="n-counts" x={n.w - 20} y={16} text-anchor="end">
+      <text class="n-counts" x={NAME_X + textWidth(displayName(n.node)) + 10} y={18.5}>
         {headerCounts(n.node)}
       </text>
-      {!isSyntheticNode(n.node) ? (
-        <text class="n-toggle" x={n.w - 8} y={16} text-anchor="end">
-          −
-        </text>
-      ) : null}
-      <NodeBadge n={n} />
+      {isSyntheticNode(n.node) ? null : <path class="n-toggle" d={`M${n.w - 18} 12l4 4 4-4`} />}
+      <Problems n={n} x={n.w - 8} />
     </g>
   );
 }
 
 function LeafNode(p: NodeProps) {
   const { n } = p;
-  const glyph = kindGlyph(n.node.kind);
-  const titleX = 8 + glyph.length * GLYPH_CW + 6;
   return (
     <g
       class={nodeClass('n n-leaf', p)}
@@ -714,22 +652,13 @@ function LeafNode(p: NodeProps) {
       onMouseLeave={p.onLeave}
     >
       <title>{nodeTitle(n)}</title>
-      <rect class="n-box" width={n.w} height={n.h} />
-      <text class="n-glyph" x={8} y={15}>
-        {glyph}
-      </text>
-      <text class="n-title" x={titleX} y={15}>
+      <rect class="n-box" width={n.w} height={n.h} rx={3} />
+      <Sign n={n} />
+      <text class="n-title" x={NAME_X} y={18.5}>
         {displayName(n.node)}
       </text>
-      <text class="n-sub" x={8} y={29}>
-        {subLabel(n.node)}
-      </text>
-      {n.node.expandable && !isSyntheticNode(n.node) ? (
-        <text class="n-toggle" x={n.w - 8} y={15} text-anchor="end">
-          +
-        </text>
-      ) : null}
-      <NodeBadge n={n} />
+      {n.node.expandable && !isSyntheticNode(n.node) ? <path class="n-toggle" d={`M${n.w - 16} 10l4 4-4 4`} /> : null}
+      <Problems n={n} x={n.w - 6} />
     </g>
   );
 }
@@ -787,41 +716,16 @@ function EdgeView({
   );
 }
 
-function Legend({ kinds, diff, errors, warns }: { kinds: RelationKind[]; diff: boolean; errors: boolean; warns: boolean }) {
+/** Only the lines on the screen that need a word. */
+function Legend({ mutual, diff }: { mutual: boolean; diff: boolean }) {
+  if (!mutual && !diff) return null;
   return (
     <div class="map-legend">
-      {kinds.map((k) => (
-        <span key={k} class={`lg lg-${k}`}>
-          <span class="lg-sw" />
-          {k}
-        </span>
-      ))}
-      <span class="lg lg-mutual">
-        <span class="lg-sw" />
-        mutual
-      </span>
-      {errors ? (
-        <span class="lg lg-iss-error">
-          <span class="lg-b" />
-          errors
-        </span>
-      ) : null}
-      {warns ? (
-        <span class="lg lg-iss-warn">
-          <span class="lg-b" />
-          warnings
-        </span>
-      ) : null}
+      {mutual ? <span class="lg lg-mutual">Both ways</span> : null}
       {diff ? (
         <>
-          <span class="lg lg-added">
-            <span class="lg-sw" />
-            added
-          </span>
-          <span class="lg lg-removed">
-            <span class="lg-sw" />
-            removed
-          </span>
+          <span class="lg lg-added">Added</span>
+          <span class="lg lg-removed">Removed</span>
         </>
       ) : null}
     </div>

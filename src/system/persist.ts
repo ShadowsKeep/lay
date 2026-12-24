@@ -1,6 +1,7 @@
 /**
  * <outDir>/system.json: the last System scan, written next to the code model. It is scan OUTPUT for
- * other tools to read; lay itself always recomputes the System model from the repo's current files.
+ * other tools to read. lay itself always recomputes the System model from the repo's current files; only the
+ * page of `lay serve` shows this one, marked as being updated, until that is done.
  */
 import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
@@ -69,5 +70,6 @@ export async function loadSystem(outDir: string): Promise<SystemModel | undefine
     throw err;
   }
   const system = JSON.parse(text) as SystemModel;
-  return system.version === SYSTEM_VERSION ? system : undefined;
+  const whole = [system?.nodes, system?.links, system?.packs, system?.issues].every(Array.isArray);
+  return whole && system.version === SYSTEM_VERSION ? system : undefined;
 }

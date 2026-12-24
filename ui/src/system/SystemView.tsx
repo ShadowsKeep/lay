@@ -1,30 +1,32 @@
 /**
- * The System view: how the codebase runs and connects (GET /api/system), with a detail panel with
- * evidence, issues, connection checks and packs, plus the live traffic overlay (ui/src/live) when the
+ * The System map: how the codebase runs and connects (the model of data.ts), with live traffic drawn over it when the
  * server serves /api/live/*.
- * Two ways to draw it: focus views (focus.ts: overview -> app -> two apps side by side), which a large
- * model opens on, and the full topology map with filters.
- * Self-contained: no dependency on the workbench store, so the shell only has to mount it.
+ * Two ways to draw it: the overview (focus.ts: apps, then one app, then two apps side by side), which a large model
+ * opens on, and every part at once, with filters.
+ * This page is the drawing only. What stands around it (tree, icons, path, panel, commands) reads what is shown here,
+ * and asks for a change, through screen.ts. What is picked comes and goes through its props.
  */
-import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { SystemModel } from '../../../src/system/types';
+import { item } from '../frame/menus';
+import type { PageRef } from '../pages';
+import { valueOf } from '../settings';
+import { openMenu, pickedOnMap, showPanel, useStore } from '../state';
 import { liveGraphKey, mergeLiveGraph } from '../live/decorate';
 import { LiveLinkDetail, LiveNodeDetail } from '../live/LiveLinkDetail';
-import { LivePanel } from '../live/LivePanel';
-import { LiveToolbar } from '../live/LiveToolbar';
 import { useLive, useLiveDecorations } from '../live/useLive';
-import { SystemApiError, systemApi } from './api';
 import { Canvas } from './Canvas';
-import { runChecks } from './checks';
+import { opens } from './clicks';
+import { useSystem } from './data';
 import { EdgeDetailPanel, LinkDetailPanel, NodeDetailPanel, Overview, type DetailActions } from './Detail';
 import {
-  buildFacts,
   columnLayout,
+  factsOf,
   FOCUS_THRESHOLD,
   lineKey,
   OVERVIEW,
   parsePlace,
+  pickString,
+  pickedIn,
   pinned,
   placeExists,
   placeFor,
@@ -36,7 +38,7 @@ import {
   trailFor,
   type Place,
 } from './focus';
-import { FocusBar } from './FocusBar';
+import { FindBox } from './FindBox';
 import { ListPanel, OverviewPanel, PairPanel, UnitPanel } from './FocusPanels';
 import {
   buildIndex,
@@ -53,83 +55,57 @@ import {
   type Selection,
   type SysFilters,
   type SysIndex,
+  type ViewEdge,
   type ViewGraph,
 } from './graph';
-import { IssuesStrip } from './IssuesStrip';
-import { ChecksPanel, EmptyState, PackList } from './Panels';
-import { Toolbar } from './Toolbar';
-import { CronPage } from './CronPage';
-import { FunctionsPage } from './FunctionsPage';
-import { ObjectTablePage } from './ObjectTablePage';
-import { ViewSwitch, type PageView } from './ViewSwitch';
+import { EmptyState } from './Panels';
+import { partMenu } from './part-menu';
+import { PartsState } from './PartsState';
+import { screen, type SystemScreen } from './screen';
 import './system.css';
 
 export interface SystemViewProps {
+  /** Is it the page that is shown? Only then it answers keys. */
+  active: boolean;
   /** Jump to the code model entity a node is anchored to. */
   onOpenCodeEntity?: (entityId: string) => void;
   /** A node id or a link id (`kind|from|to`). Changing it later moves the selection (hash navigation). */
   initialSelection?: string;
   /** Called on user actions only, with a node id, a link id, or undefined. */
   onSelectionChange?: (id: string | undefined) => void;
-  /** Optional: bump to refetch the model (e.g. after a watch rescan). */
-  revision?: number;
+  /** Open the page of a function, or of an object's fields. */
+  onOpenPage: (page: PageRef) => void;
 }
 
-interface Load {
-  model?: SystemModel;
-  loading: boolean;
-  error?: { status: number; message: string };
-}
-
-type Tab = 'detail' | 'live' | 'checks' | 'packs';
 type Mode = 'focus' | 'map';
 
 /** Deeper trails drop their middle steps; the overview always stays first. */
 const TRAIL_MAX = 5;
+const NONE: ReadonlySet<string> = new Set<string>();
+/** So long a second click may take to come: the panel must not move the box away from under it. */
+const SECOND_CLICK_MS = 280;
 
 export function SystemView(props: SystemViewProps) {
-  const [load, setLoad] = useState<Load>({ loading: true });
-  const [reloads, setReloads] = useState(0);
-  const [filters, setFilters] = useState<SysFilters>(emptyFilters);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const load = useSystem();
+  const hideWorkedOut = useStore((s) => valueOf(s.settings, 'systemMap.hideWorkedOutLinks'));
+  const startView = useStore((s) => valueOf(s.settings, 'systemMap.startView'));
+  const showKey = useStore((s) => valueOf(s.settings, 'systemMap.showKey'));
+  const noFilters = (): SysFilters => ({ ...emptyFilters(), hideInferred: hideWorkedOut });
+  const [filters, setFilters] = useState<SysFilters>(noFilters);
+  /** Undefined until the user folds or unfolds something: then the boxes of the first model that has any. */
+  const [folded, setFolded] = useState<ReadonlySet<string> | undefined>(undefined);
+  const firstFold = useRef<ReadonlySet<string> | undefined>(undefined);
+  if (!firstFold.current && load.index?.byId.size) firstFold.current = defaultCollapsed(load.index);
+  const collapsed = folded ?? firstFold.current ?? NONE;
+  const setCollapsed = (next: ReadonlySet<string> | ((c: ReadonlySet<string>) => ReadonlySet<string>)) =>
+    setFolded((c) => (typeof next === 'function' ? next(c ?? firstFold.current ?? NONE) : next));
   const [sel, setSel] = useState<Selection | undefined>(undefined);
   const [backTo, setBackTo] = useState<Selection | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>('detail');
   const [focus, setFocus] = useState<{ ids: string[]; n: number } | undefined>(undefined);
   const [fitToken, setFitToken] = useState(0);
   const focusSeq = useRef(0);
-  const collapseInit = useRef(false);
-  const matchAt = useRef(-1);
-  const filterRef = useRef<HTMLInputElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const sideRef = useRef<HTMLDivElement>(null);
-  const [pageView, setPageView] = useState<PageView>('system');
-  /** The function whose ripple page is open, and the object whose field table is open. */
-  const [fnId, setFnId] = useState<string | undefined>(undefined);
-  const [tableId, setTableId] = useState<string | undefined>(undefined);
-  /** The pages this one was reached from, for "back". */
-  const [fnTrail, setFnTrail] = useState<string[]>([]);
-  const selectFunction = (id: string | undefined) => {
-    setFnTrail((t) => (id && fnId && id !== fnId ? [...t, fnId] : id ? t : []));
-    setFnId(id);
-  };
-  const backFunction = () => {
-    setFnId(fnTrail[fnTrail.length - 1]);
-    setFnTrail(fnTrail.slice(0, -1));
-  };
-  const openFunction = (id: string) => {
-    setFnTrail([]);
-    setFnId(id);
-    setTableId(undefined);
-    setPageView('functions');
-  };
-  /** A field table opened from the map: there is no function page to come back to. */
-  const openFields = (id: string) => {
-    setFnTrail([]);
-    setFnId(undefined);
-    setTableId(id);
-    setPageView('functions');
-  };
+  const [finding, setFinding] = useState(0);
+  const [matchAt, setMatchAt] = useState(-1);
   const [modeChoice, setModeChoice] = useState<Mode | undefined>(undefined);
   /** Focus views: the way here, last = shown. */
   const [trail, setTrail] = useState<Place[]>(() => [OVERVIEW]);
@@ -137,46 +113,25 @@ export function SystemView(props: SystemViewProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [list, setList] = useState<{ title: string; ids: string[] } | undefined>(undefined);
 
-  useEffect(() => {
-    const ac = new AbortController();
-    setLoad((s) => ({ model: s.model, loading: true }));
-    systemApi.model(ac.signal).then(
-      (model) => {
-        if (ac.signal.aborted) return;
-        const index = buildIndex(model);
-        if (!collapseInit.current && model.nodes.length) {
-          collapseInit.current = true;
-          setCollapsed(defaultCollapsed(index));
-        } else setCollapsed((c) => new Set([...c].filter((id) => index.byId.has(id))));
-        setLoad({ model, loading: false });
-      },
-      (e: unknown) => {
-        if (ac.signal.aborted) return;
-        const error = { status: e instanceof SystemApiError ? e.status : 0, message: e instanceof Error ? e.message : String(e) };
-        setLoad((s) => ({ model: s.model, loading: false, error }));
-      },
-    );
-    return () => ac.abort();
-  }, [reloads, props.revision]);
-
   // Live traffic is drawn over the static model: what only traffic knows joins the graph, checks ignore it.
-  const [liveOn, setLiveOn] = useState(true);
-  const live = useLive({ enabled: liveOn });
+  const liveOn = useStore((s) => s.liveOn);
+  const live = useLive(liveOn && props.active);
   const overlay = liveOn ? live.overlay : undefined;
   const staticModel = load.model;
   const model = useMemo(() => (staticModel ? mergeLiveGraph(staticModel, overlay) : undefined), [staticModel, liveGraphKey(overlay)]);
-  const index = useMemo(() => (model ? buildIndex(model) : undefined), [model]);
-  const report = useMemo(() => (staticModel ? runChecks(staticModel, buildIndex(staticModel)) : undefined), [staticModel]);
+  const index = useMemo(() => (model === staticModel ? load.index : model && buildIndex(model)), [model]);
+  const report = load.report;
   // The static node count decides, so that live traffic never flips the way the model is drawn.
-  const mode: Mode = modeChoice ?? (staticModel && staticModel.nodes.length > FOCUS_THRESHOLD ? 'focus' : 'map');
+  const mode: Mode = modeChoice ?? (staticModel?.nodes.length && (startView === 'auto' ? staticModel.nodes.length > FOCUS_THRESHOLD : startView === 'overview') ? 'focus' : 'map');
   const focusMode = mode === 'focus';
-  const facts = useMemo(() => (focusMode && model && index ? buildFacts(model, index) : undefined), [focusMode, model, index]);
+  const facts = useMemo(() => (focusMode && model && index ? factsOf(model, index) : undefined), [focusMode, model, index]);
   const top = trail[trail.length - 1];
   const place = facts && placeExists(facts, top) ? top : OVERVIEW;
   const picked = sel?.type === 'link' ? index?.linkById.get(sel.id) : undefined;
   const scene = useMemo(() => (facts ? sceneFor(facts, place, pinned(facts, open, picked)) : undefined), [facts, trail, open, picked]);
-  const sceneGraph = useMemo(() => (scene ? sceneView(scene, report?.nodeFlags) : undefined), [scene, report]);
-  const columns = useMemo(() => (scene ? (v: ViewGraph) => columnLayout(scene, v, model?.styles) : undefined), [scene]);
+  const drawn = useMemo(() => (scene ? sceneView(scene, report?.nodeFlags) : undefined), [scene, report]);
+  const sceneGraph = useMemo(() => (drawn ? found(drawn, filters.text) : undefined), [drawn, filters.text]);
+  const columns = useMemo(() => (scene ? (v: ViewGraph) => columnLayout(scene, v) : undefined), [scene]);
   const mapGraph = useMemo(
     () => (!focusMode && model && index ? buildViewGraph(model, index, { filters, collapsed, flags: report?.nodeFlags }) : undefined),
     [focusMode, model, index, report, filters, collapsed],
@@ -189,9 +144,11 @@ export function SystemView(props: SystemViewProps) {
   }, [view, index, sel]);
   const decorations = useLiveDecorations(view, liveOn ? live : undefined);
 
+  const firstHide = useRef(true);
   useEffect(() => {
-    matchAt.current = -1;
-  }, [filters.text]);
+    if (!firstHide.current) setFilters((f) => ({ ...f, hideInferred: hideWorkedOut }));
+    firstHide.current = false;
+  }, [hideWorkedOut]);
 
   // ---------------------------------------------------------------- selection
   const lastReported = useRef<string | undefined>(undefined);
@@ -204,14 +161,28 @@ export function SystemView(props: SystemViewProps) {
     }
   };
 
-  /** A user action: select and tell the host. In a focus view, selecting nothing is the place itself. */
+  /** What the host remembers for a pick at a place. */
+  const said = (next: Selection | undefined, at: Place): string | undefined => {
+    if (!focusMode) return selectionString(next);
+    return next?.type === 'node' ? pickString(next.id) : (selectionString(next) ?? placeString(at));
+  };
+
+  /** A user action: select and tell the host. In the overview, selecting nothing is the place itself. */
   const choose = (next: Selection | undefined) => {
     setSel(next);
-    if (next) {
-      setTab('detail');
-      setList(undefined);
-    }
-    tell(selectionString(next) ?? (focusMode ? placeString(place) : undefined));
+    if (next) setList(undefined);
+    tell(said(next, place));
+  };
+
+  const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(soon.current), []);
+  /** A click on the map: picks, and shows the details once it is clear that no second click comes. */
+  const pick = (next: Selection | undefined) => {
+    clearTimeout(soon.current);
+    setBackTo(undefined);
+    setList(undefined);
+    choose(next);
+    if (next) soon.current = setTimeout(pickedOnMap, SECOND_CLICK_MS);
   };
 
   // ---------------------------------------------------------------- focus views
@@ -221,15 +192,7 @@ export function SystemView(props: SystemViewProps) {
     setList(undefined);
     setBackTo(undefined);
     setSel(picked);
-    setTab('detail');
   };
-
-  /** A click may remove the element that had keyboard focus: keep Esc and / working. */
-  const keepKeys = () =>
-    setTimeout(() => {
-      const el = rootRef.current;
-      if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
-    }, 30);
 
   /** Open a place from where we are (back returns here). */
   const go = (p: Place, picked?: Selection) => {
@@ -237,15 +200,13 @@ export function SystemView(props: SystemViewProps) {
     let next = at >= 0 ? trail.slice(0, at + 1) : trail.length < 2 && facts ? trailFor(facts, p) : [...trail, p];
     if (next.length > TRAIL_MAX) next = [next[0], ...next.slice(next.length - TRAIL_MAX + 1)];
     land(next, picked);
-    tell(selectionString(picked) ?? placeString(p));
-    keepKeys();
+    tell(said(picked, p));
   };
 
   const step = (i: number) => {
     const next = trail.slice(0, i + 1);
     land(next);
     tell(placeString(next[next.length - 1]));
-    keepKeys();
   };
 
   /** Where a node is shown, and what stays selected when that place is about something bigger. */
@@ -255,7 +216,7 @@ export function SystemView(props: SystemViewProps) {
     return [p, own ? undefined : { type: 'node', id }];
   };
 
-  const toFullMap = () => {
+  const toWhole = () => {
     setModeChoice('map');
     setList(undefined);
     setSel(undefined);
@@ -266,7 +227,7 @@ export function SystemView(props: SystemViewProps) {
       setCollapsed((c) => revealIn(index, c, id));
     }
     if (ids.length === 1) setSel({ type: 'node', id: ids[0] });
-    setFocus({ ids, n: ++focusSeq.current });
+    lookAt(ids);
   };
 
   const toOverview = () => {
@@ -274,7 +235,6 @@ export function SystemView(props: SystemViewProps) {
     setFocus(undefined);
     land([OVERVIEW]);
     tell(undefined);
-    keepKeys();
   };
 
   /** Make a node visible (filters, collapsed ancestors) and centre it. */
@@ -302,9 +262,17 @@ export function SystemView(props: SystemViewProps) {
     setFocus({ ids: [l.from, l.to].filter((x) => idx.byId.has(x)), n: ++focusSeq.current });
   };
 
+  const isDrawn = (id: string) => !!scene?.boxes.some((b) => b.id === id);
+  const lookAt = (ids: string[]) => setFocus({ ids, n: ++focusSeq.current });
+
   const goNode = (id: string) => {
     if (!index?.byId.has(id)) return;
     setBackTo(undefined);
+    if (facts && isDrawn(id)) {
+      choose({ type: 'node', id });
+      lookAt([id]);
+      return;
+    }
     if (facts) {
       go(...nodePlace(id));
       return;
@@ -322,19 +290,25 @@ export function SystemView(props: SystemViewProps) {
     lastProp.current = value;
     if (value === lastReported.current) return;
     lastReported.current = value;
+    const id = pickedIn(value);
     if (facts) {
+      if (id && isDrawn(id)) {
+        setList(undefined);
+        setSel({ type: 'node', id });
+        return;
+      }
       const link = value ? index.linkById.get(value) : undefined;
-      const p = (link ? placeForLink(facts, link) : parsePlace(facts, value)) ?? OVERVIEW;
+      const p = (link ? placeForLink(facts, link) : id ? placeFor(facts, id) : parsePlace(facts, value)) ?? OVERVIEW;
       let picked: Selection | undefined;
       if (link) picked = { type: 'link', id: link.id };
+      else if (id && index.byId.has(id)) picked = { type: 'node', id };
       else if (value && index.byId.has(value)) picked = nodePlace(value)[1];
       land(trailFor(facts, p), picked);
       return;
     }
-    const next = resolveSelection(index, value);
+    const next = resolveSelection(index, id ?? value);
     setSel(next);
     if (!next) return;
-    setTab('detail');
     if (next.type === 'node') show(index, next.id);
     else if (next.type === 'link') showLink(index, next.id);
   }, [props.initialSelection, index]);
@@ -351,147 +325,123 @@ export function SystemView(props: SystemViewProps) {
       choose({ type: 'link', id });
     },
     openCode: props.onOpenCodeEntity,
-    openFunction,
-    openFields,
+    openFunction: (id) => props.onOpenPage({ kind: 'function', id }),
+    openFields: (id) => props.onOpenPage({ kind: 'fields', id }),
   };
 
-  const nextMatch = (step: 1 | -1) => {
-    const m = view?.matches ?? [];
-    if (!m.length) return;
-    const at = matchAt.current < 0 ? (step > 0 ? 0 : m.length - 1) : (matchAt.current + step + m.length) % m.length;
-    matchAt.current = at;
-    goNode(m[at]);
+  // ---------------------------------------------------------------- find
+  const matches = view?.matches ?? [];
+  const find = (text: string) => {
+    setFilters({ ...filters, text });
+    setMatchAt(-1);
+  };
+  const nextMatch = (by: 1 | -1) => {
+    if (!matches.length) return;
+    const at = matchAt < 0 ? (by > 0 ? 0 : matches.length - 1) : (matchAt + by + matches.length) % matches.length;
+    setMatchAt(at);
+    goNode(matches[at]);
+  };
+  const endFind = () => {
+    setFinding(0);
+    find('');
   };
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement;
-    const typing = (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text') || t.tagName === 'TEXTAREA' || t.isContentEditable;
-    if (e.defaultPrevented || typing || e.ctrlKey || e.metaKey || e.altKey) return;
-    // the other pages have their own keys; these act on the map's selection, which is not on screen
-    if (pageView !== 'system') return;
-    if (e.key === 'Escape' && sel) {
-      e.stopPropagation();
-      choose(undefined);
-    } else if (e.key === 'Escape' && facts && list) {
-      e.stopPropagation();
-      setList(undefined);
-    } else if (e.key === 'Escape' && facts && trail.length > 1) {
-      e.stopPropagation();
-      step(trail.length - 2);
-    } else if (e.key === 'f' || e.key === 'F') {
-      e.stopPropagation();
-      setFitToken((n) => n + 1);
-    } else if (e.key === '/') {
-      e.preventDefault();
-      e.stopPropagation();
-      filterRef.current?.focus();
-    }
+  // ---------------------------------------------------------------- clicks
+  /** The second click on a box, or Enter: what the box stands for. */
+  const open2 = (id: string) => {
+    clearTimeout(soon.current);
+    const node = index?.byId.get(id);
+    const does = node && opens(node, scene?.boxes.find((b) => b.id === id), !focusMode && !!index?.children.get(id)?.length);
+    if (!does) return;
+    if ('page' in does) props.onOpenPage(does.page);
+    else if ('place' in does) go(does.place);
+    else if ('fold' in does) setCollapsed((c) => toggled(c, does.fold));
   };
 
-  /** Clicks in a focus view: a box opens what it stands for. */
+  /** A click in the overview. A box that stands for the rest of a list acts at once: there is nothing to pick. */
   const onSceneSelect = (next: Selection | undefined) => {
-    setBackTo(undefined);
-    if (next?.type === 'node') {
-      const box = scene?.boxes.find((b) => b.id === next.id);
-      if (box?.more) {
-        const key = box.more;
-        setOpen((o) => toggled(o, key));
-      } else if (box?.go) go(box.go);
-      else if (box?.list) {
-        choose(undefined);
-        setList({ title: box.title, ids: box.list });
-        setTab('detail');
-      } else {
-        choose(undefined);
-        setList(undefined);
-        setTab('detail');
-      }
-      return;
-    }
-    setList(undefined);
-    choose(next);
+    const box = next?.type === 'node' ? scene?.boxes.find((b) => b.id === next.id) : undefined;
+    if (box?.more) {
+      const key = box.more;
+      setOpen((o) => toggled(o, key));
+    } else if (box?.list) {
+      choose(undefined);
+      setList({ title: box.title, ids: box.list });
+      pickedOnMap();
+    } else pick(next && box && !index?.byId.has(box.id) ? undefined : next);
   };
 
-  // A new subject starts at the top of the side panel.
-  const panelKey = [focusMode ? (placeString(place) ?? '') : '', sel ? (sel.type === 'edge' ? sel.key : sel.id) : '', list?.title ?? '', tab].join('\n');
-  useLayoutEffect(() => {
-    if (sideRef.current) sideRef.current.scrollTop = 0;
-  }, [panelKey]);
+  const lineOf = (edge: ViewEdge) => scene?.lines.find((l) => lineKey(l) === edge.key);
+
+  const mapMenu = (e: MouseEvent, on: { node?: string; edge?: ViewEdge }) => {
+    const node = on.node ? index?.byId.get(on.node) : undefined;
+    const box = scene?.boxes.find((b) => b.id === on.node);
+    if (on.node && !node) return e.preventDefault();
+    if (node && model) {
+      pick({ type: 'node', id: node.id });
+      clearTimeout(soon.current);
+      const does = opens(node, box, !focusMode && !!index?.children.get(node.id)?.length);
+      const text = !does || 'list' in does || 'unfold' in does ? undefined : 'fold' in does ? (collapsed.has(node.id) ? 'Expand' : 'Collapse') : 'Open';
+      return openMenu(e, partMenu(model.root, node, { open: text && { text, on: () => open2(node.id) }, openCode: props.onOpenCodeEntity }));
+    }
+    if (on.edge) {
+      const edge = on.edge;
+      const to = lineOf(edge)?.go;
+      pickEdge(edge);
+      clearTimeout(soon.current);
+      return openMenu(e, [...(to && !samePlace(to, place) ? [{ text: 'Open Both Side by Side', on: () => go(to) }] : []), { text: 'Show Details', on: () => showPanel('details') }]);
+    }
+    openMenu(e, [item('lay.map.fit'), item('actions.find'), '-', focusMode ? item('lay.map.whole') : item('lay.map.overview'), item('lay.map.unfoldAll'), item('lay.map.foldAll'), '-', item('lay.reload')]);
+  };
+
+  const pickEdge = (edge: ViewEdge) => pick(edge.links.length === 1 && !lineOf(edge)?.go ? { type: 'link', id: edge.links[0].id } : { type: 'edge', key: edge.key });
 
   // ---------------------------------------------------------------- render
-  const reload = () => setReloads((n) => n + 1);
   const drawable = !!model && model.nodes.length > 0;
 
   let center;
-  if (!model) {
-    center = load.error ? (
-      <div class="sv-state sv-state-error">
-        <b>could not load the system model</b>
-        <div>{load.error.message}</div>
-        {load.error.status === 404 ? <div class="sv-dim">GET /api/system answered 404: this server does not serve the System layer.</div> : null}
-        <button class="btn" onClick={reload}>
-          retry
-        </button>
-      </div>
-    ) : (
-      <div class="sv-state">loading system model…</div>
-    );
-  } else if (!drawable) {
-    center = <EmptyState model={model} />;
-  } else if (focusMode && view && columns && scene) {
+  if (!model) center = <PartsState error={load.error} />;
+  else if (!drawable) center = <EmptyState model={model} />;
+  else if (view)
     center = (
       <Canvas
-        key={`focus ${placeString(place) ?? ''}`}
+        key={focusMode ? `focus ${placeString(place) ?? ''}` : 'map'}
         view={view}
-        columns={columns}
-        styles={model.styles}
-        highlight={highlight}
-        textActive={false}
-        live={decorations}
-        fitToken={fitToken}
-        onSelect={onSceneSelect}
-        onToggle={() => {}}
-        onEdge={(edge) => {
-          const line = scene.lines.find((l) => lineKey(l) === edge.key);
-          if (!line?.go || samePlace(line.go, place)) return false;
-          go(line.go);
-          return true;
-        }}
-      />
-    );
-  } else if (view) {
-    center = (
-      <Canvas
-        key="map"
-        view={view}
+        columns={focusMode ? columns : undefined}
         styles={model.styles}
         highlight={highlight}
         textActive={!!filters.text.trim()}
         live={decorations}
         focus={focus}
         fitToken={fitToken}
-        onSelect={(next) => {
-          setBackTo(undefined);
-          choose(next);
+        showKey={showKey}
+        onSelect={focusMode ? onSceneSelect : pick}
+        onToggle={(id) => setCollapsed((c) => toggled(c, id))}
+        onOpen={open2}
+        onMenu={mapMenu}
+        onEdge={(edge) => {
+          if (edge.links.length || lineOf(edge)?.go) pickEdge(edge);
+          return true;
         }}
-        onToggle={(id) =>
-          setCollapsed((c) => {
-            const next = new Set(c);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-          })
-        }
+        onEdgeOpen={(edge) => {
+          const to = lineOf(edge)?.go;
+          clearTimeout(soon.current);
+          if (to && !samePlace(to, place)) go(to);
+        }}
       />
     );
-  }
 
-  let detail = null;
-  if (model && index) {
+  /** What the panel shows about what is picked, or about the place. */
+  const details = () => {
+    if (!model || !index) return null;
+    let detail;
     const edge = sel?.type === 'edge' ? view?.edges.find((e) => e.key === sel.key) : undefined;
     const back = backTo ? () => choose(backTo) : focusMode ? () => choose(undefined) : undefined;
-    if (sel?.type === 'node') detail = <NodeDetailPanel model={model} index={index} id={sel.id} actions={actions} />;
+    const both = edge && lineOf(edge)?.go;
+    if (sel?.type === 'node' && facts?.type.has(sel.id)) detail = <UnitPanel key={sel.id} facts={facts} go={go} actions={actions} id={sel.id} />;
+    else if (sel?.type === 'node') detail = <NodeDetailPanel model={model} index={index} id={sel.id} actions={actions} />;
     else if (sel?.type === 'link') detail = <LinkDetailPanel model={model} index={index} id={sel.id} actions={actions} onBack={back} />;
+    else if (facts && both?.level === 'pair') detail = <PairPanel key={`${both.a} ${both.b}`} facts={facts} go={go} actions={actions} a={both.a} b={both.b} />;
     else if (edge) detail = <EdgeDetailPanel model={model} index={index} edge={edge} actions={actions} />;
     else if (!facts) detail = <Overview model={model} />;
     else if (list) detail = <ListPanel facts={facts} go={go} actions={actions} title={list.title} ids={list.ids} />;
@@ -519,144 +469,67 @@ export function SystemView(props: SystemViewProps) {
         </>
       );
     }
-  }
+    return detail;
+  };
 
-  const applied = model?.packs.filter((p) => p.applied).length ?? 0;
-  const packErrors = model?.packs.filter((p) => p.error).length ?? 0;
-  const tabButton = (id: Tab, label: string, badge?: ComponentChildren) => (
-    <button class={`sv-tab${tab === id ? ' sv-on' : ''}`} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-      {label}
-      {badge}
-    </button>
-  );
+  // ---------------------------------------------------------------- for everything around the map
+  const subject = [focusMode ? (placeString(place) ?? '') : '', sel ? (sel.type === 'edge' ? sel.key : sel.id) : '', list?.title ?? ''].join('\n');
+  const latest = useRef<SystemScreen['act']>(undefined!);
+  latest.current = {
+    fit: () => setFitToken((n) => n + 1),
+    escape: () => {
+      if (finding) endFind();
+      else if (sel) choose(undefined);
+      else if (facts && list) setList(undefined);
+      else if (facts && trail.length > 1) step(trail.length - 2);
+    },
+    step,
+    goNode,
+    goLink: (id) => {
+      setBackTo(undefined);
+      choose({ type: 'link', id });
+      if (index) showLink(index, id);
+    },
+    setFilters,
+    resetFilters: () => setFilters({ ...noFilters(), text: filters.text }),
+    toWhole,
+    toOverview,
+    expandAll: () => setCollapsed(new Set()),
+    collapseAll: () => index && setCollapsed(new Set(index.children.keys())),
+    foldAgain: () => index && setCollapsed(defaultCollapsed(index)),
+    find: (on) => (on ? setFinding((n) => n + 1) : endFind()),
+    nextMatch,
+  };
+  const act = useMemo(() => Object.fromEntries(Object.keys(latest.current).map((k) => [k, (...a: unknown[]) => (latest.current[k as keyof SystemScreen['act']] as (...a: unknown[]) => void)(...a)])) as unknown as SystemScreen['act'], []);
+  const filtered = filters.packsOff.size + filters.nodeKindsOff.size + filters.linkKindsOff.size > 0 || filters.onlyIssues || filters.hideInferred !== hideWorkedOut;
+  useLayoutEffect(() => {
+    screen.set({ active: props.active, whole: !focusMode, view: drawable ? view : undefined, facts, trail, picked: sel, filters, filtered, finding: finding > 0, live, subject, details, act });
+  });
+  useEffect(() => () => screen.set(undefined), []);
 
   return (
-    <div class="system-view" tabIndex={-1} ref={rootRef} onKeyDown={onKeyDown}>
-      <LiveToolbar live={live} overlayOn={liveOn} onOverlayOn={setLiveOn} />
-      {model ? (
-        <ViewSwitch
-          view={pageView}
-          onChange={(next) => {
-            if (next === 'functions') setTableId(undefined);
-            setPageView(next);
-          }}
-        />
-      ) : null}
-      {model && pageView === 'crons' ? (
-        <CronPage model={model} onOpenFunction={openFunction} />
-      ) : model && pageView === 'functions' ? (
-        tableId ? (
-          <ObjectTablePage model={model} objectId={tableId} onBack={() => setTableId(undefined)}
-            onOpenFunction={(id) => {
-              // keep the way back to the page the table was opened from
-              selectFunction(id);
-              setTableId(undefined);
-            }}
-          />
-        ) : (
-          <FunctionsPage model={model} selected={fnId} onSelect={selectFunction} onBack={fnTrail.length ? backFunction : undefined} onOpenObject={setTableId} />
-        )
-      ) : (
-        <>
-          {model && drawable && facts ? (
-            <FocusBar
-              facts={facts}
-              trail={trail}
-              onStep={step}
-              onOpen={(id) => {
-                const [p, picked] = nodePlace(id);
-                land(trailFor(facts, p), picked);
-                tell(selectionString(picked) ?? placeString(p));
-                keepKeys();
-              }}
-              onFit={() => setFitToken((n) => n + 1)}
-              onFullMap={toFullMap}
-              onReload={reload}
-              loading={load.loading}
-              findRef={filterRef}
-            />
-          ) : model && drawable ? (
-            <Toolbar
-              onOverview={staticModel && staticModel.nodes.length > 0 ? toOverview : undefined}
-              model={model}
-              filters={filters}
-              setFilters={setFilters}
-              matchCount={view?.matches.length ?? 0}
-              onNextMatch={nextMatch}
-              filterRef={filterRef}
-              onCollapseAll={() => index && setCollapsed(new Set([...index.children.keys()]))}
-              onExpandAll={() => setCollapsed(new Set())}
-              onAutoCollapse={() => index && setCollapsed(defaultCollapsed(index))}
-              onFit={() => setFitToken((n) => n + 1)}
-              onReload={reload}
-              onReset={() => setFilters(emptyFilters())}
-              loading={load.loading}
-            />
-          ) : null}
-          <div class="sv-main">
-            <div class="sv-center">
-              {model && load.error ? <div class="sv-banner">reload failed: {load.error.message} (showing the previous model)</div> : null}
-              {center}
-              {drawable && !focusMode && view && !view.nodes.length ? (
-                <div class="sv-overlay">
-                  <span>everything is filtered out</span>
-                  <button class="btn" onClick={() => setFilters(emptyFilters())}>
-                    reset filters
-                  </button>
-                </div>
-              ) : null}
-            </div>
-            {model && drawable && index && report ? (
-              <aside class="sv-side">
-                <div class="sv-tabs" role="tablist">
-                  {tabButton('detail', 'detail')}
-                  {tabButton('live', 'live')}
-                  {tabButton(
-                    'checks',
-                    'checks',
-                    report.counts.fail ? <span class="sv-tab-n sv-sev-error">✗ {report.counts.fail}</span> : report.counts.warn ? <span class="sv-tab-n sv-sev-warn">! {report.counts.warn}</span> : null,
-                  )}
-                  {tabButton(
-                    'packs',
-                    'packs',
-                    <span class={`sv-tab-n${packErrors ? ' sv-sev-error' : ''}`}>
-                      {packErrors ? `✗ ${packErrors}` : `${applied}/${model.packs.length}`}
-                    </span>,
-                  )}
-                </div>
-                <div class="sv-side-body" role="tabpanel" ref={sideRef}>
-                  {tab === 'detail' ? (
-                    detail
-                  ) : tab === 'live' ? (
-                    <LivePanel
-                      live={live}
-                      onPickLink={(id) => {
-                        setBackTo(undefined);
-                        choose({ type: 'link', id });
-                        showLink(index, id);
-                      }}
-                    />
-                  ) : tab === 'checks' ? (
-                    <ChecksPanel
-                      model={model}
-                      report={report}
-                      onNode={goNode}
-                      onLink={(id) => {
-                        setBackTo(undefined);
-                        choose({ type: 'link', id });
-                        showLink(index, id);
-                      }}
-                    />
-                  ) : (
-                    <PackList packs={model.packs} root={model.root} />
-                  )}
-                </div>
-              </aside>
-            ) : null}
+    <div class="system-view" tabIndex={-1}>
+      <div class="sv-center">
+        {model && load.error ? <div class="sv-banner">Reading your parts again failed: {load.error.message} This is what was read before.</div> : null}
+        {center}
+        {finding && drawable ? <FindBox key="find" asked={finding} text={filters.text} at={matchAt} count={matches.length} onText={find} onNext={nextMatch} onClose={endFind} /> : null}
+        {drawable && !focusMode && view && !view.nodes.length ? (
+          <div class="sv-overlay">
+            <span>Everything is filtered out.</span>
+            <button class="btn" onClick={() => act.resetFilters()}>
+              Clear All Filters
+            </button>
           </div>
-          {model && index && (drawable || model.issues.length > 0) ? <IssuesStrip model={model} index={index} onNode={goNode} /> : null}
-        </>
-      )}
+        ) : null}
+      </div>
     </div>
   );
+}
+
+/** Marks what is found among the boxes of the overview. */
+function found(view: ViewGraph, text: string): ViewGraph {
+  const q = text.trim().toLowerCase();
+  if (!q) return view;
+  const nodes = view.nodes.map((n) => ({ ...n, match: n.action !== 'more' && [n.title, n.sub, n.node.name].some((t) => t?.toLowerCase().includes(q)) }));
+  return { ...view, nodes, matches: nodes.filter((n) => n.match).map((n) => n.id) };
 }

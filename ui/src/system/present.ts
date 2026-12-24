@@ -70,7 +70,7 @@ export function edgeClass(ve: ViewEdge, st: VisualState = NO_STATE): string {
 /** Stroke width grows gently with the number of underlying links. */
 export function edgeStrokeWidth(ve: ViewEdge): number {
   const n = Math.max(1, ve.links.length);
-  return Math.round((1.3 + Math.log2(n) * 0.6) * 10) / 10;
+  return Math.round((1 + Math.log2(n) * 0.35) * 10) / 10;
 }
 
 /** Hover label for a drawn edge: "http ×3 · inferred · map ✗ missing". */

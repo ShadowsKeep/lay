@@ -31,7 +31,7 @@ describe('systemApi', () => {
     const f = respond(200, JSON.stringify(twentyModel()));
     vi.stubGlobal('fetch', f);
     const m = await systemApi.model();
-    expect(f.mock.calls[0][0]).toBe('/api/system');
+    expect(f.mock.calls[0][0]).toBe('/api/system?wait=0');
     expect(m.nodes.length).toBe(twentyModel().nodes.length);
   });
 

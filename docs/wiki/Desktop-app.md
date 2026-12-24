@@ -4,34 +4,51 @@ The app shows your maps without a terminal. It needs [Node.js](https://nodejs.or
 
 ## Install
 
-Once a version is released, download the file for your system from
-[Releases](https://github.com/ShadowsKeep/lay/releases). Until then,
-[build it yourself](https://github.com/ShadowsKeep/lay/blob/main/CONTRIBUTING.md).
+Download the file for your system from [Releases](https://github.com/ShadowsKeep/lay/releases). The installers are not
+code-signed, so your system warns you the first time. `SHA256SUMS` on the same page lets you check a download.
 
-| System | File |
-| --- | --- |
-| Windows | `.exe` installer |
-| Linux | `.deb` or `.AppImage` |
-| macOS (Intel and Apple Silicon) | `.dmg` |
+### Windows
 
-The installers are not code-signed. Windows: choose "More info", then "Run anyway". macOS: move the app to
-Applications and try to open it, then choose "Open Anyway" in System Settings, Privacy & Security. If macOS
-says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/lay.app`.
+1. Download the `.exe` and open it.
+2. When Windows warns you, choose "More info", then "Run anyway".
+
+### Linux
+
+- Debian and Ubuntu: download the `.deb` and install it with `sudo apt install ./<the file>`.
+- Others: download the `.AppImage`, allow it to run with `chmod +x <the file>`, and open it. **Connect AI** needs the
+  `.deb`, because an AppImage moves each time it runs.
+
+### macOS
+
+There is no installer yet. [Build it yourself](https://github.com/ShadowsKeep/lay/blob/main/CONTRIBUTING.md), which gives
+a `.dmg` for your Mac.
+
+1. Move the app to Applications and try to open it.
+2. Choose "Open Anyway" in System Settings, Privacy & Security.
+3. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/lay.app`.
+
+### All systems
 
 If the app does not find Node, set `LAY_NODE` to the full path of `node`.
 
 ## Use
 
-1. **Open a folder** (or drop one on the window), then **Scan and show**.
-2. The list remembers your last eight projects, with a small picture of each map and what is broken. Click one
-   to open it.
-3. **Settings** on a row opens it, so you can add or remove a settings file, which can limit what is scanned.
-   **Forget** only removes the row.
-4. **Packs** imports and exports kits: see [Packs and kits](Packs-and-kits).
-5. **Connect AI** shows the line that connects your AI tool: see [AI access](AI-access). On Linux this needs
-   the `.deb`: an AppImage moves each time it runs.
-6. **Project, Open in browser** shows the same map in your own browser, at `http://lay.localhost:<port>/`.
-   Browsers know `.localhost` names without any set-up. The port is 4777, or the next free one.
+The app starts as VS Code does: a **Welcome** page, and no folder open.
+
+1. **Open Folder** in the side bar or the File menu, or drop a folder on the window. lay reads it and shows the map.
+   The page says how far it is, and **Stop** ends it.
+2. **Recent** on the Welcome page has your last folders, and **Last Scans** a small picture of each map with what is
+   broken. File, **Open Recent** (`Ctrl+R`) has them too.
+3. A right click on a recent folder opens it with a settings file, which can limit what is scanned, or without one, and
+   removes it from the list. lay remembers the settings file for the next time.
+4. **File** also has **Scan Again**, **Close Folder** and **Open in Browser**, which shows the same map in your own
+   browser at `http://lay.localhost:<port>/`. Browsers know `.localhost` names without any set-up. The port is 4777, or
+   the next free one.
+5. With no folder open, **Packs** at the left has your kits and the ones that come with lay: see
+   [Packs and kits](Packs-and-kits). **Connect AI** has the line that connects your AI tool: see [AI access](AI-access).
+
+`Ctrl+Shift+P` lists everything the app can do. On macOS and Linux the system's own title bar and menu stay above the
+window.
 
 A project you opened before shows its saved map at once while the files are read again; the page says
 "updating" until that is done. To keep a big project from slowing the computer, lay runs below normal

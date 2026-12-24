@@ -573,6 +573,11 @@ forwards the page to another port.
   until the next check. No request is made. The same for `package-lock.json`, and for a lockfile that is deleted.
 
 ### Task 16: The Security tab
+**Replaced** by Task 30 of [the new look](2026-12-24-new-look.md), so that the screen is built once. What follows is kept
+as the list of what it has to do. Stage 2 can be built and released without a page, but
+snooze is only on the page, so nobody can use it before that task. The comparison of the three surfaces at the end of
+this stage moves there too.
+
 **Files:** `ui/src/components/SecurityView.tsx`, `ui/src/hash.ts`, `ui/src/components/App.tsx`, `ui/src/api.ts`,
 `ui/src/styles.css`; tests `ui/src/hash.test.ts`, `ui/src/security.test.ts`.
 

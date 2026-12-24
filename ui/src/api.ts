@@ -13,6 +13,7 @@ import type {
   IssuesResponse,
   MetaResponse,
   ModelDiff,
+  OpenRequest,
   PathResult,
   RelationDetail,
   SearchHit,
@@ -173,6 +174,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
     });
+  },
+  /** Inside VS Code only: its browser does not follow a vscode: link. */
+  open(at: OpenRequest): Promise<unknown> {
+    return request('/open', { method: 'POST', body: JSON.stringify(at) });
   },
   edge(from: EntityId, to: EntityId, f: EdgeFilter): Promise<EdgeDetail> {
     return request(edgePath(from, to, f));

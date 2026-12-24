@@ -4,10 +4,10 @@ import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as vscode from 'vscode';
-import type { TouchesResponse } from '../../src/model/api.js';
+import type { OpenRequest, TouchesResponse } from '../../src/model/api.js';
 import { type ConnectDeps, connectClaude, runnable } from './claude.js';
-import { BROWSER_COMMAND, type MapHost, mapHash, openMap } from './map.js';
-import { LayServers, type ServeChild } from './server.js';
+import { BROWSER_COMMAND, type MapHost, mapHash, openMap, themeOf } from './map.js';
+import { LayServers, type ServeChild, openAsked } from './server.js';
 import { type Row as Item, modelEvents, nextFile, relativeFile, touchRows } from './view.js';
 
 const RETRY_MS = 2000;
@@ -22,6 +22,14 @@ function folderOf(file: string | undefined): vscode.WorkspaceFolder | undefined 
   const holding = file === undefined ? undefined : vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
   return holding ?? vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === 'file');
 }
+
+/** What `vscode.open` takes to show a place in a file. */
+function opening(folder: vscode.Uri, { file, line = 1, col = 1 }: OpenRequest): [vscode.Uri, vscode.TextDocumentShowOptions] {
+  const at = new vscode.Position(Math.max(0, line - 1), Math.max(0, col - 1));
+  return [vscode.Uri.joinPath(folder, file), { selection: new vscode.Range(at, at) }];
+}
+
+const openFile = (folder: vscode.Uri, at: OpenRequest) => vscode.commands.executeCommand('vscode.open', ...opening(folder, at));
 
 async function touches(url: string, file: string): Promise<TouchesResponse | undefined> {
   const response = await fetch(`${url}/api/touches?file=${encodeURIComponent(file)}`);
@@ -66,9 +74,7 @@ export class TouchesView implements vscode.TreeDataProvider<Item> {
     const folder = folderOf(this.file);
     if (item.command) element.command = { command: item.command, title: item.label };
     else if (item.at && folder) {
-      const line = Math.max(0, item.at.line - 1);
-      const selection = new vscode.Range(line, 0, line, 0);
-      element.command = { command: 'vscode.open', title: 'Open', arguments: [vscode.Uri.joinPath(folder.uri, item.at.file), { selection }] };
+      element.command = { command: 'vscode.open', title: 'Open', arguments: opening(folder.uri, item.at) };
     }
     return element;
   }
@@ -236,9 +242,11 @@ export function activate(context: vscode.ExtensionContext): void {
     cwd: context.globalStorageUri.fsPath,
     env: process.env,
     spawn: (command, args, options) => spawn(command, args, options) as unknown as ServeChild,
-    onLine: (_folder, line) => {
+    onLine: (folder, line) => {
       output.appendLine(line);
       view.progress(line);
+      const at = openAsked(line);
+      if (at) void openFile(vscode.Uri.file(folder), at);
     },
     onStop: (folder, reason) => {
       output.appendLine(reason);
@@ -255,6 +263,7 @@ export function activate(context: vscode.ExtensionContext): void {
     browser: async (url, reuse) => void (await vscode.commands.executeCommand(BROWSER_COMMAND, { url, reuseUrlFilter: reuse })),
     // as a string, so the part after # is not encoded a second time
     system: async (url) => void (await vscode.env.openExternal(url as unknown as vscode.Uri)),
+    theme: () => themeOf(vscode.window.activeColorTheme.kind),
   };
 
   /** Run something that needs the server, saying so while it starts and why if it cannot. */

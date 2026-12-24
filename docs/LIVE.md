@@ -24,7 +24,7 @@ Keep the quotes around `"--"`: PowerShell can swallow a bare one.
 `lay live` prints the URL it really listens on. If 4777 is taken it moves to the next port, and clients still
 pointed at 4777 send nothing to lay.
 
-`lay serve` and `lay watch` show the same live data (the System tab, with a `live` tab beside `detail`) and
+`lay serve` and `lay watch` show the same live data (on the System map, and as a list under Live Calls in the panel) and
 accept traffic on their own port. `lay live` is only needed for sources (`--source` or `live.sources`) or a
 second listener (`--listen`). Everything received is kept in the `live/` folder of the project's output folder
 (by default `~/.lay/projects/<folder name>-<hash>/`, outside the project; see [SAFETY.md](SAFETY.md)), whichever command

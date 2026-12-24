@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ApiRequestError } from './api';
 import { errorMessage } from './util';
 
 export interface AsyncState<T> {
   data: T | undefined;
   error: string | null;
+  /** The answer was an error with this status. 0: there was no answer. */
+  status?: number;
   loading: boolean;
 }
 
@@ -40,7 +43,7 @@ export function useAsync<T>(fn: () => Promise<T> | null, key: string, refresh = 
         if (alive) setSlot({ key, data, error: null, loading: false });
       },
       (e: unknown) => {
-        if (alive) setSlot({ key, data: undefined, error: errorMessage(e), loading: false });
+        if (alive) setSlot({ key, data: undefined, error: errorMessage(e), status: e instanceof ApiRequestError ? e.status : undefined, loading: false });
       },
     );
     return () => {

@@ -4,7 +4,7 @@
  */
 import { type FSWatcher, realpathSync, watch as fsWatch } from 'node:fs';
 import * as path from 'node:path';
-import type { SystemState } from '../model/api.js';
+import type { PartsEvent, SystemState } from '../model/api.js';
 import type { Model } from '../model/types.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
 import { type ProjectOptions, loadProject } from './project.js';
@@ -20,6 +20,10 @@ export interface SystemSessionOptions extends ProjectOptions {
   log: (line: string) => void;
   /** A scan asked for with `announce` produced a different model. */
   onChange?: (files: string[]) => void;
+  /** Every scan that ended, whoever asked for it; not one that another scan is already waiting behind. */
+  onSettled?: (event: PartsEvent) => void;
+  /** The model saved last time. peek() shows it, as one that is being replaced, until a scan has succeeded; get() never gives it. */
+  saved?: SystemModel;
   /**
    * What runs the scans. Default: this thread, which a server cannot answer from while a scan runs; a
    * server gives it a thread of its own (src/system/threaded.ts). The session stops it when it is closed.
@@ -40,15 +44,20 @@ export class SystemSession {
   private tail: Promise<void> = Promise.resolve();
   private queued = false;
   private running = false;
-  private failed = false;
+  /** Why the last scan failed. */
+  private failure?: string;
   private announce = new Set<string>();
   private announced = false;
   private closed = false;
+  private saved?: SystemModel;
+  /** Something changed that onSettled was not called for. */
+  private untold = false;
   private skipped = '';
   private untrusted = '';
 
   constructor(options: SystemSessionOptions) {
     this.options = options;
+    this.saved = options.saved;
   }
 
   /**
@@ -89,9 +98,12 @@ export class SystemSession {
       const fingerprint = systemFingerprint(system);
       const changed = this.current !== undefined && fingerprint !== this.fingerprint;
       const first = this.current === undefined;
+      const shown = first ? this.saved && systemFingerprint(this.saved) : this.fingerprint;
+      if (shown !== fingerprint) this.untold = true;
+      this.saved = undefined;
       this.current = system;
       this.fingerprint = fingerprint;
-      this.failed = false;
+      this.failure = undefined;
       if (first) log(`system: ${system.nodes.length} nodes · ${system.links.length} links · ${system.issues.length} issues`);
       for (const p of system.packs) if (p.error && (first || changed)) log(`system pack ${p.name} failed: ${p.error}`);
       if (this.closed) return;
@@ -99,10 +111,15 @@ export class SystemSession {
       if (changed && announced) this.options.onChange?.(files);
     } catch (err) {
       if (this.closed) return; // a scan stopped on purpose is not a failure
-      this.failed = true;
-      log(`system scan failed: ${(err as Error).message}`);
+      this.failure = (err as Error).message || 'no reason given';
+      log(`system scan failed: ${this.failure}`);
     } finally {
       this.running = false;
+      if (!this.closed && !this.queued) {
+        const changed = this.untold;
+        this.untold = false;
+        this.options.onSettled?.({ state: this.failure ? 'failed' : 'ready', changed });
+      }
     }
   }
 
@@ -112,11 +129,15 @@ export class SystemSession {
     return this.current;
   }
 
-  /** The last model and whether a newer one is coming. Never waits, unlike get(). */
-  peek(): { model?: SystemModel; state: SystemState } {
-    const pending = this.queued || this.running || (!this.current && !this.failed);
-    const state = pending ? 'pending' : this.failed ? 'failed' : 'ready';
-    return this.current ? { model: this.current, state } : { state };
+  /**
+   * The last model, or the one saved last time, and whether a newer one is coming. `failed`: why there is no newer
+   * one. Never waits, unlike get().
+   */
+  peek(): { model?: SystemModel; state: SystemState; failed?: string } {
+    const model = this.current ?? this.saved;
+    const shown = model ? { model } : {};
+    if (this.queued || this.running || (!this.current && !this.failure)) return { ...shown, state: 'pending' };
+    return this.failure ? { ...shown, state: 'failed', failed: this.failure } : { ...shown, state: 'ready' };
   }
 
   idle(): Promise<void> {

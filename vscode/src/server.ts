@@ -1,6 +1,7 @@
 /** One `lay serve --watch` per folder, on VS Code's own Node, started when something asks for its address. */
 import { mkdirSync } from 'node:fs';
 import type { Readable } from 'node:stream';
+import type { OpenRequest } from '../../src/model/api.js';
 
 export interface ServeChild {
   stdin: { end(): void; on?(event: 'error', cb: () => void): unknown };
@@ -29,6 +30,7 @@ export interface LayServersOptions {
 }
 
 const READY = /^lay \S+ · serving .* at (http:\/\/\S+)/;
+const OPEN = /^open in the editor: (\{.*\})$/;
 /** lay reports progress on stderr too: only these lines say why it stopped. */
 const ERROR_LINE = /^(lay: |[A-Za-z]*Error\b|FATAL)/;
 // V8's own message, and what lay says when its reading thread is stopped for memory (src/analyze/threaded.ts)
@@ -38,6 +40,16 @@ const RAISE_CEILING = /,? or raise the ceiling with the LAY_MAX_MEMORY_MB settin
 const TOO_BIG = 'This project is too big for VS Code’s Node. Run it with: npm install -g @shadowskeep/lay';
 const REASON_LINES = 6;
 const STOP_MS = 5000;
+
+/** The file that the page asked for, in the line that `lay serve` prints when LAY_HOST is vscode. */
+export function openAsked(line: string): OpenRequest | undefined {
+  const asked = OPEN.exec(line)?.[1];
+  try {
+    return asked ? (JSON.parse(asked) as OpenRequest) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function servingUrl(line: string): string | undefined {
   return READY.exec(line)?.[1];
@@ -105,7 +117,7 @@ export class LayServers {
     mkdirSync(cwd, { recursive: true });
     const child = spawn(execPath, [cli, 'serve', folder, '--watch'], {
       cwd,
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1', LAY_EXIT_WITH_PARENT: '1', LAY_NO_RESPAWN: '1' },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1', LAY_EXIT_WITH_PARENT: '1', LAY_NO_RESPAWN: '1', LAY_HOST: 'vscode' },
       stdio: 'pipe',
       windowsHide: true,
     });

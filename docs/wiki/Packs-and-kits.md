@@ -5,14 +5,14 @@ A **kit** is one file holding packs (and a few settings) that you can give to so
 
 ## Ready packs
 
-Some packs come with lay. In the desktop app, open **Packs**, press **Add** under **Library**, then read and
-allow the code. From a terminal:
+Some packs come with lay. In the desktop app, with no folder open, click **Packs** at the left and
+**Add** under **Library**, then read and allow the code. From a terminal:
 
 ```sh
-node dist/cli.js kit library
-node dist/cli.js kit add php
-node dist/cli.js kit show php                        # read the code and copy its sha256
-node dist/cli.js kit trust php/php --sha256 <hex>
+lay kit library
+lay kit add php
+lay kit show php                        # read the code and copy its sha256
+lay kit trust php/php --sha256 <hex>
 ```
 
 `php` reads PHP and Laravel projects: routes, pages, data, jobs, the schedule, outside services and
@@ -24,15 +24,15 @@ push, the web pages it opens, sign-in and the links from your back end into it. 
 ## Share
 
 ```sh
-node dist/cli.js kit export --from path/to/project --name my-stack --out my-stack.laykit.json
+lay kit export --from path/to/project --name my-stack --out my-stack.laykit.json
 ```
 
 ## Use one
 
 ```sh
-node dist/cli.js kit import my-stack.laykit.json --dry-run   # look first
-node dist/cli.js kit import my-stack.laykit.json
-node dist/cli.js kit list
+lay kit import my-stack.laykit.json --dry-run   # look first
+lay kit import my-stack.laykit.json
+lay kit list
 ```
 
 Installed kits apply to every project you scan. `--no-installed-packs` turns them off for one run.
@@ -42,12 +42,13 @@ Installed kits apply to every project you scan. `--no-installed-packs` turns the
 Rule packs are data and are on once imported. Packs written in JavaScript are **off** until you allow them:
 
 ```sh
-node dist/cli.js kit show my-stack                            # read the code and copy its sha256
-node dist/cli.js kit trust my-stack/node-cron --sha256 <hex>
+lay kit show my-stack                            # read the code and copy its sha256
+lay kit trust my-stack/node-cron --sha256 <hex>
 ```
 
 Allowed code has full access to your computer, so read it first. If the file changes, it is off again.
 
-The desktop app can export, import and allow kits from its **Packs** page.
+The desktop app does the same at **Packs**, when no folder is open: **…** above the list has **Import a Kit** and
+**Save a Kit from a Folder**, and a click on a kit shows its code.
 
 Writing a pack: [docs/PACKS.md](https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md).

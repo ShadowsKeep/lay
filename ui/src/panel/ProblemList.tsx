@@ -1,0 +1,153 @@
+/** The list of problems, by file as in VS Code or by kind. A click shows the code, a second one goes there. */
+import type { ComponentChildren } from 'preact';
+import { useMemo, useReducer, useState } from 'preact/hooks';
+import type { IssueSeverity } from '../../../src/model/types';
+import { CodeBelow } from '../code/CodeBelow';
+import { showOnCodeMap } from '../code/code-menu';
+import { copyText } from '../components/CopyButton';
+import { openInEditor } from '../editor';
+import { Rows, rowId } from '../frame/Rows';
+import { Icon, type IconName } from '../frame/icons';
+import { hasDetailsColumn, openMenu, selectEntity, store, useStore } from '../state';
+import { showOnMap } from '../system/PartsTree';
+import { screen } from '../system/screen';
+import { countsOf, kindName, problemFiles, problemKinds, type Problem } from './problems';
+
+export const TONE: Record<IssueSeverity, IconName> = { error: 'error', warn: 'warn', info: 'note' };
+
+interface Group {
+  key: string;
+  title: string;
+  about: string;
+  items: Problem[];
+}
+
+const cut = (file: string): number => file.lastIndexOf('/');
+
+const groupsOf = (list: readonly Problem[], by: 'file' | 'kind'): Group[] =>
+  by === 'file'
+    ? problemFiles(list).map(({ file, items }) => ({ key: file, title: file.slice(cut(file) + 1), about: file.slice(0, Math.max(0, cut(file))), items }))
+    : problemKinds(list).map(({ kind, items }) => ({ key: kind, title: kindName(kind), about: kind, items }));
+
+/** The groups that were folded, for as long as the page is open. */
+const folded = new Set<string>();
+
+const onTheMap = (p: Problem) => p.part && showOnMap(p.part);
+const inTheCode = (p: Problem) => p.entity && showOnCodeMap(p.entity);
+
+export function ProblemList({ label, list, by, below, children }: { label: string; list: readonly Problem[]; by: 'file' | 'kind'; /** The code goes under the list, not beside it. */ below?: boolean; /** After the last row. */ children?: ComponentChildren }) {
+  const root = useStore((s) => s.meta?.root) ?? '';
+  const [, draw] = useReducer((n: number) => n + 1, 0);
+  const [at, setAt] = useState(-1);
+  const [picked, setPicked] = useState<Problem | undefined>(undefined);
+  const groups = useMemo(() => groupsOf(list, by), [list, by]);
+  const rows: Array<{ group: Group; problem?: Problem }> = groups.flatMap((group) => [{ group }, ...(folded.has(group.key) ? [] : group.items.map((problem) => ({ group, problem })))]);
+  const n = countsOf(list);
+
+  const turn = (key: string) => {
+    if (!folded.delete(key)) folded.add(key);
+    draw(0);
+  };
+  const pick = (i: number) => {
+    const row = rows[i];
+    setAt(i);
+    if (!row) return;
+    const p = row.problem;
+    if (!p) return turn(row.group.key);
+    setPicked(p);
+    // the page that is open shows it, when it can
+    if (p.entity && hasDetailsColumn(store.state)) selectEntity(p.entity);
+    else if (p.part && screen.get()?.active) onTheMap(p);
+  };
+  const open = (p: Problem) => (p.part && !(p.entity && hasDetailsColumn(store.state)) ? onTheMap(p) : p.entity ? inTheCode(p) : openInEditor(root, p));
+
+  return (
+    <div class={`with-code${below ? ' below' : ''}`}>
+      <Rows
+        label={label}
+        count={rows.length}
+        at={at}
+        onAt={(i) => {
+          setAt(i);
+          setPicked(rows[i].problem);
+        }}
+        onKey={(e) => {
+          const row = rows[at];
+          if (!row) return false;
+          const isFolded = folded.has(row.group.key);
+          if (e.key === 'Enter') {
+            if (row.problem) open(row.problem);
+            else turn(row.group.key);
+          } else if (!row.problem && ((e.key === 'ArrowRight' && isFolded) || (e.key === 'ArrowLeft' && !isFolded))) turn(row.group.key);
+          else if (e.key === 'ArrowLeft' && row.problem) setAt(rows.findIndex((r) => r.group === row.group));
+          else return false;
+          return true;
+        }}
+        render={(i) => {
+          const { group, problem: p } = rows[i];
+          if (!p)
+            return (
+              <div key={group.key} id={rowId(label, i)} class={`row tree-row${i === at ? ' at' : ''}`} style={{ paddingLeft: '6px' }} role="treeitem" aria-level={1} aria-expanded={!folded.has(group.key)} title={group.key} onClick={() => pick(i)}>
+                <span class="tree-turn">
+                  <Icon name={folded.has(group.key) ? 'right' : 'down'} />
+                </span>
+                <span>{group.title}</span>
+                <span class="row-text dim">{group.about}</span>
+                <span class="badge">{group.items.length}</span>
+              </div>
+            );
+          return (
+            <div
+              key={p.id}
+              id={rowId(label, i)}
+              class={`row tree-row tone-${p.severity}${i === at ? ' at on' : ''}`}
+              style={{ paddingLeft: '30px' }}
+              role="treeitem"
+              aria-level={2}
+              title={`${p.message}\n${p.file}:${p.line}`}
+              onClick={() => pick(i)}
+              onDblClick={() => open(p)}
+              onContextMenu={(e) => {
+                setAt(i);
+                setPicked(p);
+                openMenu(e, [
+                  ...(p.part ? [{ text: 'Show on the System Map', on: () => void onTheMap(p) }] : []),
+                  ...(p.entity ? [{ text: 'Show on the Code Map', on: () => void inTheCode(p) }] : []),
+                  ...(p.other ? [{ text: `Show ${p.other.name} on the Code Map`, on: () => showOnCodeMap(p.other!.id) }] : []),
+                  { text: 'Open in Editor', on: () => openInEditor(root, p) },
+                  '-',
+                  { text: 'Copy', on: () => void copyText(`${p.file}:${p.line}:${p.col} ${p.source}: ${p.message}`) },
+                  { text: 'Copy Message', on: () => void copyText(p.message) },
+                ]);
+              }}
+            >
+              <Icon name={TONE[p.severity]} />
+              <span class="row-text">{p.message}</span>
+              {by === 'file' ? (
+                <>
+                  <span class="dim">
+                    {p.source}
+                    {p.code ? `(${p.code})` : ''}
+                  </span>
+                  <span class="dim">
+                    [Ln {p.line}, Col {p.col}]
+                  </span>
+                </>
+              ) : (
+                <span class="row-text dim">
+                  {p.file}:{p.line}
+                </span>
+              )}
+            </div>
+          );
+        }}
+      >
+        {children}
+      </Rows>
+      {picked && list.includes(picked) ? <CodeBelow of={picked.id} sites={[picked]} onClose={() => setPicked(undefined)} /> : null}
+      <p class="sr" role="status">
+        {n.error} errors, {n.warn} warnings, {n.info} notes
+      </p>
+    </div>
+  );
+}

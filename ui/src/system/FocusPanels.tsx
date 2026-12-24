@@ -21,6 +21,7 @@ import {
   type Relation,
 } from './focus';
 import { descendantsOf } from './graph';
+import { Turn } from '../frame/icons';
 
 interface Ctx {
   facts: Facts;
@@ -81,7 +82,7 @@ function Sites({ ctx, links, children, note }: { ctx: Ctx; links: SystemLink[]; 
       <Row note={note}>
         {children}
         <button class="sv-site-n" aria-expanded={open} title="show the source lines" onClick={() => setOpen(!open)}>
-          {open ? '▾' : '▸'} {sites.length}
+          <Turn open={open} /> {sites.length}
         </button>
       </Row>
       {open
@@ -109,7 +110,7 @@ export function OverviewPanel({ facts, go, actions }: Ctx) {
         </div>
         <p class="sv-hint">Click an app to see what it connects to. Then click a second app to see how the two connect.</p>
       </header>
-      <Section title="apps" count={rows.length}>
+      <Section title="Apps" count={rows.length}>
         <Some
           items={rows}
           row={(r) => (
@@ -119,7 +120,7 @@ export function OverviewPanel({ facts, go, actions }: Ctx) {
           )}
         />
       </Section>
-      <Section title="outside services" count={facts.externals.length} open={false}>
+      <Section title="Outside services" count={facts.externals.length} open={false}>
         {facts.externals.map((id) => (
           <Row key={id}>
             <Ref ctx={ctx} id={id} place={item(id)} />
@@ -159,7 +160,7 @@ function Issues({ ctx, ids }: { ctx: Ctx; ids: ReadonlySet<string> }) {
   const issues = (ctx.facts.model.issues ?? []).filter((i) => i.node && ids.has(i.node));
   if (!issues.length) return null;
   return (
-    <Section title="issues" count={issues.length} open={false}>
+    <Section title="Problems" count={issues.length} open={false}>
       {issues.slice(0, 100).map((i) => (
         <div class="sv-issue" key={i.id}>
           <div class="sv-issue-h">
@@ -215,19 +216,19 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       </header>
 
       {!platform ? (
-        <Section key={`apps-${id}`} title="connects to" count={strong.length}>
+        <Section key={`apps-${id}`} title="Connects to" count={strong.length}>
           <Some items={strong} row={appRow} />
           {!strong.length ? <div class="sv-none">no app calls it or is started by it</div> : null}
         </Section>
       ) : null}
       {weak.length ? (
-        <Section key={`weak-${id}`} title="only shares records with" count={weak.length} open={false}>
+        <Section key={`weak-${id}`} title="Only shares records with" count={weak.length} open={false}>
           {weak.map(appRow)}
         </Section>
       ) : null}
 
       {records.length ? (
-        <Section key={`rec-${id}`} title="records" count={records.length}>
+        <Section key={`rec-${id}`} title="Records" count={records.length}>
           <Some
             items={records}
             row={(r) => (
@@ -240,7 +241,7 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       ) : null}
 
       {out.length ? (
-        <Section key={`out-${id}`} title="calls outside" count={out.length}>
+        <Section key={`out-${id}`} title="Calls outside" count={out.length}>
           <Some
             items={out}
             row={(e) => (
@@ -253,7 +254,7 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       ) : null}
 
       {senders.length ? (
-        <Section key={`in-${id}`} title="outside senders" count={senders.length} open={false}>
+        <Section key={`in-${id}`} title="Outside senders" count={senders.length} open={false}>
           {senders.map((e) => (
             <Sites key={e} ctx={ctx} links={facts.direct.get(e)!.get(id)!} note="sends webhooks here">
               <Ref ctx={ctx} id={e} place={item(e)} />
@@ -263,7 +264,7 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       ) : null}
 
       {timers.length ? (
-        <Section key={`timers-${id}`} title="runs on a timer" count={new Set(timers.map((l) => l.to)).size} open={false}>
+        <Section key={`timers-${id}`} title="Runs on a timer" count={new Set(timers.map((l) => l.to)).size} open={false}>
           {timers.map((l) => (
             <Row key={l.id} note={String(l.attrs?.schedule ?? l.attrs?.cron ?? '')}>
               <Ref ctx={ctx} id={l.to} place={item(l.to)} />
@@ -273,7 +274,7 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       ) : null}
 
       {changes.length ? (
-        <Section key={`chg-${id}`} title="runs when a record is saved" count={changes.length} open={false}>
+        <Section key={`chg-${id}`} title="Runs when a record is saved" count={changes.length} open={false}>
           {changes.map(([record, links]) => (
             <div key={record} class="sv-flow">
               <Row>
@@ -292,7 +293,7 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       {(['endpoint', 'function', 'screen', 'component', 'service', 'datastore'] as const).map((kind) => {
         const list = ofKind(kind);
         if (!list.length) return null;
-        const title = { endpoint: 'routes', function: 'functions', screen: 'screens', component: 'components', service: 'services', datastore: 'databases' }[kind];
+        const title = { endpoint: 'Routes', function: 'Functions', screen: 'Screens', component: 'Components', service: 'Services', datastore: 'Databases' }[kind];
         return (
           <Section key={`${kind}-${id}`} title={title} count={list.length} open={false}>
             {list.map((m) => (
@@ -305,7 +306,7 @@ export function UnitPanel({ facts, go, actions, id }: Ctx & { id: string }) {
       })}
 
       <Issues key={`iss-${id}`} ctx={ctx} ids={inside} />
-      <Section key={`all-${id}`} title="every link, with evidence" open={false}>
+      <Section key={`all-${id}`} title="Every link, with its code" open={false}>
         <NodeDetailPanel model={facts.model} index={facts.index} id={id} actions={actions} />
       </Section>
     </div>
@@ -356,7 +357,7 @@ export function PairPanel({ facts, go, actions, a, b }: Ctx & { a: string; b: st
       </header>
 
       {calls.length ? (
-        <Section title="direct calls" count={calls.length}>
+        <Section title="Direct calls" count={calls.length}>
           {calls.map(({ l, from }) => (
             <Sites key={l.id} ctx={ctx} links={[l]} note={`${from} calls it`}>
               <Ref ctx={ctx} id={l.to} place={facts.type.has(l.to) ? unit(l.to) : item(l.to)} />
@@ -369,7 +370,7 @@ export function PairPanel({ facts, go, actions, a, b }: Ctx & { a: string; b: st
       <Flows key={`ba-${a}-${b}`} ctx={ctx} title={`${nb} saves, ${na} runs`} flows={r.startsIn} />
 
       {r.shared.length ? (
-        <Section key={`shared-${a}-${b}`} title="records both use" count={r.shared.length} open={!calls.length && !started.size}>
+        <Section key={`shared-${a}-${b}`} title="Records both use" count={r.shared.length} open={!calls.length && !started.size}>
           {r.shared.map((record) => {
             const x = facts.access.get(a)!.get(record)!;
             const y = facts.access.get(b)!.get(record)!;
@@ -383,7 +384,7 @@ export function PairPanel({ facts, go, actions, a, b }: Ctx & { a: string; b: st
       ) : null}
 
       {both.length ? (
-        <Section key={`ext-${a}-${b}`} title="outside services both call" count={both.length} open={false}>
+        <Section key={`ext-${a}-${b}`} title="Outside services both call" count={both.length} open={false}>
           {both.map((e) => (
             <Row key={e}>
               <Ref ctx={ctx} id={e} place={item(e)} />

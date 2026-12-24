@@ -7,6 +7,8 @@ import {
   columnLayout,
   lineKey,
   parsePlace,
+  pickString,
+  pickedIn,
   pinned,
   placeFor,
   placeForLink,
@@ -256,6 +258,15 @@ describe('places', () => {
     expect(trailFor(f, { level: 'item', id: 'ship.send' })).toEqual([{ level: 'overview' }, { level: 'unit', id: 'ship' }, { level: 'item', id: 'ship.send' }]);
   });
 
+  it('remembers a pick apart from the place of the same part', () => {
+    expect(pickedIn(pickString('ship'))).toBe('ship');
+    expect(pickedIn('ship')).toBeUndefined();
+    expect(pickedIn('pair|ship|proc')).toBeUndefined();
+    expect(pickedIn(undefined)).toBeUndefined();
+    // a part whose own id has such a line in it
+    expect(pickedIn(pickString('a|b|c'))).toBe('a|b|c');
+  });
+
   it('find: apps first', () => {
     const f = facts();
     expect(search(f, 'proc').map((h) => h.id)[0]).toBe('proc');
@@ -282,6 +293,23 @@ describe('column layout', () => {
       expect(a.y + a.h).toBeLessThanOrEqual(l.height);
     }
     expect(columnLayout(s, view)).toEqual(l);
+  });
+
+  it('draws its lines with right angles, from the edge of one box to the edge of the other', () => {
+    const f = facts();
+    for (const place of [{ level: 'overview' }, { level: 'unit', id: 'ship' }] as const) {
+      const s = sceneFor(f, place, none);
+      const l = columnLayout(s, sceneView(s));
+      const box = new Map(l.nodes.map((n) => [n.id, n]));
+      for (const e of l.edges) {
+        for (let i = 1; i < e.points.length; i++) expect(e.points[i].x === e.points[i - 1].x || e.points[i].y === e.points[i - 1].y).toBe(true);
+        for (const [p, id] of [[e.points[0], e.from], [e.points.at(-1)!, e.to]] as const) {
+          const b = box.get(id)!;
+          expect([b.x, b.x + b.w]).toContain(p.x);
+          expect(p.y > b.y && p.y < b.y + b.h).toBe(true);
+        }
+      }
+    }
   });
 
   it('live traffic lands on the boxes and lines that stand for it', () => {

@@ -3,8 +3,9 @@
  *
  * - JSON API over the current ModelIndex (`getIndex()` is called per request, so swapping the
  *   served index in watch mode takes effect immediately).
- * - SSE on /api/events: event "model" with a ModelEvent payload, comment pings every 25 s.
+ * - SSE on /api/events: event "model" with a ModelEvent payload, "parts" with a PartsEvent, comment pings every 25 s.
  * - System layer (src/system/types.ts): GET /api/system and /api/system/node?id=.
+ * - POST /api/open, when an editor started lay: its own browser does not follow vscode: links, so the page asks here.
  * - Live traffic (src/live/http.ts), when a handler is given: /api/live/* and /v1/*, answered before
  *   the Host check below because that handler applies its own (the Android emulator alias and
  *   "live.allowedHosts" may send traffic).
@@ -24,7 +25,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS } from '../model/types.js';
-import type { SystemState, AggregateRequest, ModelDiff, ModelEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
+import type { SystemState, AggregateRequest, MetaResponse, ModelDiff, ModelEvent, OpenRequest, PartsEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
 import type { LiveHandler } from '../live/types.js';
 import { isSecretName } from '../system/runtime/secrets.js';
 import {
@@ -62,8 +63,8 @@ export interface ServerOptions {
   getDiff?: () => ModelDiff | undefined;
   /** The current System model; may wait for a scan in progress. Absent or undefined => /api/system is 404. */
   getSystem?: () => SystemModel | undefined | Promise<SystemModel | undefined>;
-  /** The System model and its state, without waiting. Absent => /api/touches answers from the code alone. */
-  peekSystem?: () => { model?: SystemModel; state: SystemState };
+  /** The System model and its state, without waiting. Absent => /api/touches answers from the code alone and /api/meta has no `parts`. */
+  peekSystem?: () => { model?: SystemModel; state: SystemState; failed?: string };
   /** The live traffic routes. The caller owns the handler and closes it. */
   live?: LiveHandler<http.IncomingMessage, http.ServerResponse>;
   watching?: boolean;
@@ -71,6 +72,8 @@ export interface ServerOptions {
   refreshing?: () => boolean;
   /** Why the background read of the files failed, if it did (shown next to the saved scan that is still served). */
   refreshFailed?: () => string | undefined;
+  /** Asks the editor that started lay to open a file. Absent => /api/open is 404. */
+  openFile?: (at: OpenRequest) => void;
   /** SSE keep-alive comment interval in ms (default 25000). */
   pingIntervalMs?: number;
   /** Where unexpected (500) errors are reported. Default: stderr. */
@@ -81,6 +84,8 @@ export interface RunningServer {
   url: string;
   port: number;
   notify(event: ModelEvent): void;
+  /** A scan of the System model has ended. The revision, which counts code models, stays. */
+  notifyParts(event: PartsEvent): void;
   close(): Promise<void>;
 }
 
@@ -209,10 +214,10 @@ async function statOrUndefined(p: string): Promise<Stats | undefined> {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Read an excerpt of a file inside `root`. 403 for absolute paths and anything that resolves
- * (lexically or through links) outside root, and for secret files by name; 404 for missing files.
+ * A file inside `root`: 403 for absolute paths and anything that resolves (lexically or through links) outside
+ * root, 404 for what is not there or not a file. `readable`: also 403 for secret files, by name.
  */
-export async function readSourceExcerpt(root: string, file: string, line?: number, context?: number): Promise<SourceExcerpt> {
+async function projectFile(root: string, file: string, readable: boolean): Promise<{ abs: string; real: string; rel: string; size: number }> {
   if (file.includes('\0')) throw badRequest('invalid file parameter');
   if (isAbsoluteLike(file)) throw new HttpError(403, 'forbidden: file must be a path relative to the project root');
   const rootAbs = path.resolve(root);
@@ -227,7 +232,7 @@ export async function readSourceExcerpt(root: string, file: string, line?: numbe
     throw new HttpError(404, `project root not found: ${toPosix(rootAbs)}`);
   }
   const rel = toPosix(path.relative(rootAbs, abs));
-  if (isSecretName(abs)) throw new HttpError(403, `forbidden: ${rel} holds secrets and is never shown`);
+  if (readable && isSecretName(abs)) throw new HttpError(403, `forbidden: ${rel} holds secrets and is never shown`);
   let realFile: string;
   try {
     realFile = await fsp.realpath(abs);
@@ -236,12 +241,18 @@ export async function readSourceExcerpt(root: string, file: string, line?: numbe
   }
   if (!isInside(realRoot, realFile)) throw new HttpError(403, 'forbidden: path escapes the project root');
   // Again on the real file: a link or a Windows short name can point at a secrets file.
-  if (isSecretName(realFile)) throw new HttpError(403, `forbidden: ${rel} holds secrets and is never shown`);
+  if (readable && isSecretName(realFile)) throw new HttpError(403, `forbidden: ${rel} holds secrets and is never shown`);
   const st = await statOrUndefined(realFile);
   if (!st || !st.isFile()) throw new HttpError(404, `not a file: ${rel}`);
-  if (st.size > MAX_SOURCE_BYTES) throw badRequest(`file too large to preview: ${rel}`);
+  return { abs, real: realFile, rel, size: st.size };
+}
 
-  let text = await fsp.readFile(realFile, 'utf8');
+/** Read an excerpt of a file inside `root`, unless it holds secrets. */
+export async function readSourceExcerpt(root: string, file: string, line?: number, context?: number): Promise<SourceExcerpt> {
+  const { abs, real, rel, size } = await projectFile(root, file, true);
+  if (size > MAX_SOURCE_BYTES) throw badRequest(`file too large to preview: ${rel}`);
+
+  let text = await fsp.readFile(real, 'utf8');
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const all = text.split(/\r?\n/);
   if (all.length > 0 && all[all.length - 1] === '' && /\n$/.test(text)) all.pop();
@@ -469,6 +480,32 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
   });
 }
 
+async function readJson(req: http.IncomingMessage): Promise<unknown> {
+  const text = await readBody(req, MAX_BODY_BYTES);
+  if (text.trim() === '') return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw badRequest('body is not valid JSON');
+  }
+}
+
+/** Browsers name the page's address with every POST; only lay's own page has this server's. */
+function fromOwnPage(req: http.IncomingMessage): boolean {
+  try {
+    return new URL(req.headers.origin ?? '').host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+function parseOpenRequest(body: unknown): OpenRequest {
+  const { file, line, col } = (body ?? {}) as Record<string, unknown>;
+  if (typeof file !== 'string' || !file) throw badRequest('file must be a path');
+  for (const n of [line, col]) if (n !== undefined && !(Number.isInteger(n) && (n as number) > 0)) throw badRequest('line and col must be whole numbers from 1');
+  return { file, line: line as number | undefined, col: col as number | undefined };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Server
 // ---------------------------------------------------------------------------------------------
@@ -511,6 +548,13 @@ function urlHost(host: string): string {
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }
 
+function partsOf({ model, state, failed }: { model?: SystemModel; state: SystemState; failed?: string }): NonNullable<MetaResponse['parts']> {
+  const how = { state, ...(failed ? { failed } : {}) };
+  if (!model) return how;
+  const packs = model.packs.filter((p) => p.applied).map((p) => p.name).sort();
+  return { ...how, parts: model.nodes.length, links: model.links.length, packs, generatedAt: model.generatedAt };
+}
+
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const host = options.host ?? DEFAULT_HOST;
   const requestedPort = options.port ?? DEFAULT_PORT;
@@ -528,14 +572,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const currentSystem = async (): Promise<SystemModel> => {
     const system = await options.getSystem?.();
-    if (!system) throw new HttpError(404, options.getSystem ? 'no System model: the System scan failed (see the server log)' : 'this server has no System model');
+    if (!system) {
+      const why = options.peekSystem?.().failed;
+      throw new HttpError(404, options.getSystem ? `no System model: the System scan failed ${why ? `(${why})` : '(see the server log)'}` : 'this server has no System model');
+    }
     return system;
   };
 
   const routes: Record<string, Route> = {
     '/api/meta': {
       method: 'GET',
-      handler: ({ ix }) => meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
+      handler: ({ ix }) => ({
+        ...meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
+        ...(options.peekSystem ? { parts: partsOf(options.peekSystem()) } : {}),
+      }),
     },
     '/api/touches': {
       method: 'GET',
@@ -565,16 +615,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     '/api/aggregate': {
       method: 'POST',
       handler: async ({ ix, req }) => {
-        const text = await readBody(req, MAX_BODY_BYTES);
-        let body: unknown = {};
-        if (text.trim() !== '') {
-          try {
-            body = JSON.parse(text);
-          } catch {
-            throw badRequest('body is not valid JSON');
-          }
-        }
-        return aggregate(ix(), parseAggregateRequest(body));
+        return aggregate(ix(), parseAggregateRequest(await readJson(req)));
       },
     },
     '/api/edge': {
@@ -687,7 +728,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return d;
       },
     },
-    '/api/system': { method: 'GET', handler: () => currentSystem() },
+    // wait=0: the last model at once, when there is one
+    '/api/system': { method: 'GET', handler: ({ params }) => (params.bool('wait') === false ? options.peekSystem?.().model : undefined) ?? currentSystem() },
     '/api/system/node': {
       method: 'GET',
       handler: async ({ params }) => {
@@ -695,6 +737,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const detail = systemNodeDetail(await currentSystem(), id);
         if (!detail) throw new HttpError(404, `no such System node: ${id}`);
         return detail;
+      },
+    },
+    '/api/open': {
+      method: 'POST',
+      handler: async ({ req }) => {
+        if (!options.openFile) throw new HttpError(404, 'no editor started lay');
+        if (!fromOwnPage(req)) throw new HttpError(403, 'forbidden: only lay’s own page may ask this');
+        const { file, ...at } = parseOpenRequest(await readJson(req));
+        options.openFile({ file: (await projectFile(root, file, false)).rel, ...at });
+        return {};
       },
     },
     '/api/events': { method: 'GET', raw: true, handler: ({ req, res }) => openEvents(req, res) },
@@ -901,6 +953,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     notify(event: ModelEvent): void {
       if (typeof event.revision === 'number' && Number.isFinite(event.revision)) revision = event.revision;
       broadcast(`event: model\ndata: ${JSON.stringify(event)}\n\n`);
+    },
+    notifyParts(event: PartsEvent): void {
+      broadcast(`event: parts\ndata: ${JSON.stringify(event)}\n\n`);
     },
     close(): Promise<void> {
       if (closing) return closing;

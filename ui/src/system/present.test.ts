@@ -27,7 +27,7 @@ describe('edges', () => {
     const t = edgeTooltip(edge('writes'), (id) => idx.byId.get(id)!.name, m.styles);
     expect(t).toContain('intake-shippo → shipment');
     expect(t).toContain('1 link(s) · 2 evidence site(s)');
-    expect(edgeStrokeWidth(edge('writes'))).toBe(1.3);
+    expect(edgeStrokeWidth(edge('writes'))).toBe(1);
   });
 });
 

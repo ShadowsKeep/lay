@@ -51,6 +51,11 @@ export interface MetaResponse {
   dependenciesInstalled: boolean;
   /** True when a lay.rules.json was found and loaded. */
   hasRules: boolean;
+  /**
+   * The System model, without waiting for a scan of it. Without counts: none was read yet. Absent: this server has none.
+   * `generatedAt`: when these parts were read. `failed`: why they could not be read again (the older ones stay).
+   */
+  parts?: { state: SystemState; parts?: number; links?: number; packs?: string[]; generatedAt?: string; failed?: string };
 }
 
 /** GET /api/tree?id=<parent id, omit for root> — children for the tree pane. */
@@ -344,6 +349,19 @@ export interface ModelEvent {
   revision: number;
   changedFiles: string[];
   generatedAt: string;
+}
+
+/** The event "parts": a scan of the System model has ended. `changed`: it found something else than the last one that was told. */
+export interface PartsEvent {
+  state: 'ready' | 'failed';
+  changed: boolean;
+}
+
+/** POST /api/open: a place in a file of the project, for the editor that started lay. Lines and columns count from 1. */
+export interface OpenRequest {
+  file: string;
+  line?: number;
+  col?: number;
 }
 
 /** Error body for any non-2xx API response. */

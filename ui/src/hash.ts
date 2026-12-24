@@ -3,27 +3,16 @@
  *
  * Format: #tab=map&sel=<id>&x=<id>,<id>&k=imports,calls&ext=1&nt=1&iss=1
  *         #tab=map&edge=<from>,<to>
- *         #tab=system&sys=<system node or link id>
+ *         #tab=system&sys=<system node or link id>&near=2
+ *         #tab=function&sys=<system node id>          a page about one part
+ * The names of the pages are in pages.ts. Those of 0.5.1's tabs, and all its other keys, still work.
  * Every id is encodeURIComponent'd individually (so ',' '&' '=' '#' inside ids are escaped),
  * then ':' '/' '@' are restored for readability (they are legal in a fragment and are not
  * delimiters here).
  */
 import type { EntityId, RelationKind } from '../../src/model/types';
+import { LATER, PAGES, isPageKind, type PageRef } from './pages';
 import { DEFAULT_MAP_KINDS, RELATION_KINDS, isRelationKind } from './util';
-
-export type Tab = 'map' | 'broken' | 'table' | 'flow' | 'summary' | 'diff' | 'cycles' | 'system';
-/** Tab order = keyboard shortcut order (1–8). */
-export const TABS: readonly Tab[] = ['map', 'broken', 'table', 'flow', 'summary', 'diff', 'cycles', 'system'];
-export const TAB_LABEL: Record<Tab, string> = {
-  map: 'Map',
-  broken: 'Broken',
-  table: 'Table',
-  flow: 'Flow',
-  summary: 'Summary',
-  diff: 'Diff',
-  cycles: 'Cycles',
-  system: 'System',
-};
 
 export type Selection =
   | { type: 'entity'; id: EntityId }
@@ -31,7 +20,7 @@ export type Selection =
   | null;
 
 export interface HashState {
-  tab: Tab;
+  page: PageRef;
   selection: Selection;
   expanded: EntityId[];
   kinds: RelationKind[];
@@ -39,8 +28,10 @@ export interface HashState {
   hideTests: boolean;
   /** Map: dim nodes without error/warn issues. */
   issuesOnly?: boolean;
-  /** System tab selection: a System node id or link id (not a code entity id). */
+  /** What is picked on the System map: a System node id or link id (not a code entity id). */
   system?: string;
+  /** How many steps away from the picked part the System map shows; 1 is not written. */
+  near?: 2 | 3;
 }
 
 export function encodePart(s: string): string {
@@ -69,7 +60,8 @@ export function normalizeKinds(kinds: readonly string[]): RelationKind[] {
 }
 
 export function encodeHash(s: HashState): string {
-  const parts: string[] = [`tab=${s.tab}`];
+  const parts: string[] = [`tab=${s.page.kind}`];
+  const about = PAGES[s.page.kind].subject;
   if (s.selection?.type === 'entity') parts.push(`sel=${encodePart(s.selection.id)}`);
   else if (s.selection?.type === 'edge')
     parts.push(`edge=${encodePart(s.selection.from)},${encodePart(s.selection.to)}`);
@@ -81,7 +73,11 @@ export function encodeHash(s: HashState): string {
   if (s.externals) parts.push('ext=1');
   if (s.hideTests) parts.push('nt=1');
   if (s.issuesOnly) parts.push('iss=1');
-  if (s.system) parts.push(`sys=${encodePart(s.system)}`);
+  // a page about a part is that part, and its list is about none
+  const system = about === 'part' ? s.page.id : s.system;
+  if (system) parts.push(`sys=${encodePart(system)}`);
+  if (about === 'pack' && s.page.id) parts.push(`pack=${encodePart(s.page.id)}`);
+  if (s.near && s.page.kind === 'system') parts.push(`near=${s.near}`);
   return parts.join('&');
 }
 
@@ -90,6 +86,8 @@ export function decodeHash(hash: string): Partial<HashState> {
   const out: Partial<HashState> = {};
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!h) return out;
+  let kind: PageRef['kind'] | null | undefined;
+  let pack: string | undefined;
   for (const pair of h.split('&')) {
     if (!pair) continue;
     const eq = pair.indexOf('=');
@@ -97,7 +95,7 @@ export function decodeHash(hash: string): Partial<HashState> {
     const raw = eq >= 0 ? pair.slice(eq + 1) : '';
     switch (key) {
       case 'tab':
-        if ((TABS as readonly string[]).includes(raw)) out.tab = raw as Tab;
+        if (isPageKind(raw)) kind = raw in LATER ? LATER[raw] : raw;
         break;
       case 'sel': {
         const id = decodePart(raw);
@@ -140,11 +138,32 @@ export function decodeHash(hash: string): Partial<HashState> {
         if (id) out.system = id;
         break;
       }
+      case 'pack':
+        pack = decodePart(raw) || undefined;
+        break;
+      case 'near':
+        if (raw === '2' || raw === '3') out.near = Number(raw) as 2 | 3;
+        break;
       default:
         break;
     }
   }
+  if (kind) {
+    out.page = { kind };
+    if (PAGES[kind].subject === 'part') {
+      if (out.system) out.page.id = out.system;
+      else if (kind === 'fields') out.page.kind = 'function'; // which record is not said: the list
+    }
+    if (kind === 'packs' && pack) out.page.id = pack;
+  }
   return out;
+}
+
+/** The page an address opens. 0.5.1 opened one that names no tab on the map. */
+export function pageIn(d: Partial<HashState>): PageRef | undefined {
+  if (d.page) return d.page;
+  if (d.system || d.near) return { kind: 'system' };
+  return Object.keys(d).length ? { kind: 'map' } : undefined;
 }
 
 export function selectionEquals(a: Selection, b: Selection): boolean {

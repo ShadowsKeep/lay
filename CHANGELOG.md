@@ -2,11 +2,38 @@
 
 ## Unreleased
 
+- A new page that looks and works like VS Code: menus, a bar of icons, a side bar, tabs, a panel and a status bar. The
+  eight tabs are now five places: System, Code, Problems, Changes and Packs. Old links still work.
+- The map: one click picks a part and shows its links in the panel, a double click opens it, a right click has the rest.
+  All parts are in a tree beside it, what it shows is chosen with check boxes, and Ctrl+F finds a part.
+- Problems, Changes, All code, Calls, About this and Import cycles are lists as in VS Code: the code of the picked row
+  opens under the list, and the filters are in the side bar. Problems has those in the code and those between the parts
+  in one list. It hides notes at first, and says how many.
+- Ctrl+Shift+P lists everything lay can do. The keys are those of VS Code: Ctrl+P searches, Ctrl+B and Ctrl+J hide the
+  side bar and the panel, Ctrl+K Ctrl+S lists them all. Keys `1` to `8` changed: `1` System, `2` Code, `3` Problems,
+  `5` Changes.
+- Settings, with a search, saved at once: colours, tabs, what the maps start with and live traffic. The page follows the
+  dark or light setting of your computer until you choose.
+- The desktop app on Windows has one row at the top in place of three, with Open Folder, Open Recent and Scan Again in
+  the File menu.
+- The desktop app starts as VS Code does without a folder: the same window, with a Welcome page, Open Folder in the side
+  bar and your last folders. A folder opens at once with the settings file it had, also when you drop it on a map. Kits
+  are in the side bar at Packs. What lay says while it scans is in the Output tab.
+- The desktop app keeps your settings and the sizes of the side bar and the panel for the next start.
+- The page opens on the map of your system. When you open a saved scan again, that map is there at once while lay
+  reads your files again.
+- Inside VS Code the page is dark or light as the editor is, and leaves out what VS Code already shows. The "open in
+  editor" arrows work there: they did nothing, because VS Code's own browser does not follow them.
+- When the parts of your system cannot be read again, the page keeps the last ones, says how old they are and why.
+- A browser tab that is not in view holds no connection to lay, so any number of them can be open.
+- `/api/meta` says whether the parts of the system are read (`parts`), `/api/events` says when they are (`parts`), and
+  `/api/system?wait=0` gives the last ones at once.
 - `lay security`: installed npm and PHP packages with known vulnerabilities, malware first, with the lowest checked
   version that fixes each. It reads the lockfiles of npm, pnpm, yarn, bun and Composer, and asks OSV, Packagist and CISA.
   It says what is sent to whom and asks you first. `--fail-on` is for CI.
 - A `security` tool on the MCP server reads the last check. It never goes online.
 - `"security": {"neverSend": [...]}` in `lay.config.json` keeps package names on your computer.
+- The wiki has a guide for each place you can use lay (desktop, browser, npm and VS Code) and one for the security check.
 
 ## 0.5.1 (2026-12-24)
 

@@ -84,7 +84,7 @@ filter runs. lay gives git only the environment variables it needs, so:
 - The temporary folder (`TEMP` or `TMPDIR`) must be an absolute path outside the project and outside git
   directories.
 
-## The workbench and your network
+## The page and your network
 
 `lay serve` and `lay watch` listen on `127.0.0.1`, so only your computer can reach them. The workbench shows
 the project's source and has no password. With `--host` set to any other address, everyone who can reach your

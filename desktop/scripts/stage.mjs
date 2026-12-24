@@ -9,11 +9,11 @@ const desktop = fileURLToPath(new URL('..', import.meta.url));
 const lay = path.resolve(process.env.LAY_ROOT ?? path.join(desktop, '..'));
 const out = path.join(desktop, 'src-tauri', 'resources', 'lay');
 
-for (const needed of ['dist/cli.js', 'dist/ui/index.html', 'skills/lay/SKILL.md']) {
+for (const needed of ['dist/cli.js', 'dist/ui/index.html', 'desktop/out/start/index.html', 'skills/lay/SKILL.md'].map((file) => path.join(lay, file))) {
   try {
-    await stat(path.join(lay, needed));
+    await stat(needed);
   } catch {
-    console.error(`stage: ${path.join(lay, needed)} is missing. Run "npm run build" in ${lay} first.`);
+    console.error(`stage: ${needed} is missing. Run "npm run build" in ${lay} first.`);
     process.exit(1);
   }
 }

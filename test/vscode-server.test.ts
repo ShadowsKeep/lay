@@ -5,7 +5,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LayServers, type ServeChild, type Spawn, servingUrl } from '../vscode/src/server.js';
+import { LayServers, type ServeChild, type Spawn, openAsked, servingUrl } from '../vscode/src/server.js';
 
 const CLI = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 const LINE = 'lay 0.3.0 · serving shop at http://127.0.0.1:4778 · watching for changes\n';
@@ -66,6 +66,16 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   rmSync(base, { recursive: true, force: true });
+});
+
+describe('openAsked', () => {
+  it('reads which file the page wants open, and nothing else', () => {
+    expect(openAsked('open in the editor: {"file":"src/ünï a.ts","line":3,"col":5}')).toEqual({ file: 'src/ünï a.ts', line: 3, col: 5 });
+    expect(openAsked('open in the editor: {"file":"a.ts"}')).toEqual({ file: 'a.ts' });
+    expect(openAsked('open in the editor: {"file":')).toBeUndefined();
+    expect(openAsked('scanning open in the editor: {"file":"a.ts"}')).toBeUndefined();
+    expect(openAsked(LINE.trim())).toBeUndefined();
+  });
 });
 
 describe('LayServers', () => {
@@ -237,6 +247,9 @@ describe('LayServers', () => {
     });
     const url = await real.url(folder);
     expect((await fetch(`${url}/api/meta`)).status).toBe(200);
+    const asked = await fetch(`${url}/api/open`, { method: 'POST', headers: { Origin: url }, body: JSON.stringify({ file: 'a.ts', line: 1, col: 14 }) });
+    expect(asked.status).toBe(200);
+    await vi.waitFor(() => expect(lines.map(openAsked).filter(Boolean)).toEqual([{ file: 'a.ts', line: 1, col: 14 }]));
     await real.dispose();
     expect(child!.exitCode).toBe(0);
     expect(stops).toEqual([]);
