@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.1 (2026-12-24)
+
 - Fixed: `changedSinceScan` named 20 files at most without saying so. When there are more, `changedSinceScanTotal` now says how many.
 - Fixed: a name that one package re-exports from another (`export { x } from`), taken out of a module object (`await import('pkg')`, or `const { x } = ns` after `import * as ns`), is linked to the package you imported, as with a static import. Scan again to update a saved scan.
 
