@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-24)
 
 - A new page that looks and works like VS Code: menus, a bar of icons, a side bar, tabs, a panel and a status bar. The
   eight tabs are now five places: System, Code, Problems, Changes and Packs. Old links still work.
