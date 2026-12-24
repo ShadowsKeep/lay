@@ -65,12 +65,16 @@ jobs:
           npm test
       - id: set
         # A private repository pays a multiple for macOS and Windows minutes, so there a push builds
-        # Linux only. A run by hand can pick one system; a tag always builds all three.
+        # Linux only. A run by hand can pick one system; a tag builds every system that is not skipped.
         env:
           ONLY: ${{ inputs.only }}
           LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && github.event.repository.private }}
+          # GitHub often has no free macOS machine. Until the repository variable RUN_MACOS is "true", only a
+          # run by hand builds it, and a release has no Mac installer.
+          SKIP_MACOS: ${{ github.event_name != 'workflow_dispatch' && vars.RUN_MACOS != 'true' }}
         run: |
           all='[{"name":"Linux","os":"ubuntu-22.04"},{"name":"Windows","os":"windows-latest"},{"name":"macOS","os":"macos-latest"}]'
+          if [ "$SKIP_MACOS" = "true" ]; then all=$(jq -c 'map(select(.name != "macOS"))' <<<"$all"); fi
           if [ "$LINUX_ONLY" = "true" ]; then ONLY=Linux; fi
           # also a run by hand on a tag: the release job takes what was built, so never only one system
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then ONLY=all; fi

@@ -24,9 +24,14 @@ jobs:
         # so only a manual run uses them until it is public (update PRs would otherwise burn the quota).
         env:
           LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.event.repository.private }}
+          # GitHub often has no free macOS machine. Until the repository variable RUN_MACOS is "true", only a
+          # run by hand tests on it.
+          SKIP_MACOS: ${{ github.event_name != 'workflow_dispatch' && vars.RUN_MACOS != 'true' }}
         run: |
           if [ "$LINUX_ONLY" = "true" ]; then
             echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          elif [ "$SKIP_MACOS" = "true" ]; then
+            echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
           else
             echo 'os=["ubuntu-latest","windows-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
           fi
