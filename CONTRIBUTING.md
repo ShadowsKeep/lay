@@ -28,8 +28,9 @@ A version number on npm cannot be used again, so a release goes in this order:
    `plugins/lay/start.mjs`, `vscode/package.json` and the file name in `vscode/README.md`, and update the lock
    files. Move the changelog's Unreleased lines under the version, and open a pull
    request.
-2. Wait for CI and the Desktop app workflow to pass on every system. Look for `no licence text` in the
-   Desktop log: a tag build stops on it.
+2. Run the Desktop app workflow by hand on the release branch (it does not run on pull requests):
+   `gh workflow run desktop.yml --ref <branch>`. Wait for it and CI to pass on every system. Look for
+   `no licence text` in the Desktop log: a tag build stops on it.
 3. Tag the last commit of the pull request, such as `v0.4.0`, and push the tag. The tag publishes
    `@shadowskeep/lay` to npm, and the Desktop app workflow builds the installers into a draft release with a
    `SHA256SUMS` file. Publish the draft by hand.
