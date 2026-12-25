@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-25)
 
 - Fixed: lay stopped with "Maximum call stack size exceeded" on a project where some 1,500 files or more import each
   other in one long line. It reads them now (tried with 10,500), and finds the way from one end to the other.

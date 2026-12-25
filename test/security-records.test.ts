@@ -157,6 +157,15 @@ describe('a record of OSV', () => {
       expect(title("The module doesn't check who asks.\n\nThis vulnerability is mitigated by a role.", DRUPAL)).toBe("The module doesn't check who asks.");
       expect(title("The module doesn't check who asks.", DRUPAL)).toBe("The module doesn't check who asks.");
     });
+    it('finds what is wrong behind a heading, a second description and an unfinished line', () => {
+      expect(title("### Access Bypass:\n\nThis module enables you to build forms.\n\nThe module doesn't check who asks.", DRUPAL)).toBe("The module doesn't check who asks.");
+      expect(title('The module builds forms.\n\nIt has a part that imports files.\n\nThat part did not check who asks.', DRUPAL)).toBe('That part did not check who asks.');
+      expect(title("The module builds a toolbar.\n\nThe search of this module\n\n* doesn't clean its input.\n* is slow.", DRUPAL)).toBe("doesn't clean its input. * is slow.");
+    });
+    it('does not take what makes it less bad, and falls back on the second paragraph', () => {
+      expect(title('The module sends mail.\n\nAnyone can send to any address.\n\nThe issue is mitigated: an attacker needs a role.', DRUPAL)).toBe('Anyone can send to any address.');
+      expect(title('### Access bypass', DRUPAL)).toBe('Access bypass');
+    });
     it('cuts a long one between words, and says so', () => {
       const long = title('word '.repeat(5000));
       expect([[...long].length <= 200, long.endsWith('word…')]).toEqual([true, true]);
