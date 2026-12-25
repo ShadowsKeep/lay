@@ -57,7 +57,7 @@ describe('analyzer scope (multi-repo)', () => {
     // repo-a keeps its own tsconfig path alias
     expect(model.relations.some((r) => r.from === 'sym:repo-a/src/a.ts#a' && r.to === 'sym:repo-a/src/util.ts#util')).toBe(true);
     const diagnostics = model.diagnostics.map((d) => d.message).join('\n');
-    expect(diagnostics).toContain('inferred program (repo-b): 1 files');
+    expect(diagnostics).toContain('1 file in repo-b has no tsconfig.json: read with the usual settings');
     expect(JSON.stringify(model)).not.toContain('SECRET-MARKER');
   });
 

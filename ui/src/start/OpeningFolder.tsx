@@ -6,7 +6,7 @@ import { showPanel, type Opening } from '../state';
 import { openWithSettings, stop } from './data';
 import { HINTS, STAGES, stageOf } from './model';
 
-const output = () => showPanel('output', true);
+const output = () => showPanel('output');
 
 export function OpeningFolder({ opening }: { opening: Opening }) {
   const { folder, phase, seconds, log, error } = opening;

@@ -33,16 +33,17 @@ export type RegistryFile = 'npmrc' | 'yarnrc-1' | 'yarnrc' | 'pnpm-workspace';
 const host = (address: unknown): string => (typeof address === 'string' ? (hostOf(address) ?? '') : '');
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-const NPMRC = /^\s*(["']?)(@[^\s:=/"']+:)?registry\1\s*=\s*(.*?)\s*$/i;
+// for a line without spaces at its ends. What follows is taken as it is, so that nothing is tried twice
+const NPMRC = /^(["']?)(@[^\s:=/"']+:)?registry\1\s*=([^]*)$/i;
 /** Yarn 1 has a space where npm has "=". */
-const YARNRC = /^\s*(["']?)(@[^\s:=/"']+:)?registry\1\s+(.*?)\s*$/i;
+const YARNRC = /^(["']?)(@[^\s:=/"']+:)?registry\1(?=\s)([^]*)$/i;
 
 function fromLines(text: string, rule: RegExp): Registries {
   const found: Registries = { scopes: new Map() };
   for (const line of text.split(/\r\n|\r|\n/)) {
-    const m = rule.exec(line);
+    const m = rule.exec(line.trim());
     if (!m) continue;
-    const value = host(m[3].replace(/^(["'])(.*)\1$/, '$2'));
+    const value = host(m[3].trim().replace(/^(["'])(.*)\1$/, '$2'));
     if (m[2]) found.scopes.set(m[2].slice(0, -1).toLowerCase(), value);
     else found.all = value;
   }

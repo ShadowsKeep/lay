@@ -1,7 +1,7 @@
 /** package-lock.json and npm-shrinkwrap.json, versions 1 to 3. */
 import { isRecord } from '../../system/runtime/util.js';
 import { isExactNpm } from '../versions/npm.js';
-import { type LockReader, type Node, type Start, LockError, aliasOf, isArchive, originOf, pairs, readJson, splitAt, text, toPackages, unreadable } from './graph.js';
+import { type LockReader, type Node, type Start, LockError, aliasOf, isArchive, originOf, ownNames, pairs, readJson, splitAt, text, toPackages, unreadable } from './graph.js';
 import type { Lines } from './json.js';
 
 type Json = Record<string, unknown>;
@@ -24,7 +24,7 @@ function nearest<T>(has: Map<string, T>, from: string, name: string): T | undefi
 
 const names = (...lists: unknown[]): string[] => lists.flatMap((list) => pairs(list).map(([name]) => name));
 
-type Read = Pick<ReturnType<LockReader>, 'packages' | 'holds'>;
+type Read = Pick<ReturnType<LockReader>, 'packages' | 'own' | 'holds'>;
 
 function readPackages(file: string, packages: Json, { lineOf }: Lines): Read {
   const nodes = new Map<string, Node>();
@@ -63,7 +63,9 @@ function readPackages(file: string, packages: Json, { lineOf }: Lines): Read {
     node.needs = needs;
     if (node.own) starts.push(...needs.map((n) => ({ node: n, dev: false })), ...names(entry.devDependencies).flatMap(find).map((n) => ({ node: n, dev: true })));
   }
-  return { packages: toPackages(file, new Set(nodes.values()), starts), holds: (folder, name) => nearest(nodes, folder, name) !== undefined };
+  // a link has the name, and the folder it leads to has one only when that is another one. "" is the project itself
+  const own = [...[...links.keys()].flatMap((key) => installedName(key) ?? []), ...ownNames([...nodes].flatMap(([key, node]) => (key === '' ? [] : [node])))];
+  return { packages: toPackages(file, new Set(nodes.values()), starts), own, holds: (folder, name) => nearest(nodes, folder, name) !== undefined };
 }
 
 /** Version 1 holds the packages inside one another. */
@@ -97,7 +99,7 @@ function readTree(file: string, tree: Json, { lineOf }: Lines, manifest: Json | 
   };
   for (const [key, wanted] of asks) nodes.get(key)!.needs = wanted.flatMap((name) => find(key, name));
   const starts = names(manifest?.dependencies, manifest?.optionalDependencies, manifest?.devDependencies).flatMap((name) => find('', name).map((node) => ({ node, dev: false })));
-  return { packages: toPackages(file, nodes.values(), starts), holds: (_folder, name) => nodes.has(`${MODULES}${name}`) };
+  return { packages: toPackages(file, nodes.values(), starts), own: ownNames(nodes.values()), holds: (_folder, name) => nodes.has(`${MODULES}${name}`) };
 }
 
 export const readNpmLock: LockReader = ({ file, text: source, manifests }) => {

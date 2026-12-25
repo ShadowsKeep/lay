@@ -5,6 +5,7 @@
  * mounted anywhere. Types are imported type-only from the System contract (src/system/types.ts).
  */
 import type { SystemModel, SystemNodeDetail } from '../../../src/system/types';
+import { NO_ANSWER } from '../util';
 import { localNodeDetail } from './graph';
 
 export const SYSTEM_API_BASE = '/api';
@@ -31,8 +32,8 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${SYSTEM_API_BASE}${path}`, { headers: { Accept: 'application/json' }, signal });
-  } catch (e) {
-    throw new SystemApiError(0, `network error: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    throw new SystemApiError(0, NO_ANSWER);
   }
   const text = await res.text();
   let body: unknown;

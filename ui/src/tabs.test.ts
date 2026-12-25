@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MetaResponse } from '../../src/model/api';
 import { PAGES, PLACES, homeFor, titleOf, type PageKind, type PageRef } from './pages';
-import { NO_TABS, closeIn, keepIn, lastIn, openIn, pageKey, placeOf, type TabGroup } from './tabs';
+import { NO_TABS, closeIn, keepIn, lastIn, moveIn, onlyIn, openIn, pageKey, placeOf, type TabGroup } from './tabs';
 
 const fn = (id: string): PageRef => ({ kind: 'function', id });
 const open = (...pages: Array<[PageRef, boolean?]>): TabGroup => pages.reduce((g, [p, keep]) => openIn(g, p, !!keep), NO_TABS);
@@ -14,6 +14,7 @@ describe('pages', () => {
       ['system', '1', 'system'],
       ['code', '2', 'map'],
       ['problems', '3', 'broken'],
+      ['security', '4', 'security'],
       ['changes', '5', 'diff'],
       ['packs', undefined, 'packs'],
     ]);
@@ -32,6 +33,8 @@ describe('pages', () => {
     expect(titleOf(fn('twenty:function:a'), () => 'parcel-webhook')).toBe('parcel-webhook');
     expect(titleOf(fn('twenty:function:label-on-parcel'))).toBe('label-on-parcel');
     expect(titleOf({ kind: 'fields', id: 'x|y/z' })).toBe('z');
+    expect(titleOf({ kind: 'security' })).toBe('Security');
+    expect(['npm/axios@1.13.0', 'npm/@acme/x@1.0.0-rc.1', 'php/drupal/core@10.1.0', 'php/a/b', 'axios'].map((id) => titleOf({ kind: 'security', id }))).toEqual(['axios 1.13.0', '@acme/x 1.0.0-rc.1', 'drupal/core 10.1.0', 'a/b', 'axios']);
   });
 });
 
@@ -52,6 +55,14 @@ describe('tabs', () => {
     expect(show(openIn(g, fn('a'), true))).toBe('system | [function a]');
     expect(show(keepIn(g, 'function a'))).toBe('system | [function a]');
     expect(keepIn(g, 'nothing')).toBe(g);
+  });
+
+  it('may show none of its pages, and still closes, moves and opens them', () => {
+    const none = { ...open([{ kind: 'system' }, true], [fn('a'), true], [fn('b'), true]), active: -1 };
+    expect(show(moveIn(none, 'system', 2))).toBe('function a | function b | system');
+    expect(show(closeIn(none, 'function a'))).toBe('system | function b');
+    expect(show(openIn(none, { kind: 'map' }, true))).toBe('[map] | system | function a | function b');
+    expect(show(onlyIn(none, (i) => i > 0, 'function b'))).toBe('function a | [function b]');
   });
 
   it('only shows a page that is open, and takes its line', () => {
@@ -80,6 +91,15 @@ describe('tabs', () => {
     expect(show(g)).toBe('system | broken | [function a]');
     expect(show(closeIn(g, 'system'))).toBe('broken | [function a]');
     expect(closeIn(g, 'nothing')).toBe(g);
+  });
+
+  it('puts a tab at another place, and shows the same page as before', () => {
+    const g = open([{ kind: 'system' }, true], [{ kind: 'broken' }, true], [{ kind: 'map' }, true]);
+    expect(show(moveIn(g, 'map', 0))).toBe('[map] | system | broken');
+    expect(show(moveIn(g, 'system', 2))).toBe('broken | [map] | system');
+    expect(show(moveIn(g, 'system', 99))).toBe('broken | [map] | system');
+    expect(moveIn(g, 'system', 0)).toBe(g);
+    expect(moveIn(g, 'nothing', 0)).toBe(g);
   });
 
   it('is empty after the last one is closed', () => {

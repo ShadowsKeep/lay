@@ -13,6 +13,8 @@ import { compareSemver, isMajorNpm, parseSemver } from './versions/npm.js';
 export interface Joined {
   /** Every number it has, sorted. */
   ids: string[];
+  /** Which service names it, by which number of its own. Sorted. */
+  said: Array<{ service: ServiceId; id: string }>;
   /** The one to show: its title and its page. */
   best: Advisory;
   /** The worst that any service gives it. */
@@ -39,9 +41,21 @@ export interface Match extends Question {
   fix: Fix;
 }
 
+/** What is not known about one version. */
+export interface Open {
+  /** Services that were not asked about it, or never answered. */
+  silent: ServiceId[];
+  /** The numbers of each rule of Packagist that lay cannot read. */
+  rules: string[][];
+  /** Packagist has an entry for the package that lay cannot even name. */
+  unnamed: boolean;
+}
+
 export interface Matches {
   /** Sorted by ecosystem, name and version. */
   rows: Match[];
+  /** By `keyOf`: the versions of which something is not known. */
+  open: Map<string, Open>;
   notChecked: NotChecked[];
   /** Fixing versions OSV has to be asked about first. */
   wanted: Question[];
@@ -139,6 +153,7 @@ function join(advisories: Advisory[], exploited: ReadonlySet<string>): Joined[] 
       );
       return {
         ids: [...numbers].sort(compareStrings),
+        said: members.map((a) => ({ service: a.source, id: a.id })).sort((a, b) => compareStrings(a.service, b.service) || compareStrings(a.id, b.id)),
         best,
         severity: WORST.find((s) => members.some((a) => a.severity === s))!,
         malware: members.some((a) => a.malware === true),
@@ -230,6 +245,7 @@ export function matchInstalled(check: SavedCheck): Matches {
   const exploited = new Set(check.answers.kev?.cves);
   const rows: Match[] = [];
   const wanted = new Map<string, Question>();
+  const open = new Map<string, Open>();
   const notChecked = [...check.installed.notChecked];
 
   for (const packages of groupBy(check.installed.packages, keyOf).values()) {
@@ -242,6 +258,7 @@ export function matchInstalled(check: SavedCheck): Matches {
     for (const same of groupBy(kept, (p) => `${p.notSent!.reason} ${p.notSent!.detail ?? ''}`).values()) miss(same[0].notSent!.reason, same[0].notSent!.detail, same[0]);
     const sent = kept.length < packages.length;
     const it = known(question);
+    if (it.silent.length + it.rules.length > 0 || it.unnamed) open.set(keyOf(question), { silent: it.silent, rules: it.rules.map(numbersOf), unnamed: it.unnamed });
     if (sent && it.silent.length > 0) miss('not-asked', it.silent.join(', '));
 
     const advisories = join(it.advisories, exploited);
@@ -259,5 +276,5 @@ export function matchInstalled(check: SavedCheck): Matches {
   const by = compareStrings;
   rows.sort((a, b) => ecosystems.indexOf(a.ecosystem) - ecosystems.indexOf(b.ecosystem) || by(a.name, b.name) || compareVersions(a.ecosystem, a.version, b.version));
   notChecked.sort((a, b) => by(a.what, b.what) || by(a.reason, b.reason) || by(a.detail ?? '', b.detail ?? ''));
-  return { rows, notChecked, wanted: [...wanted.values()] };
+  return { rows, open, notChecked, wanted: [...wanted.values()] };
 }

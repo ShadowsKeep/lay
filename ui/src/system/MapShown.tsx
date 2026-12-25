@@ -20,6 +20,11 @@ interface Choice {
   inside?: Choice[];
 }
 
+/** A click on the words of a row is a click on its box, not on the arrow before it. */
+const idOf = (c: Choice): string => `shown-${encodeURIComponent(c.key)}`;
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
 const tally = (values: readonly string[]): Map<string, number> => {
   const n = new Map<string, number>();
   for (const v of values) n.set(v, (n.get(v) ?? 0) + 1);
@@ -30,7 +35,8 @@ const tally = (values: readonly string[]): Map<string, number> => {
 const opened = new Set<string>();
 
 export function MapShown() {
-  const { model } = useSystem(false);
+  const { model, error } = useSystem(false);
+  const onMap = useScreen((s) => !!s?.active);
   const whole = useScreen((s) => s?.whole);
   const filters = useScreen((s) => s?.filters);
   const filtered = useScreen((s) => s?.filtered);
@@ -41,11 +47,11 @@ export function MapShown() {
     const linkCount = tally(model.links.map((l) => l.kind));
     const parts: Choice[] = partGroups(model.nodes, model.styles).map((g) => {
       const kinds = tally(g.ids.map((id) => kindOf.get(id)!));
-      const inside = [...kinds].map(([k, count]): Choice => ({ key: `n ${k}`, title: nodeStyleOf(model.styles, k).label, count, icon: partIcon(k), which: 'nodeKindsOff', values: [k] }));
+      const inside = [...kinds].map(([k, count]): Choice => ({ key: `n ${k}`, title: capital(nodeStyleOf(model.styles, k).label), count, icon: partIcon(k), which: 'nodeKindsOff', values: [k] }));
       return { key: `n: ${g.id}`, title: g.title, count: g.ids.length, which: 'nodeKindsOff', values: [...kinds.keys()], inside: inside.length > 1 ? inside : undefined };
     });
     const links: Choice[] = linkGroups(model.links, model.styles).map((g) => {
-      const inside = g.kinds.map((k): Choice => ({ key: `l ${k}`, title: linkStyleOf(model.styles, k).label, count: linkCount.get(k) ?? 0, which: 'linkKindsOff', values: [k] }));
+      const inside = g.kinds.map((k): Choice => ({ key: `l ${k}`, title: capital(linkStyleOf(model.styles, k).label), count: linkCount.get(k) ?? 0, which: 'linkKindsOff', values: [k] }));
       return { key: `l: ${g.id}`, title: g.title, count: g.count, which: 'linkKindsOff', values: g.kinds, inside: inside.length > 1 ? inside : undefined };
     });
     const packs = tally([...model.nodes.map((n) => n.pack), ...model.links.map((l) => l.pack)].filter(Boolean));
@@ -57,6 +63,8 @@ export function MapShown() {
     ] as const;
   }, [model]);
 
+  if (!model && error) return <p class="side-note">Your parts could not be read.</p>;
+  if (!model && onMap) return <p class="side-note">Your parts are still being read.</p>;
   if (!model || !filters) return <p class="side-note">Open the map to choose what it shows.</p>;
   if (!whole)
     return (
@@ -84,10 +92,11 @@ export function MapShown() {
       draw((n) => n + 1);
     };
     return [
-      <label key={c.key} class="row check-row" style={{ paddingLeft: `${4 + depth * 12}px` }}>
+      <label key={c.key} for={idOf(c)} class="row check-row" style={{ paddingLeft: `${4 + depth * 12}px` }}>
         <span class="tree-turn">
           {c.inside ? (
             <button
+              type="button"
               class="turn"
               aria-label={`${open ? 'Fold' : 'Open'} ${c.title}`}
               aria-expanded={open}
@@ -100,7 +109,7 @@ export function MapShown() {
             </button>
           ) : null}
         </span>
-        <CheckBox checked={shown > 0} some={shown > 0 && shown < c.values.length} on={(on) => check(c, on)} />
+        <CheckBox id={idOf(c)} checked={shown > 0} some={shown > 0 && shown < c.values.length} on={(on) => check(c, on)} />
         {c.icon ? (
           <span class={`kind-icon ic-${c.icon}`}>
             <Icon name={c.icon} />
@@ -148,12 +157,14 @@ export function MapShown() {
   );
 }
 
-export function CheckBox({ checked, some, on }: { checked: boolean; some?: boolean; on: (checked: boolean) => void }) {
+export function CheckBox({ id, checked, some, off, on }: { id?: string; checked: boolean; some?: boolean; /** It cannot be changed now. */ off?: boolean; on: (checked: boolean) => void }) {
   return (
     <span class="check">
       <input
+        id={id}
         type="checkbox"
         checked={checked}
+        disabled={off}
         ref={(el) => {
           if (el) el.indeterminate = !!some;
         }}

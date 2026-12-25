@@ -31,6 +31,8 @@ export interface LayRule {
 export interface RulesConfig {
   rules: LayRule[];
   errors: string[];
+  /** A rule, or the whole file, could not be read: what it forbids is not checked. */
+  incomplete?: true;
 }
 
 /** A rule with its globs compiled. */
@@ -109,10 +111,10 @@ export function parseRules(text: string, fileLabel: string = RULES_FILE): RulesC
   try {
     data = JSON.parse(body);
   } catch (err) {
-    return { rules, errors: [`${fileLabel}: invalid JSON: ${(err as Error).message}`] };
+    return { rules, errors: [`${fileLabel}: invalid JSON: ${(err as Error).message}`], incomplete: true };
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return { rules, errors: [`${fileLabel}: expected an object like { "rules": [...] }`] };
+    return { rules, errors: [`${fileLabel}: expected an object like { "rules": [...] }`], incomplete: true };
   }
   const root = data as Record<string, unknown>;
   for (const k of Object.keys(root).sort()) {
@@ -120,13 +122,15 @@ export function parseRules(text: string, fileLabel: string = RULES_FILE): RulesC
   }
   if (!Array.isArray(root.rules)) {
     errors.push(`${fileLabel}: "rules" must be an array`);
-    return { rules, errors };
+    return { rules, errors, incomplete: true };
   }
   const names = new Set<string>();
+  let skipped = 0;
   root.rules.forEach((raw, i) => {
     const where = `${fileLabel}: rules[${i}]`;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       errors.push(`${where}: must be an object (rule skipped)`);
+      skipped++;
       return;
     }
     const r = raw as Record<string, unknown>;
@@ -162,12 +166,13 @@ export function parseRules(text: string, fileLabel: string = RULES_FILE): RulesC
     if (name !== undefined && names.has(name)) problems.push(`duplicate rule name ${JSON.stringify(name)}`);
     if (problems.length || name === undefined || from === undefined || to === undefined) {
       errors.push(`${where}${name ? ` (${JSON.stringify(name)})` : ''}: ${problems.join('; ')} (rule skipped)`);
+      skipped++;
       return;
     }
     names.add(name);
     rules.push({ name, from, to, kinds, severity });
   });
-  return { rules, errors };
+  return { rules, errors, ...(skipped ? { incomplete: true as const } : {}) };
 }
 
 /** Compile the globs of a parsed rules file. */

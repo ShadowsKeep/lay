@@ -2,10 +2,11 @@
 export const LIVE_USAGE = `Live traffic:
   lay live [dir] [--listen host:port] [--token T] [--source name]... [--out dir] [--config f]
       Receive runtime traffic and show it in the workbench. Non-loopback --listen needs a token.
-  lay live env [--shell bash|powershell|cmd] [--local-packs]
+  lay live env [--shell bash|powershell|cmd] [--listen host:port] [--local-packs]
       Print the lines that make Node processes started from this shell report to lay.
-  lay live run [--local-packs] -- <command...>
+  lay live run [--listen host:port] [--local-packs] -- <command...>
       Run a command with lay's capture preload appended to NODE_OPTIONS.
+      --listen (env and run): where lay listens, when it is not at LAY_URL or http://127.0.0.1:4777.
   lay live pull [dir] --source <name> [--window 24h] [--out dir] [--config f]
       Fetch once from a pull source (for example twenty).
   lay ingest <file> --format traefik|nginx|caddy|ndjson|otlp [--project dir] [--service name] [--out dir]
@@ -15,6 +16,7 @@ export const LIVE_USAGE = `Live traffic:
   lay test --live [dir] [--window 24h | --since <iso>] [--strict] [--require-observable] [--all] [--json]
       Check lay.ts live assertions against what was seen. Exit 1 when one fails, or when the map cannot
       be tested (no map file, no checkable connection, an unknown name, nothing marked live).
+      --window: default the longest period the map names, else 1h.
   lay serve and lay watch show what was received, and accept traffic on their own port
   (set LAY_URL to it when it is not 4777).
   lay live, live pull, ingest and test --live also take --local-packs: without it no code from the

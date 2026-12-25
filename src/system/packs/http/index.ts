@@ -15,7 +15,7 @@ import { matchThroughBase } from './base.js';
 import { CALL_HINT, CallFinder, type Client, type HttpCall } from './calls.js';
 import { Follower } from './follow.js';
 import { ownerKeys, sortedSet, uniform } from './group.js';
-import { type Endpoint, couldServe, matchEndpoints } from './match.js';
+import { type Endpoint, couldServe, isCatchAll, matchEndpoints } from './match.js';
 import { SDK_HINT, findSdkUses } from './sdks.js';
 import { serviceFor, serviceIdFor, serviceNode } from '../../runtime/services.js';
 import { type FileScope, Sources, isGenerated, isTestFile } from './sources.js';
@@ -211,6 +211,15 @@ class Resolver {
     if (call.linkless) this.drafts.length = drawn;
   }
 
+  /**
+   * What may answer a call whose server nobody names. A catch-all of another repository ("/api/[...slug]") fits
+   * every call, those to a service outside too: it is a match only where the address says so.
+   */
+  private guessable(endpoints: readonly Endpoint[], caller: string): readonly Endpoint[] {
+    const repository = this.ctx.repositoryFor(caller);
+    return endpoints.filter((e) => !isCatchAll(e.path) || this.ctx.repositoryFor(this.system.node(e.nodeId)?.file ?? '') === repository);
+  }
+
   private toEndpoint(base: Omit<Draft, 'to'>, path: string | undefined, candidates: readonly Endpoint[], declared: boolean): boolean {
     if (!path || base.unrouted) return false;
     const { matches } = matchEndpoints(candidates, path, base.method, base.open);
@@ -236,7 +245,7 @@ class Resolver {
     const open = this.endpoints.filter((e) => !e.host || e.host.toLowerCase() === target.host);
     const own = service ? open.filter((e) => this.isUnder(e.nodeId, service.id)) : [];
     // a local or compose host is this codebase, but which server answers is an assumption
-    if (this.toEndpoint(base, target.path, own.length ? own : open, false)) return;
+    if (this.toEndpoint(base, target.path, own.length ? own : this.guessable(open, base.site.file), false)) return;
     if (service) {
       this.drafts.push({ ...base, to: service.id });
       return;
@@ -279,9 +288,10 @@ class Resolver {
 
   /** An endpoint of this codebase behind the address in `env`, with the path that address carries. */
   private throughBase(draft: Omit<Draft, 'to'>, env: string, callPath: string, alt: Alt, boundTo: string | undefined, declared: boolean): boolean {
-    const reachable = boundTo
-      ? this.endpoints.filter((e) => !e.baseEnv && this.isUnder(e.nodeId, boundTo))
-      : this.endpoints.filter((e) => !e.baseEnv && !e.host);
+    const open = this.endpoints.filter((e) => !e.baseEnv && (boundTo ? this.isUnder(e.nodeId, boundTo) : !e.host));
+    // the settings may name the variable as an address of this folder: then its catch-alls count too
+    const named = !!boundTo || !!this.ctx.options<{ apiEnv?: string[] }>().apiEnv?.includes(env);
+    const reachable = named ? open : this.guessable(open, draft.site.file);
     const info = this.ctx.packageFor(draft.site.file);
     const guess = !boundTo && !declared && !!info && isPhoneApp(info);
     const { match, path } = matchThroughBase(this.ctx, info?.dir ?? '', env, alt, callPath, draft.method, reachable, guess);
@@ -303,9 +313,10 @@ class Resolver {
       this.toEndpoint(base, path, same, true);
       return;
     }
-    const far = matchEndpoints(open, path, base.method, base.open);
+    const others = this.guessable(open, base.site.file);
+    const far = matchEndpoints(others, path, base.method, base.open);
     if (far.matches.length) {
-      if (!near.wrongMethod && !own && this.toEndpoint(base, path, open, false)) return;
+      if (!near.wrongMethod && !own && this.toEndpoint(base, path, others, false)) return;
       if (!near.wrongMethod) return;
     }
     // the helper says what it has to say; its callers add no warning of their own

@@ -21,6 +21,9 @@ function pattern(segment: string): Pattern {
   return { t: 'lit', v: segment };
 }
 
+/** Does it take any number of segments somewhere: "/api/[...slug]"? */
+export const isCatchAll = (path: string): boolean => segments(path).some((s) => pattern(s).t === 'rest');
+
 /** A call segment that is only known at run time. */
 const dynamic = (segment: string): boolean => segment.includes('*') || segment.includes('${');
 

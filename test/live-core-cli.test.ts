@@ -122,7 +122,10 @@ describe('lay live', () => {
     expect(parseListen('[::1]:80')).toEqual({ host: '::1', port: 80 });
     expect(parseListen(':80')).toEqual({ host: '127.0.0.1', port: 80 });
     expect(parseListen('localhost')).toEqual({ host: 'localhost', port: 4777 });
+    expect(parseListen('my-server:80')).toEqual({ host: 'my-server', port: 80 });
     expect(() => parseListen('a:999999')).toThrow();
+    // a word alone is a slip, not a computer that asks for a token
+    expect(() => parseListen('abc')).toThrow('invalid --listen "abc"');
   });
 
   it('refuses a non-loopback listener without a token', async () => {
@@ -169,10 +172,19 @@ describe('lay live', () => {
   it('reports a source it cannot load and keeps running', async () => {
     const stop = new AbortController();
     const sink = io({ signal: stop.signal });
-    const running = runLive(['--listen', '127.0.0.1:0', '--source', './no-such-source.js', '--local-packs'], sink, deps);
+    await writeFile(path.join(root, 'broken.mjs'), 'export const nothing = 1;\n');
+    const running = runLive(['--listen', '127.0.0.1:0', '--source', './broken.mjs', '--local-packs'], sink, deps);
     await vi.waitFor(() => expect(sink.err).toContain('is unavailable'), { timeout: 10_000 });
     stop.abort();
     expect(await running).toBe(0);
+  });
+
+  it('a --source that does not exist is refused, with the ones that do', async () => {
+    for (const args of [['--source', 'twentyy'], ['pull', '--source', 'twentyy']]) {
+      const sink = io();
+      expect(await runLive(args, sink, deps)).toBe(2);
+      expect(sink.err).toBe('lay: there is no source "twentyy" (ingest, otlp, logfile, proxy, twenty, or the path of a module)\n');
+    }
   });
 
   it('pulls a local source module once', async () => {

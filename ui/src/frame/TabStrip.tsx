@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { keyFor } from '../commands';
+import { nameOfId } from '../issues';
 import { titleOf } from '../pages';
-import { activePage, closePage, closePages, keepPage, openMenu, openPage, setBroken, useStore } from '../state';
+import { activePage, closePage, closePages, keepPage, movePage, openMenu, openPage, setBroken, useStore } from '../state';
 import { useSystem } from '../system/data';
 import { useScreen } from '../system/screen';
 import { pageKey } from '../tabs';
@@ -57,12 +59,54 @@ export function TabActions() {
   );
 }
 
+/** So far a press may move before it is a drag. */
+const DRAG_PX = 5;
+
 export function TabStrip() {
   const main = useStore((s) => s.main);
+  const about = useStore((s) => (s.selection?.type === 'entity' && !s.selection.id.startsWith('project:') ? nameOfId(s.selection.id) : ''));
   const active = useStore(activePage);
   const { index } = useSystem(false);
   const strip = useRef<HTMLDivElement>(null);
   const activeKey = active && pageKey(active);
+  /** Where the tab that is dragged would come: before the tab with this number. */
+  const [gap, setGap] = useState<number | null>(null);
+
+  const onPointerDown = (e: PointerEvent, key: string, from: number) => {
+    if (e.button !== 0 || (e.target as Element).closest('.page-tab-close')) return;
+    let to: number | null = null;
+    const move = (ev: PointerEvent) => {
+      const row = strip.current;
+      if (!row || (to === null && Math.abs(ev.clientX - e.clientX) < DRAG_PX)) return;
+      const r = row.getBoundingClientRect();
+      if (ev.clientX < r.left + 20) row.scrollLeft -= 12;
+      else if (ev.clientX > r.right - 20) row.scrollLeft += 12;
+      const middles = [...row.children].map((t) => t.getBoundingClientRect()).map((b) => b.left + b.width / 2);
+      to = middles.filter((x) => x < ev.clientX).length;
+      // beside itself it stays where it is
+      setGap(to === from || to === from + 1 ? null : to);
+    };
+    const end = (ev?: Event) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', stop);
+      window.removeEventListener('keydown', onKey, true);
+      setGap(null);
+      if (ev && to !== null) movePage(key, to > from ? to - 1 : to);
+    };
+    const stop = () => end();
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || to === null) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', stop);
+    window.addEventListener('keydown', onKey, true);
+  };
+
   useEffect(() => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [activeKey, main.tabs.length]);
@@ -96,29 +140,30 @@ export function TabStrip() {
         if (strip.current && !e.deltaX) strip.current.scrollLeft += e.deltaY;
       }}
     >
-      {main.tabs.map(({ page, preview }) => {
+      {main.tabs.map(({ page, preview }, i) => {
         const key = pageKey(page);
         const on = key === activeKey;
-        const title = titleOf(page, (id) => index?.byId.get(id)?.name);
+        const title = page.kind === 'summary' && about ? `About ${about}` : titleOf(page, (id) => index?.byId.get(id)?.name);
         return (
           <div
             key={key}
-            class={`page-tab${on ? ' on' : ''}${preview ? ' preview' : ''}`}
+            class={`page-tab${on ? ' on' : ''}${preview ? ' preview' : ''}${gap === i ? ' drop-before' : gap === i + 1 && i === main.tabs.length - 1 ? ' drop-after' : ''}`}
             role="tab"
             aria-selected={on}
             tabIndex={on ? 0 : -1}
             title={preview ? `${title}\nThe next page takes this tab over. Double click to keep it.` : title}
             onClick={() => openPage(page)}
             onDblClick={() => keepPage(key)}
+            onPointerDown={(e) => onPointerDown(e, key, i)}
             onMouseDown={(e) => e.button === 1 && e.preventDefault()}
             onAuxClick={(e) => e.button === 1 && closePage(key)}
             onContextMenu={(e) =>
               openMenu(e, [
-                { text: 'Close', on: () => closePage(key) },
+                { text: 'Close', hint: keyFor('workbench.action.closeActiveEditor'), on: () => closePage(key) },
                 { text: 'Close Others', off: main.tabs.length < 2, on: () => closePages('others', key) },
                 { text: 'Close to the Right', off: main.tabs.at(-1)?.page === page, on: () => closePages('right', key) },
-                { text: 'Close All', on: () => closePages('all') },
-                ...(preview ? (['-', { text: 'Keep Open', on: () => keepPage(key) }] as MenuItem[]) : []),
+                { text: 'Close All', hint: keyFor('workbench.action.closeAllEditors'), on: () => closePages('all') },
+                ...(preview ? (['-', { text: 'Keep Open', hint: keyFor('workbench.action.keepEditor'), on: () => keepPage(key) }] as MenuItem[]) : []),
               ])
             }
           >

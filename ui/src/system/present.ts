@@ -3,6 +3,7 @@
  * Kept out of the components so tests can assert exactly what a node/edge renders as.
  */
 import type { SystemModel } from '../../../src/system/types';
+import { many } from '../util';
 import { attrLine, linkStyleOf, maxSeverity, nodeStyleOf, type NodeFlag, type Severity, type ViewEdge, type ViewNode } from './graph';
 
 /** Safe CSS class fragment for an open-ended kind string. */
@@ -73,22 +74,21 @@ export function edgeStrokeWidth(ve: ViewEdge): number {
   return Math.round((1 + Math.log2(n) * 0.35) * 10) / 10;
 }
 
-/** Hover label for a drawn edge: "http ×3 · inferred · map ✗ missing". */
+/** Hover label for a drawn edge, in the words of the key: "http ×3 · worked out". */
 export function edgeLabel(ve: ViewEdge, styles?: SystemModel['styles']): string {
   const parts = [linkStyleOf(styles, ve.kind).label + (ve.links.length > 1 ? ` ×${ve.links.length}` : '')];
-  if (ve.inferred) parts.push('inferred');
-  if (ve.intended) parts.push('map');
-  if (ve.status === 'missing') parts.push('✗ missing');
-  else if (ve.status === 'confirmed') parts.push('✓ confirmed');
-  if (ve.lifted) parts.push('via collapsed');
+  if (ve.inferred) parts.push('worked out');
+  if (ve.status === 'missing') parts.push('in your map, not found');
+  else if (ve.status === 'confirmed') parts.push('in your map, found');
+  else if (ve.intended) parts.push('in your map');
+  if (ve.lifted) parts.push('inside a closed box');
   return parts.join(' · ');
 }
 
 export function edgeTooltip(ve: ViewEdge, names: (id: string) => string, styles?: SystemModel['styles']): string {
   const lines = [`${names(ve.from)} → ${names(ve.to)}`, edgeLabel(ve, styles)];
   const ev = ve.links.reduce((a, l) => a + (l.evidence?.length ?? 0), 0);
-  lines.push(`${ve.links.length} link(s) · ${ev} evidence site(s)`);
-  lines.push('click: evidence');
+  lines.push(`${many(ve.links.length, 'link')} · ${many(ev, 'place')} in the code`);
   return lines.join('\n');
 }
 
@@ -101,7 +101,7 @@ export function nodeTooltip(vn: ViewNode, styles?: SystemModel['styles']): strin
   lines.push(`pack ${vn.node.pack}`);
   if (vn.collapsed) lines.push(`${vn.hiddenCount} inside (double-click to expand)`);
   else if (vn.container) lines.push('double-click to collapse');
-  if (vn.issueCount) lines.push(`${vn.issueCount} issue(s)`);
+  if (vn.issueCount) lines.push(many(vn.issueCount, 'problem'));
   const seen = new Set<string>();
   for (const f of vn.flags) {
     const t = `${f.severity === 'error' ? '✗' : '!'} ${f.message}`;
@@ -119,10 +119,10 @@ export function nodeMarker(vn: ViewNode): { text: string; level: Severity; title
   const fi = flagInfo(vn.flags);
   if (vn.issueCount > 0) {
     const level = maxSeverity(vn.issueLevel, fi.level === 'error' ? 'error' : undefined) ?? 'info';
-    return { text: String(vn.issueCount), level, title: `${vn.issueCount} issue(s)` };
+    return { text: String(vn.issueCount), level, title: many(vn.issueCount, 'problem') };
   }
   if (fi.level === 'error') return { text: '✗', level: 'error', title: vn.flags.find((f) => f.severity === 'error')?.message ?? 'check failed' };
-  if (fi.isolated) return { text: '∅', level: 'warn', title: 'no connections' };
+  if (fi.isolated) return { text: '!', level: 'warn', title: 'no connections' };
   if (fi.level) return { text: '!', level: fi.level, title: vn.flags[0]?.message ?? '' };
   return null;
 }

@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../frame/icons';
 import { useFocusBack } from '../frame/use';
 import { PAGES } from '../pages';
 import { joinHits, type Found } from '../search';
-import { activePage, closeSearch, openPage, store, useStore, type QuickPick } from '../state';
+import { activePage, closeSearch, openPage, store, typeSearch, useStore, type QuickPick } from '../state';
 import { useSystem } from '../system/data';
 import { search } from '../system/focus';
 import { errorMessage } from '../util';
@@ -23,6 +23,8 @@ interface Row {
   group?: string;
   keys?: string;
   title?: string;
+  /** The box stays open. */
+  stays?: true;
   /** `keep`: with Enter the tab stays; with a click the next page may take it over. */
   on: (keep: boolean) => void;
   look?: () => void;
@@ -123,11 +125,13 @@ export function SearchPalette() {
   const text = useStore((s) => s.search);
   const pick = useStore((s) => s.pick);
   if (text === null) return null;
-  return <Palette key={pick ? pick.hint : text} text={text} pick={pick} />;
+  return <Palette key={pick ? pick.hint : ''} text={text} pick={pick} />;
 }
 
 function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
-  const [q, setQ] = useState(text);
+  // of a list to choose from, the text is its own
+  const [own, setOwn] = useState('');
+  const [q, setQ] = pick ? [own, setOwn] : [text, typeSearch];
   const [active, setActive] = useState(() => Math.max(0, pick?.items.findIndex((i) => i.now) ?? 0));
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -138,8 +142,11 @@ function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
   const term = (commands ? q.slice(1) : q).trim();
   const without = useStore((s) => s.noFolder);
   const found = useFound(term, !pick && !commands && !without, without);
-  const { rows, busy, error, note, none } = pick ? pickRows(pick, term) : commands ? commandRows(term) : without ? folderRows(term) : found;
-  const words = commands || pick || without ? term.toLowerCase().split(/\s+/).filter(Boolean) : term ? [term.toLowerCase()] : [];
+  const answer = pick ? pickRows(pick, term) : commands ? commandRows(term) : without ? folderRows(term) : found;
+  const { busy, error, note, none } = answer;
+  const toCommands: Row = { key: 'commands', name: 'Show and Run Commands', about: '>', keys: keyFor('workbench.action.showCommands'), stays: true, on: () => setQ('>') };
+  const rows = !term && !commands && !pick ? [toCommands, ...answer.rows] : answer.rows;
+  const words = term.toLowerCase().split(/\s+/).filter(Boolean);
 
   const what = without ? 'folders' : 'parts and code';
 
@@ -148,7 +155,8 @@ function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
     const el = inputRef.current!;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
-  }, []);
+    if (!pick) setActive(0);
+  }, [commands]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-idx="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [active, rows.length]);
@@ -160,10 +168,19 @@ function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
   };
   const choose = (row: Row | undefined, keep: boolean) => {
     if (!row) return;
+    if (row.stays) return row.on(keep);
     // a choice was made: what the list would do when it is left does not count
     store.set({ search: null, pick: null });
     row.on(keep);
   };
+
+  /** Enter came before the answer: the first that is found opens then. */
+  const atOnce = useRef(false);
+  useEffect(() => {
+    if (busy || !atOnce.current) return;
+    atOnce.current = false;
+    choose(rows[0], true);
+  }, [busy]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     const n = rows.length;
@@ -171,7 +188,11 @@ function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
     else if (e.key === 'ArrowUp') go(active - 1 < 0 ? n - 1 : active - 1);
     else if (e.key === 'PageDown') go(active + 10);
     else if (e.key === 'PageUp') go(active - 10);
-    else if (e.key === 'Enter') choose(rows[active], true);
+    else if (e.key === 'Enter') {
+      // what is listed is still that of the word before
+      if (busy && !active) atOnce.current = true;
+      else choose(rows[active], true);
+    }
     else if (e.key === 'Escape') closeSearch();
     else return;
     e.preventDefault();
@@ -188,6 +209,9 @@ function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
             onInput={(e) => {
               setQ(e.currentTarget.value);
               setActive(0);
+              atOnce.current = false;
+              // found by its name is marked too
+              if (pick) pickRows(pick, e.currentTarget.value.trim()).rows[0]?.look?.();
             }}
             onKeyDown={onKeyDown}
             role="combobox"
@@ -205,14 +229,6 @@ function Palette({ text, pick }: { text: string; pick: QuickPick | null }) {
           {error ? <div class="pal-hint">The code could not be searched: {error}</div> : null}
           {note ? <div class="pal-hint">{note}</div> : null}
           {(term || commands || pick) && !busy && !error && !rows.length ? <div class="pal-hint">{none}</div> : null}
-          {!term && !commands && !pick ? (
-            <div class="pal-row on" onClick={() => setQ('>')}>
-              <span class="pal-name">Show and Run Commands</span>
-              <span class="pal-ctx">&gt;</span>
-              <span class="grow" />
-              <Keys text={keyFor('workbench.action.showCommands')} />
-            </div>
-          ) : null}
           {rows.map((r, i) => (
             <div
               key={r.key}

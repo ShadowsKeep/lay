@@ -12,7 +12,7 @@ import { countsOf, notChecked } from './problems';
 export function ProblemsPage() {
   const b = useStore((s) => s.broken);
   const meta = useStore((s) => s.meta);
-  const { list, loading, error, more, rulesErrors } = useProblems();
+  const { list, loading, error, missing, more, rulesErrors } = useProblems();
   const { shown, bySeverity } = useNarrowed();
   if (loading && !list.length) return <p class="page-note">Reading the problems…</p>;
   if (error && !list.length) return <ErrorBox error={error} what="problems" />;
@@ -46,16 +46,21 @@ export function ProblemsPage() {
   return (
     <div class="page-list">
       <header class="page-h">
-        <span>{[n.error && many(n.error, 'error'), n.warn && many(n.warn, 'warning'), n.info && many(n.info, 'note')].filter(Boolean).join(', ') || 'No problems'}</span>
+        <span>{[n.error && many(n.error, 'error'), n.warn && many(n.warn, 'warning'), n.info && many(n.info, 'note')].filter(Boolean).join(', ') || (list.length ? 'Nothing is shown' : 'No problems')}</span>
         {b.scopeId ? <span class="dim">inside {nameOfId(b.scopeId)}</span> : null}
       </header>
+      {missing.map((m) => (
+        <p key={m} class="page-note" role="status">
+          {m}
+        </p>
+      ))}
       {shown.length ? (
         <ProblemList label="All problems" list={shown} by={b.groupBy} below>
           {foot}
         </ProblemList>
       ) : (
         <>
-          {list.length && hidden > 0 ? null : <p class="page-note">{b.severities.length ? 'No errors or warnings have been found.' : 'Errors, warnings and notes are all switched off.'}</p>}
+          <p class="page-note">{!b.severities.length ? 'Errors, warnings and notes are all switched off.' : hidden > 0 ? 'No results found with the filters.' : 'No errors or warnings have been found.'}</p>
           {foot}
         </>
       )}

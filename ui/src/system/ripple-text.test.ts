@@ -38,7 +38,7 @@ describe('ripple text', () => {
   it('words what wakes a function', () => {
     expect(wakeText({ kind: 'event', text: 'invoice.created' })).toBe('invoice.created');
     expect(wakeText({ kind: 'event', text: 'invoice.updated', onlyFields: ['status'] })).toBe('invoice.updated, only when status changes');
-    expect(wakeText({ kind: 'cron', text: '0 9 * * 1-5', words: 'at 09:00, Monday to Friday' })).toBe('at 09:00, Monday to Friday (0 9 * * 1-5)');
+    expect(wakeText({ kind: 'cron', text: '0 9 * * 1-5', words: 'every Monday to Friday at 09:00' })).toBe('every Monday to Friday at 09:00 (0 9 * * 1-5)');
     expect(wakeText({ kind: 'cron', text: '* * * * *' })).toBe('* * * * *');
     expect(wakeText({ kind: 'route', text: 'GET /s/shipping/status' })).toBe('a call to GET /s/shipping/status');
     expect(wakeText({ kind: 'install', text: 'post-install' })).toBe('post-install');

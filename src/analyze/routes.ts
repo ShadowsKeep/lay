@@ -3,6 +3,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { readJsonFile } from '../text.js';
 import { basename, dirname, isDeclarationFile, isTestPath, stripSourceExtension, toPosix } from './util.js';
 
 export interface PackageInfo {
@@ -26,7 +27,7 @@ export class PackageIndex {
     let info: PackageInfo | null = null;
     const file = path.join(this.rootAbs, dir, 'package.json');
     try {
-      const json = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      const json = readJsonFile(file) as Record<string, unknown>;
       const deps = new Set<string>();
       let hasDepField = false;
       for (const k of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
@@ -72,7 +73,7 @@ export class PackageIndex {
         hit = null;
         try {
           const file = path.join(this.rootAbs, d, 'node_modules', ...name.split('/'), 'package.json');
-          const json = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+          const json = readJsonFile(file) as Record<string, unknown>;
           hit = new Set<string>();
           for (const k of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
             const v = json[k];

@@ -116,7 +116,9 @@ export function decideTypecheck(mode: TypecheckMode, depsInstalled: boolean, fil
   return { enabled: true };
 }
 
-export function typecheckInfo(decision: TypecheckDecision, files: number): TypecheckInfo {
+/** `none`: why no file was checked although the check is on, when that is known. */
+export function typecheckInfo(decision: TypecheckDecision, files: number, none?: string): TypecheckInfo {
+  if (decision.enabled && files === 0 && none !== undefined) return { enabled: false, reason: none };
   if (!decision.enabled) return { enabled: false, ...(decision.reason ? { reason: decision.reason } : {}) };
   return { enabled: true, files };
 }

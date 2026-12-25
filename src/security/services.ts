@@ -124,7 +124,7 @@ export async function fetchRecords(hits: readonly Hit[], before: ReadonlyMap<str
       throw err;
     });
     const parsed = answer === undefined || answer === 'unchanged' ? undefined : parseOsv(answer.text);
-    if (!parsed || parsed.id !== id) got.set(id, { modified, advisories: [], unreadable: true });
+    if (!parsed || parsed.id !== id) got.set(id, { modified, advisories: [], unreadable: true, ...(answer === undefined && { missing: true }) });
     else got.set(id, { modified, advisories: parsed.advisories, ...(parsed.withdrawn && { withdrawn: true }), ...(parsed.unreadable !== undefined && { unreadable: true }) });
     tell?.(++read, missing.length);
   });

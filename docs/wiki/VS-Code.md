@@ -27,11 +27,11 @@ Open your project, and type one of these after `Ctrl+Shift+P`:
 
 | Command | Does |
 | --- | --- |
-| `lay: Open map` | the map in a tab, dark or light as VS Code is |
-| `lay: Show this file on the map` | picks the current file on the map |
+| `lay: Open Map` | the map in a tab, dark or light as VS Code is |
+| `lay: Show This File on the Map` | picks the current file on the map |
 | `lay: Connect Claude` | installs lay's Claude Code plugin, after showing you the commands |
 | `lay: Restart` | starts lay again |
-| `lay: Show log` | what lay said, for when something is wrong |
+| `lay: Show Log` | what lay said, for when something is wrong |
 
 The **lay** view at the left lists what the current file uses, what uses it, and its problems. Click a row to go to the
 line.

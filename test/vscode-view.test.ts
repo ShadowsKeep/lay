@@ -26,11 +26,11 @@ const response = (more: Partial<TouchesResponse> = {}): TouchesResponse => ({
 });
 
 describe('touchRows', () => {
-  it('shows both sides, and issues only when there are some', () => {
+  it('shows both sides, and problems only when there are some', () => {
     expect(touchRows(response()).map((r) => r.label)).toEqual(['Uses (0)', 'Used by (0)']);
-    const rows = touchRows(response({ issues: [{ severity: 'error', kind: 'missing-export', message: 'x', line: 2 }], issueTotal: 1 }));
-    expect(rows.map((r) => r.label)).toEqual(['Uses (0)', 'Used by (0)', 'Issues (1)']);
-    expect(rows[2]!.children).toEqual([{ label: 'missing export', detail: 'api.ts:2', at: { file: 'src/orders/api.ts', line: 2 } }]);
+    const rows = touchRows(response({ issues: [{ severity: 'error', kind: 'missing-export', message: 'db has no export "x"', line: 2 }], issueTotal: 1 }));
+    expect(rows.map((r) => r.label)).toEqual(['Uses (0)', 'Used by (0)', 'Problems (1)']);
+    expect(rows[2]!.children).toEqual([{ label: 'db has no export "x"', detail: 'api.ts:2', at: { file: 'src/orders/api.ts', line: 2 } }]);
   });
 
   it('makes a row per group, with where it happens, which opens only when there is more than one thing in it', () => {
@@ -45,7 +45,7 @@ describe('touchRows', () => {
   it('says how many more there are past the cut', () => {
     const [, usedBy] = touchRows(response({ usedBy: [group('a.ts')], usedByTotal: 101 }));
     expect(usedBy!.label).toBe('Used by (101)');
-    expect(usedBy!.children!.at(-1)).toEqual({ label: '… and 100 more' });
+    expect(usedBy!.children!.at(-1)).toEqual({ label: '… and 100 more, on the map', command: 'lay.showOnMap' });
   });
 
   it('says when the list is from an old scan and why, and offers a restart', () => {

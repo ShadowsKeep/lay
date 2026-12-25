@@ -16,6 +16,8 @@ import {
   type LiveOnlyLink,
   type LiveOverlay,
   type LiveStats,
+  type LiveWhereResponse,
+  type MatchInput,
   type MatchOverlay,
   type NodeLiveStats,
   type Observation,
@@ -23,6 +25,21 @@ import {
 } from './types.js';
 
 export { matchPathPattern } from './patterns.js';
+
+/** What was called or run, rather than the line to it. */
+const AT_ITS_NODE: ReadonlySet<string> = new Set(['http-in', 'function-run', 'job']);
+
+/** Where one call belongs, by the rules of the overlay. */
+export function whereOnMap({ system, snapshot, config = {} }: Omit<MatchInput, 'now'>, call: Subject): LiveWhereResponse {
+  const { effects, unmatched } = new Attributor(new SystemGraph(system, config), snapshot.buckets).attribute(call);
+  if (unmatched) return { reason: unmatched.reason };
+  const nodes = effects.filter((e) => e.type === 'node').map((e) => e.nodeId);
+  const links = effects.flatMap((e) => (e.type === 'link' ? [e.linkId] : e.type === 'liveOnly' ? [liveOnlyId(e)] : []));
+  const [id] = AT_ITS_NODE.has(call.kind) ? [...nodes, ...links] : [...links, ...nodes];
+  return id === undefined ? {} : { id };
+}
+
+const liveOnlyId = (e: Extract<Effect, { type: 'liveOnly' }>): string => `live|${e.kind}|${e.from}|${e.to}`;
 
 const MAX_TRACES = 8;
 const BASES: readonly LinkBasis[] = ['direct', 'derived', 'shared'];
@@ -208,7 +225,6 @@ export const matchOverlay: MatchOverlay = ({ system, snapshot, config = {}, now 
     if (list) list.push(part);
     else map.set(key, [part]);
   };
-  const liveOnlyId = (e: Extract<Effect, { type: 'liveOnly' }>): string => `live|${e.kind}|${e.from}|${e.to}`;
 
   for (const bucket of snapshot.buckets) {
     totals.observations += bucket.count;

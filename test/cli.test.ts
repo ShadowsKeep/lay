@@ -79,23 +79,23 @@ describe('basics', () => {
     expect((await run([])).out).toBe(USAGE);
     expect((await run(['query', '--help'])).out).toBe(USAGE);
     const bad = await run(['frobnicate']);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toBe('lay: unknown command: frobnicate (run "lay help")\n');
   });
 
-  it('unknown options and bad arguments are one-line errors with exit code 1', async () => {
+  it('unknown options and bad arguments are one-line errors with exit code 2', async () => {
     const r = await run(['query', 'cycles', '--bogus']);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.err.trim().split('\n')).toHaveLength(1);
     expect(r.err).toMatch(/^lay: .*bogus/);
     const tooMany = await run(['query', 'path', 'a']);
-    expect(tooMany.code).toBe(1);
+    expect(tooMany.code).toBe(2);
     expect(tooMany.err).toMatch(/usage: lay query path <a> <b>/);
     const notDir = await run(['query', 'cycles', path.join(tmp, 'nope')]);
-    expect(notDir.code).toBe(1);
+    expect(notDir.code).toBe(2);
     expect(notDir.err).toMatch(/not a directory/);
     const badQuery = await run(['query', 'explode']);
-    expect(badQuery.code).toBe(1);
+    expect(badQuery.code).toBe(2);
     expect(badQuery.err).toMatch(/unknown query command: explode/);
   });
 
@@ -103,8 +103,8 @@ describe('basics', () => {
     const empty = path.join(tmp, 'empty repo');
     mkdirSync(empty, { recursive: true });
     const r = await run(['query', 'cycles', empty]);
-    expect(r.code).toBe(1);
-    expect(r.err).toMatch(/no model at .*model\.ndjson: run "lay scan .*empty repo" first/);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/no model at .*model\.ndjson: run "lay scan '.*empty repo'" first/);
   });
 
   it('alignRows pads all but the last column and right-aligns on request', () => {
@@ -125,7 +125,7 @@ describe('query', () => {
     expect(hits.length).toBeLessThanOrEqual(2);
     expect(hits.every((h) => h.entity.kind === 'function')).toBe(true);
     expect((await run(['query', 'search', 'zzzqqq'])).out).toBe('no matches\n');
-    expect((await run(['query', 'search', 'x', '--kinds', 'nope'])).code).toBe(1);
+    expect((await run(['query', 'search', 'x', '--kinds', 'nope'])).code).toBe(2);
   });
 
   it('show by name prints which entity was chosen, then the detail with evidence', async () => {
@@ -153,7 +153,7 @@ describe('query', () => {
 
   it('show: unknown name is an error', async () => {
     const r = await run(['query', 'show', 'zzzqqq']);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(r.err).toBe('lay: no entity matches "zzzqqq"\n');
   });
 
@@ -188,7 +188,7 @@ describe('query', () => {
     expect(out.out).toMatch(/^ {4}-> calls/m);
     const inn = await run(['query', 'flow', sym(P.USERS, 'fetchUser'), '--in', '--depth', '1']);
     expect(inn.out).toMatch(/<- calls {2}function main/);
-    expect((await run(['query', 'flow', 'main', '--depth', 'x'])).code).toBe(1);
+    expect((await run(['query', 'flow', 'main', '--depth', 'x'])).code).toBe(2);
   });
 
   it('path', async () => {
@@ -224,9 +224,9 @@ describe('query', () => {
     const j = JSON.parse((await run(['query', 'table', '--kind', 'symbol', '--parent', 'chunk:src/api', '--json'])).out) as TableResult;
     expect(j.rows.length).toBeGreaterThan(0);
     expect(j.rows.every((x) => x.entity.file?.startsWith('src/api/'))).toBe(true);
-    expect((await run(['query', 'table', '--kind', 'bogus'])).code).toBe(1);
-    expect((await run(['query', 'table', '--sort', 'size'])).code).toBe(1);
-    expect((await run(['query', 'table', '--dir', 'up'])).code).toBe(1);
+    expect((await run(['query', 'table', '--kind', 'bogus'])).code).toBe(2);
+    expect((await run(['query', 'table', '--sort', 'size'])).code).toBe(2);
+    expect((await run(['query', 'table', '--dir', 'up'])).code).toBe(2);
   });
 
   it('dir positional and --out work from another cwd', async () => {
@@ -518,7 +518,7 @@ describe('serve', () => {
     const warning = /^lay: warning: --host (\S+) is not a loopback address: .*project's source.*no password$/m;
     // reserved for documentation: nothing can listen on it, so the test opens no port to a network
     const beyond = await run(['serve', '--host', '192.0.2.1', '--port', '0'], { uiDir });
-    expect(beyond.code).toBe(1);
+    expect(beyond.code).toBe(2);
     expect(beyond.err.match(warning)?.[1]).toBe('192.0.2.1');
     expect(beyond.out).toBe('');
     for (const host of [[], ['--host', '127.0.0.1'], ['--host', 'localhost']]) {
@@ -798,7 +798,7 @@ describe('check: report and formatting', () => {
     expect(r.since).toBe('main');
     expect(r.fixed).toBe(3);
     const t = formatCheck(r);
-    expect(t.split('\n')[0]).toBe('lay.rules.json: lay.rules.json: rules[0]: bad');
+    expect(t.split('\n')[0]).toBe('lay.rules.json: rules[0]: bad');
     expect(t.trimEnd().split('\n').pop()).toMatch(/^2 new since main: .* · 3 fixed · typecheck on .* · rules \(1 error\) · FAIL: 1 at\/above warn$/);
     const md = formatCheck(r, 'md');
     expect(md).toMatch(/^# lay check: `sample-app` \(new since `main`\)/);
@@ -825,7 +825,7 @@ describe('check: report and formatting', () => {
       expect(r.out).toBe('');
     }
     expect((await run(['scan', '--typecheck', 'maybe'])).err).toMatch(/--typecheck must be auto, on or off/);
-    expect((await run(['serve', '--typecheck', 'maybe'])).code).toBe(1);
+    expect((await run(['serve', '--typecheck', 'maybe'])).code).toBe(2);
   });
 });
 

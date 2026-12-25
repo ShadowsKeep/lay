@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SystemGraph } from '../src/live/graph.js';
 import compose, { kindOfImage } from '../src/system/packs/compose/index.js';
 import { envReferences, urlReferences } from '../src/system/packs/compose/references.js';
 import { interpolate } from '../src/system/packs/compose/yaml.js';
@@ -78,7 +81,7 @@ describe('compose projects', () => {
     ]);
     expect(node('compose:system:.').attrs).toEqual({ files: ['docker-compose.override.yml', 'docker-compose.yml'] });
     expect(node('compose:service:api')).toMatchObject({ parent: 'compose:system:.', file: 'docker-compose.yml', line: 7 });
-    expect(node('compose:service:api').attrs).toEqual({ build: 'services/api', ports: ['3000:3000', '9229:9229'] });
+    expect(node('compose:service:api').attrs).toEqual({ build: 'services/api', package: '@fx/compose-api', ports: ['3000:3000', '9229:9229'] });
     expect(node('compose:service:worker').attrs).toEqual({ command: 'node worker.js --broker amqp://guest:guest@mq:5672', image: 'demo-worker:latest' });
   });
 
@@ -109,6 +112,33 @@ describe('compose projects', () => {
     expect(link('worker', 'api').attrs).toEqual({ env: 'API_URL', port: 3000, protocol: 'http' });
     expect(link('worker', 'mq').attrs).toEqual({ port: 5672, protocol: 'amqp' });
     expect(link('api', 'worker').evidence[0].file).toBe('docker-compose.override.yml');
+  });
+
+  it('says which file could not be read, instead of leaving its services out without a word', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lay-compose-'));
+    try {
+      writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  web:\n    image: nginx\n  : [ half\n   way\n');
+      const broken = await runPackOnFixture(dir, [compose]);
+      expect(broken.nodes.filter((n) => n.pack === 'compose')).toEqual([]);
+      expect(broken.issues).toMatchObject([{ kind: 'compose/unparsable', severity: 'error', file: 'docker-compose.yml', line: 5 }]);
+      expect(broken.issues[0].message).toMatch(/^docker-compose\.yml could not be read, so its services are not on the map: /);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('knows a service by the package it is built from', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lay-compose-'));
+    try {
+      mkdirSync(path.join(dir, 'web'));
+      writeFileSync(path.join(dir, 'web', 'package.json'), '{"name":"shop-website"}');
+      writeFileSync(path.join(dir, 'docker-compose.yml'), 'services:\n  website:\n    build: ./web\n');
+      const built = await runPackOnFixture(dir, [compose]);
+      expect(built.nodes.find((n) => n.name === 'website')!.attrs).toEqual({ build: 'web', package: 'shop-website' });
+      expect(new SystemGraph(built).resolveReporter('shop-website')).toEqual({ id: 'compose:service:website' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('binds env vars that point at one service', () => {

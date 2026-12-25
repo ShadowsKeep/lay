@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 let asked: string[];
-let source: { onopen?: () => void; onerror?: () => void; closed?: boolean; readyState: number; emit(type: string, data: unknown): void };
+let source: { url: string; onopen?: () => void; onerror?: () => void; closed?: boolean; readyState: number; emit(type: string, data: unknown): void };
 let sources: number;
 let hidden: boolean;
 let turned: () => void;
-let answer: { root: string; revision: number; generatedAt?: string; refreshing?: boolean; parts: Record<string, unknown> };
+let answer: { root: string; revision: number; generatedAt?: string; refreshing?: boolean; parts: Record<string, unknown>; security?: { revision: number; checked: boolean } };
 let live: typeof import('./live');
 let state: typeof import('./state');
 let data: typeof import('./system/data');
+let security: typeof import('./security/data');
 
 const settled = () => new Promise((r) => setTimeout(r, 5));
 /** What was asked since the last call, sorted. */
@@ -42,7 +43,7 @@ beforeEach(async () => {
       static CLOSED = 2;
       readyState = 1;
       private on = new Map<string, (e: { data: string }) => void>();
-      constructor() {
+      constructor(readonly url: string) {
         source = this as never;
         sources++;
       }
@@ -60,6 +61,7 @@ beforeEach(async () => {
   live = await import('./live');
   state = await import('./state');
   data = await import('./system/data');
+  security = await import('./security/data');
   await live.loadMeta();
   live.startLive();
   source.onopen!();
@@ -91,6 +93,23 @@ describe('what the server says while the page is open', () => {
     expect(await since()).toEqual(['/api/meta']);
     expect(state.store.state.dataRev).toBe(before + 1);
     expect(state.store.state.serverRevision).toBe(5);
+  });
+
+  it('asks for the security check when that changed, and only if somebody looks at it', async () => {
+    const before = state.store.state.dataRev;
+    source.emit('security', { revision: 1 });
+    expect(await since()).toEqual(['/api/meta']);
+    security.securityData.need();
+    expect(await since()).toEqual(['/api/security']);
+    source.emit('security', { revision: 2 });
+    expect(await since()).toEqual(['/api/meta', '/api/security']);
+    expect(state.store.state.dataRev).toBe(before);
+    source.onopen!();
+    expect(await since()).toEqual(['/api/meta', '/api/security', '/api/system?wait=0']);
+  });
+
+  it('says to the server that it is a page: only then does the check once a day run', () => {
+    expect(source.url).toBe('/api/events?page');
   });
 
   it('asks for everything after the connection was gone', async () => {
@@ -127,6 +146,22 @@ describe('what the server says while the page is open', () => {
     expect(await away(() => undefined)).toEqual([['/api/meta'], 0]);
     expect(await away(() => (answer = { ...answer, revision: 5 }))).toEqual([['/api/meta'], 1]);
     expect(await away(() => (answer = { ...answer, parts: { ...answer.parts, generatedAt: '2026-02-02' } }))).toEqual([['/api/meta', '/api/system?wait=0'], 0]);
+  });
+
+  it('asks for the security check again when it changed while the tab was hidden', async () => {
+    const away = async (change: () => void) => {
+      hidden = true;
+      turned();
+      change();
+      hidden = false;
+      turned();
+      source.onopen!();
+      return since();
+    };
+    security.securityData.need();
+    await since();
+    expect(await away(() => (answer = { ...answer, security: { revision: 1, checked: true } }))).toEqual(['/api/meta', '/api/security']);
+    expect(await away(() => undefined)).toEqual(['/api/meta']);
   });
 
   it('asks for everything when the connection was also gone meanwhile', async () => {
@@ -193,5 +228,14 @@ describe('the parts, before they are needed', () => {
   it('are not asked for when there are none, or none yet', async () => {
     expect(await quiet({ state: 'ready', parts: 0, links: 0 })).toEqual([]);
     expect(await quiet({ state: 'pending' })).toEqual([]);
+  });
+
+  it('are asked for when they come later, once', async () => {
+    expect(await quiet({ state: 'pending' })).toEqual([]);
+    answer = { ...answer, parts: { state: 'ready', parts: 2, links: 0 } };
+    await live.loadMeta();
+    await live.loadMeta();
+    await new Promise((r) => setTimeout(r, live.QUIET_MS + 50));
+    expect((await since()).filter((url) => url.includes('system'))).toEqual(['/api/system?wait=0']);
   });
 });

@@ -1,4 +1,5 @@
 /** Runs a check: who is asked what, and which answer is kept when a service fails. */
+import type { Seen } from './history.js';
 import { matchInstalled, keyOf } from './match.js';
 import type { Ask } from './net.js';
 import { servicesFor } from './saved.js';
@@ -20,6 +21,8 @@ export interface CheckRequest extends Ask {
   installed: Installed;
   /** The last check. Its answers stay where a service fails now. */
   before?: SavedCheck;
+  /** What was known until now. An advisory of these that is not named any more is read once more, to tell why. */
+  seen?: readonly Seen[];
   now: () => Date;
   tell?: Tell;
 }
@@ -37,17 +40,37 @@ async function osvAnswer(questions: Question[], before: ReadonlyMap<string, OsvR
   return { asked: questions.map(({ ecosystem, name, version }, i) => [ecosystem, name, version, hits[i].map((hit) => hit.id)]), records: [...records] };
 }
 
+/** The records of what OSV named before and does not name now, for a package that is there in the same version. */
+async function readAgain(seen: readonly Seen[], { asked, records }: Pick<OsvAnswer, 'asked' | 'records'>, ask: Ask): Promise<Array<[string, OsvRecord]>> {
+  const named = new Map(asked.map(([ecosystem, name, version, ids]) => [keyOf({ ecosystem, name, version }), ids]));
+  const have = new Set(records.map(([id]) => id));
+  const gone = seen.flatMap((s) => {
+    const now = s.versions.flatMap((version) => named.get(keyOf({ ecosystem: s.ecosystem, name: s.package, version })) ?? []);
+    const isThere = s.versions.some((version) => named.has(keyOf({ ecosystem: s.ecosystem, name: s.package, version })));
+    return isThere && !s.osv.some((id) => now.includes(id)) ? s.osv.filter((id) => !have.has(id)) : [];
+  });
+  try {
+    return [...(await fetchRecords(gone.map((id) => ({ id, modified: '' })), new Map(), ask))];
+  } catch {
+    // then it is not called gone, and the next check reads it
+    return [];
+  }
+}
+
 /**
  * Asks every service this project needs. Never throws because of one: its last answer stays, with its date,
  * and `failed` says why there is no newer one.
  */
-export async function runCheck({ installed, before, now, tell, ...ask }: CheckRequest): Promise<SavedCheck> {
+export async function runCheck({ installed, before, seen = [], now, tell, ...ask }: CheckRequest): Promise<SavedCheck> {
   const at = now().toISOString();
   const last = before?.answers ?? {};
   const questions = questionsOf(installed);
   const php = [...new Set(questions.filter((q) => q.ecosystem === 'php').map((q) => q.name))];
   const services: { [id in ServiceId]: () => Promise<Required<Answers>[id]> } = {
-    osv: async () => ({ at, ...(await osvAnswer(questions, new Map(last.osv?.records), ask, tell)) }),
+    osv: async () => {
+      const answer = await osvAnswer(questions, new Map(last.osv?.records), ask, tell);
+      return { at, asked: answer.asked, records: [...answer.records, ...(await readAgain(seen, answer, ask))] };
+    },
     packagist: async () => ({ at, asked: php, ...(await askPackagist(php, ask)) }),
     'packagist-malware': async () => ({ at, ...(await fetchMalware(last['packagist-malware'], ask)) }),
     kev: async () => ({ at, ...(await fetchKev(last.kev, ask)) }),

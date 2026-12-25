@@ -303,6 +303,8 @@ export class ContextCore {
   readonly parsers = new ParseSession((rel) => this.readText(rel));
   private pkgs?: PackageInfo[];
   private pkgByDir?: Map<string, PackageInfo>;
+  /** Folder to the folder of its repository. */
+  private readonly repositories = new Map<string, string>();
   private symbolIndex?: Map<string, SymbolSpan[]>;
   private entityIds?: Set<string>;
   readonly entityById: Map<string, Entity>;
@@ -569,6 +571,14 @@ export class ContextCore {
     }
   }
 
+  repositoryFor(rel: string): string {
+    const dir = dirname(rel);
+    if (dir === '') return '';
+    let found = this.repositories.get(dir);
+    if (found === undefined) this.repositories.set(dir, (found = fs.existsSync(path.join(this.root, dir, '.git')) ? dir : this.repositoryFor(dir)));
+    return found;
+  }
+
   packageAt(dir: string): PackageInfo | undefined {
     this.packages();
     return this.pkgByDir!.get(dir);
@@ -606,6 +616,7 @@ export class ContextCore {
       evidenceAtLine: (rel, line, col) => core.evidenceAtLine(rel, line, col),
       entityAt: (rel, line) => core.entityAt(rel, line),
       packageFor: (rel) => core.packageFor(rel),
+      repositoryFor: (rel) => core.repositoryFor(rel),
       hasDependency: (name, dir) => core.hasDependency(name, dir),
       staticString: (sf, expr) => staticStringOf(sf, expr),
       envVarName: (expr) => envVarNameOf(expr),

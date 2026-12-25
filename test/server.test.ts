@@ -706,6 +706,8 @@ describe('the parts of the System model', () => {
 describe('diff and live events', () => {
   it('GET /api/diff is 404 until a diff is loaded', async () => {
     const none = await get<{ error: string }>('/api/diff');
+    // a page that only wants to know is not told of a fault
+    expect(await get('/api/diff?none=1')).toMatchObject({ status: 200, body: null });
     expect(none.status).toBe(404);
     expect(none.body.error).toMatch(/no diff/);
     diff = diffModels(sampleModel(), sampleModelChanged());
@@ -780,17 +782,21 @@ describe('static UI', () => {
   });
 
   it('falls back to index.html for unknown non-/api paths (SPA routes)', async () => {
-    for (const p of ['/map', '/some/deep/route?x=1', '/assets/missing.js', '/index.html']) {
+    for (const p of ['/map', '/some/deep/route?x=1', '/code/src/a.ts', '/index.html']) {
       const r = await get(p);
       expect(r.status, p).toBe(200);
       expect(r.text, p).toBe(INDEX_HTML);
     }
   });
 
+  it('a file that is not there is a 404: a page left open over an update must not get HTML for its script', async () => {
+    for (const p of ['/assets/missing.js', '/favicon.ico', '/API/meta']) expect((await get(p)).status, p).toBe(404);
+  });
+
   it('never serves files outside uiDir', async () => {
     for (const p of ['/../secret.txt', '/..%2fsecret.txt', '/..%2f..%2fsecret.txt', '/%2e%2e/secret.txt', '/..\\secret.txt', '/C:/Windows/win.ini']) {
       const r = await raw(server.port, p);
-      expect([200, 400]).toContain(r.status);
+      expect([200, 400, 404]).toContain(r.status);
       expect(r.text, p).not.toContain(SECRET);
     }
     expect((await raw(server.port, '/%E0%A4%A')).status).toBe(400);

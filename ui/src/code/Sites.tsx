@@ -1,12 +1,12 @@
 /** Places in the code as lines with their number. A click shows the code around one. */
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { Evidence } from '../../../src/model/types';
 import { api } from '../api';
 import { openInEditor } from '../editor';
 import { Icon } from '../frame/icons';
 import { openMenu, useStore } from '../state';
 import { Excerpt } from '../system/bits';
-import { copyText } from '../components/CopyButton';
+import { copy } from '../copy';
 import { errorMessage } from '../util';
 import { many } from './rows';
 
@@ -24,7 +24,7 @@ function SiteLine({ at }: { at: Evidence }) {
           aria-expanded={open}
           title={place}
           onClick={() => setOpen(!open)}
-          onContextMenu={(e) => openMenu(e, [{ text: 'Open in Editor', on: () => openInEditor(root, at) }, { text: 'Copy Path', on: () => void copyText(place) }])}
+          onContextMenu={(e) => openMenu(e, [{ text: 'Open in Editor', on: () => openInEditor(root, at) }, { text: 'Copy Path', on: () => void copy(place) }])}
         >
           <span class="site-n">{at.line}</span>
           <code>{at.text || place}</code>
@@ -53,12 +53,20 @@ export function Sites({ link, sites, total, lines, first = 1 }: { link: string; 
   const left = Math.max(total, known.length) - shown.length;
   const showMore = () => {
     setMore(true);
-    if (known.length >= total) return;
+    setError('');
+    if (full || known.length >= total) return;
     api.relation(link).then(
       (r) => setFull(r.relation?.evidence ?? known),
-      (e: unknown) => setError(errorMessage(e)),
+      (e: unknown) => {
+        setError(errorMessage(e));
+        // the button is there again
+        setMore(false);
+      },
     );
   };
+  useEffect(() => {
+    if (lines === 'all') showMore();
+  }, [lines, link]);
   return (
     <div class="sites">
       {shown.map((at, i) => (

@@ -265,7 +265,7 @@ export async function loadRules(root: string): Promise<RulesConfig | undefined> 
     text = await fsp.readFile(file, 'utf8');
   } catch (err) {
     if (isMissing(err)) return undefined;
-    return { rules: [], errors: [`${RULES_FILE}: cannot read: ${(err as Error).message}`] };
+    return { rules: [], errors: [`${RULES_FILE}: cannot read: ${(err as Error).message}`], incomplete: true };
   }
   return parseRules(text, RULES_FILE);
 }

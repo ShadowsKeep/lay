@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 import { compareStrings } from '../model/types.js';
-import { MARKER_FILE, OutputRefused, assertOwnFile, assertPlainFile, assertUnmoved } from '../store/outdir.js';
+import { FileBusy, MARKER_FILE, OutputRefused, assertOwnFile, assertPlainFile, assertUnmoved } from '../store/outdir.js';
 import { isRecord, parseIsoTime, safeLabel } from './normalize.js';
 import {
   DEFAULT_RETENTION_DAYS,
@@ -621,14 +621,20 @@ export const openLiveStore: OpenLiveStore = async (options = {}) => {
   await load();
 
   let reported = false;
+  /** How often in a row another program held a file. The lines wait here meanwhile. */
+  let busy = 0;
   const timer = dir
     ? setInterval(() => {
-        void serial(() => writePending(false)).catch((err: unknown) => {
-          // other failures are retried; a refusal stays one, so say it (once)
-          if (!(err instanceof OutputRefused) || reported) return;
-          reported = true;
-          process.stderr.write(`lay: ${err.message}\n`);
-        });
+        void serial(() => writePending(false)).then(
+          () => void (busy = 0),
+          (err: unknown) => {
+            busy = err instanceof FileBusy ? busy + 1 : 0;
+            // other failures are retried; a refusal stays one, and so does a file that is held for long, so say it (once)
+            if (!(err instanceof OutputRefused || busy > 10) || reported) return;
+            reported = true;
+            process.stderr.write(`lay: ${(err as Error).message}\n`);
+          },
+        );
       }, options.flushMs ?? 1000)
     : undefined;
   timer?.unref();

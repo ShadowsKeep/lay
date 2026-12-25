@@ -18,17 +18,17 @@ export interface Scope {
 }
 
 const GLOB_CHARS = /[*?{[]/;
+/** What at the end of a pattern says no more than the folder before it. */
+const TAILS = ['/', '/**', '/**/*'];
 const fold = (s: string): string => (IS_WIN ? s.toLowerCase() : s);
 
 /** "./apps/web/**" -> "apps/web". '' means the whole root. */
 export function normalizeScopePattern(raw: string): string {
   let p = toPosix(raw.trim());
   p = p.replace(/^(\.\/)+/, '').replace(/^\/+/, '');
-  for (;;) {
-    const next = p.replace(/\/\*\*(\/\*)?$/, '').replace(/\/+$/, '');
-    if (next === p) break;
-    p = next;
-  }
+  let end = p.length;
+  for (let tail: string | undefined; (tail = TAILS.find((t) => p.endsWith(t, end))); ) end -= tail.length;
+  p = p.slice(0, end);
   return p === '.' || p === '**' || p === '**/*' ? '' : p;
 }
 
@@ -57,36 +57,18 @@ export function createScope(patterns: readonly string[] | undefined): Scope | un
     if (!list.includes(p)) list.push(p);
   }
   const literals = list.filter((p) => !GLOB_CHARS.test(p)).map(fold);
-  const globs = list.filter((p) => GLOB_CHARS.test(p)).map((p) => ({ re: scopeGlob(p), segs: p.split('/') }));
+  const globs = list.filter((p) => GLOB_CHARS.test(p)).map(scopeGlob);
 
   const inside = (rel: string): boolean => {
     const k = fold(rel);
-    if (literals.some((p) => k === p || k.startsWith(p + '/'))) return true;
-    if (!globs.length) return false;
-    let prefix = rel;
-    for (;;) {
-      if (globs.some((g) => g.re.test(prefix))) return true;
-      const i = prefix.lastIndexOf('/');
-      if (i < 0) return false;
-      prefix = prefix.slice(0, i);
-    }
+    return literals.some((p) => k === p || k.startsWith(p + '/')) || globs.some((g) => g.covers(rel));
   };
 
   const couldContain = (relDir: string): boolean => {
     if (relDir === '') return true;
     if (inside(relDir)) return true;
     const k = fold(relDir);
-    if (literals.some((p) => p.startsWith(k + '/'))) return true;
-    const dsegs = relDir.split('/');
-    return globs.some((g) => {
-      for (let i = 0; i < dsegs.length; i++) {
-        const seg = g.segs[i];
-        if (seg === undefined) return false;
-        if (seg === '**' || (seg.includes('{') && !seg.includes('}'))) return true;
-        if (!scopeGlob(seg).test(dsegs[i])) return false;
-      }
-      return g.segs.length > dsegs.length;
-    });
+    return literals.some((p) => p.startsWith(k + '/')) || globs.some((g) => g.reaches(relDir));
   };
 
   const prefixes = Array.from(new Set(list.map(literalPrefix))).sort();

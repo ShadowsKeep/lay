@@ -1025,6 +1025,10 @@ export interface ImportResult {
   lines: number;
   accepted: number;
   skipped: number;
+  /** Lines that are of the format. */
+  read: number;
+  /** The file was imported before, and nothing was added to it since. */
+  known?: true;
   from?: string;
   to?: string;
 }
@@ -1123,6 +1127,7 @@ export interface TwentySourceOptions {
  *  GET  /api/live/overlay?window=15m|1h|24h|7d|<iso>..<iso>          -> LiveOverlay
  *  GET  /api/live/recent?limit= (default 100, max 500)               -> LiveRecentResponse
  *  GET  /api/live/test?window=                                       -> LiveTestReport
+ *  GET  /api/live/where?call=<an Observation as JSON>                 -> LiveWhereResponse
  *  GET  /api/live/sources                                            -> LiveSourcesResponse
  *  GET  /api/live/stream   SSE: event "live" LiveStreamEvent (<= 1/s), event "recent" {events} (<= 50
  *                          newest per second), comment ping every 25 s
@@ -1171,6 +1176,13 @@ export interface LiveRecentResponse {
   /** Newest first. */
   events: Observation[];
   total: number;
+}
+
+/** Where on the map one call belongs. */
+export interface LiveWhereResponse {
+  /** Of the link or the node, static or only known from traffic. Absent when it has no place. */
+  id?: string;
+  reason?: UnmatchedReason;
 }
 
 export interface LiveStreamEvent {

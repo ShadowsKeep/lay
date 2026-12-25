@@ -4,13 +4,15 @@
  */
 import { codeMap } from './map/handle';
 import { askDesktop, desktop, folderName, keepInApp } from './desktop';
-import { keyResult, keysHere, type Bound, type Press } from './keys';
+import { widthOf } from './frame/sizes';
+import { keyResult, keysShown, type Bound, type Press } from './keys';
 import { loadMeta } from './live';
 import { PAGES, type PageKind } from './pages';
 import {
-  activePage, back, bumpData, canGoBack, canGoForward, clearSelection, closePage, closePages, closeSearch, forward, goPlace, hasDetailsColumn, host, keepPage, openPage, openPick, openSearch,
-  requestFit, resetSizes, setSetting, setSizes, showPanel, sideShown, stepTab, store, togglePanel, toggleSide, type ThemeChoice, setExpanded,
+  activePage, back, bumpData, canGoBack, canGoForward, clearSelection, closePage, closePages, closeSearch, forward, goPlace, hasDetailsColumn, host, keepPage, openBox, openPage, openPick, openSearch,
+  requestFit, requestZoom, resetSizes, setSetting, setSizes, showPanel, sideShown, stepTab, store, togglePanel, toggleSide, type ThemeChoice, setExpanded,
 } from './state';
+import { securityData } from './security/data';
 import { systemData } from './system/data';
 import { screen } from './system/screen';
 import { pageKey } from './tabs';
@@ -25,6 +27,8 @@ export interface Command extends Bound {
   checked?: () => boolean;
   /** Not in the command list. */
   hidden?: true;
+  /** Its keys also count while the settings are open over the page: it closes them, or puts something else there. */
+  overBox?: true;
   run: () => void;
 }
 
@@ -35,13 +39,24 @@ const kind = () => activePage(now())?.kind;
 const onMap = () => kind() === 'system' && !!screen.get()?.view;
 const wholeMap = () => onMap() && !!screen.get()?.whole;
 /** The pages with a list that a field narrows, in the page or in its side bar. */
-const hasFilter = () => ['broken', 'table', 'cycles'].includes(kind() ?? '');
+export const hasFilter = () => ['broken', 'table', 'cycles'].includes(kind() ?? '');
 function toFilter(): void {
   const field = () => document.querySelector<HTMLInputElement>('input[data-find]');
-  if (!field()) toggleSide();
+  if (!field() && !sideShown(now())) toggleSide();
   requestAnimationFrame(() => field()?.select());
 }
+/** The details of code: a column beside the page, or under it where there is no room for one. */
+const besidePage = () => widthOf(window.innerWidth) === 'wide';
+export const secondShown = (s = now()) => hasDetailsColumn(s) && (besidePage() ? s.sizes.secondOpen : s.detailsOpen);
+const toggleSecond = () => (besidePage() ? setSizes({ secondOpen: !now().sizes.secondOpen }) : store.set({ detailsOpen: !now().detailsOpen }));
 const inApp = () => !!desktop();
+const menuBar = () => document.querySelector<HTMLElement>('.title-row .menu-button');
+/** To the row of menus, and from there back to the page. */
+export function focusMenuBar(): void {
+  const { activeElement } = document;
+  if (activeElement instanceof HTMLElement && activeElement.closest('.menu-bar')) activeElement.blur();
+  else menuBar()?.focus();
+}
 const hasFolder = () => !now().noFolder;
 /** A folder is open in lay's own window, or on its way, or could not be opened. */
 const openInApp = () => inApp() && (hasFolder() || !!now().opening);
@@ -53,6 +68,15 @@ export function reload(): void {
   void loadMeta();
   bumpData();
   systemData.refresh();
+  securityData.refresh();
+}
+
+/** Asks the services again: only where a person has agreed to it already. */
+const canCheck = () => hasFolder() && !!securityData.get().answer?.canCheck && !securityData.get().answer?.busy;
+function checkNow(): void {
+  // the overview says why nothing was done, the page of a package does not
+  openPage({ kind: 'security' });
+  void securityData.press('check', {});
 }
 
 /** Closes what is open over the page, one thing at a time, and then takes the choice back where it is shown. */
@@ -90,23 +114,24 @@ export function pickRecent(): void {
   openPick({ hint: 'Select to open', items: recentFolders() });
 }
 
-const page = (k: PageKind, title = PAGES[k].title, when: () => boolean = hasFolder): Command => ({ id: `lay.page.${k}`, category: 'Go', title: `Go to ${title}`, when, checked: () => kind() === k, run: () => openPage({ kind: k }) });
+const page = (k: PageKind, title = PAGES[k].title, when: () => boolean = hasFolder): Command => ({ id: `lay.page.${k}`, title: `Go to ${title}`, when, checked: () => kind() === k, run: () => openPage({ kind: k }) });
 
 /** Only without a folder: the packs come beside the page. */
 function openKits(kind: 'kitImport' | 'kitExport'): void {
-  store.set({ sidePlace: 'packs' });
+  store.set((s) => ({ sidePlace: 'packs', kitAsked: s.kitAsked + (kind === 'kitImport' ? 1 : 0) }));
   openPage({ kind });
 }
 
 export const COMMANDS: readonly Command[] = [
-  { id: 'workbench.action.showCommands', title: 'Show All Commands', keys: ['Ctrl+Shift+P', 'F1'], run: () => openSearch('>') },
-  { id: 'workbench.action.quickOpen', title: 'Go to Part, File or Code...', keys: ['Ctrl+P', '/'], run: () => openSearch() },
+  { id: 'workbench.action.showCommands', title: 'Show All Commands', keys: ['Ctrl+Shift+P', 'F1'], overBox: true, run: () => openSearch('>') },
+  { id: 'workbench.action.quickOpen', get title() { return hasFolder() ? 'Go to Part, File or Code...' : 'Go to Folder...'; }, keys: ['Ctrl+P', '/'], overBox: true, run: () => openSearch() },
   { id: 'workbench.action.navigateBack', title: 'Go Back', keys: ['Alt+LeftArrow', '['], when: () => canGoBack(now()), run: back },
   { id: 'workbench.action.navigateForward', title: 'Go Forward', keys: ['Alt+RightArrow', ']'], when: () => canGoForward(now()), run: forward },
 
   { id: 'workbench.view.system', category: 'View', title: 'Show System', keys: ['Ctrl+Shift+E', '1'], run: () => goPlace('system') },
   { id: 'workbench.view.code', category: 'View', title: 'Show Code', keys: ['2'], run: () => goPlace('code') },
   { id: 'workbench.view.problems', category: 'View', title: 'Show Problems Page', keys: ['3'], run: () => goPlace('problems') },
+  { id: 'lay.view.security', category: 'View', title: 'Show Security', keys: ['4'], run: () => goPlace('security') },
   { id: 'workbench.view.scm', category: 'View', title: 'Show Changes', keys: ['Ctrl+Shift+G', '5'], run: () => goPlace('changes') },
   { id: 'workbench.view.extensions', category: 'View', title: 'Show Packs', keys: ['Ctrl+Shift+X'], run: () => goPlace('packs') },
   page('function', 'Functions and Routes'),
@@ -119,34 +144,42 @@ export const COMMANDS: readonly Command[] = [
   page('ai', PAGES.ai.title, () => true),
 
   { id: 'workbench.action.toggleSidebarVisibility', category: 'View', title: 'Toggle Primary Side Bar Visibility', keys: ['Ctrl+B'], checked: () => sideShown(now()), run: toggleSide },
-  { id: 'workbench.action.toggleAuxiliaryBar', category: 'View', title: 'Toggle Secondary Side Bar Visibility', keys: ['Ctrl+Alt+B'], when: () => hasDetailsColumn(now()), checked: () => now().sizes.secondOpen, run: () => setSizes({ secondOpen: !now().sizes.secondOpen }) },
+  { id: 'workbench.action.toggleAuxiliaryBar', category: 'View', title: 'Toggle Secondary Side Bar Visibility', keys: ['Ctrl+Alt+B'], when: () => hasDetailsColumn(now()), checked: () => secondShown(), run: toggleSecond },
   { id: 'workbench.action.togglePanel', category: 'View', title: 'Toggle Panel Visibility', keys: ['Ctrl+J'], checked: () => now().sizes.panelOpen, run: togglePanel },
   { id: 'workbench.action.toggleMaximizedPanel', category: 'View', title: 'Toggle Maximized Panel', when: () => now().sizes.panelOpen, checked: () => now().panelFull, run: () => store.set({ panelFull: !now().panelFull }) },
-  { id: 'lay.panel.details', category: 'View', title: 'Toggle Details', when: hasFolder, run: () => showPanel('details', true) },
+  { id: 'lay.panel.details', category: 'View', title: 'Toggle Details', when: hasFolder, run: () => (hasDetailsColumn(now()) ? toggleSecond() : showPanel('details', true)) },
   { id: 'workbench.actions.view.problems', category: 'View', title: 'Toggle Problems', keys: ['Ctrl+Shift+M'], run: () => showPanel('problems', true) },
   { id: 'lay.panel.live', category: 'View', title: 'Toggle Live Calls', when: hasFolder, run: () => showPanel('live', true) },
   { id: 'workbench.action.output.toggleOutput', category: 'View', title: 'Toggle Output', keys: ['Ctrl+Shift+U'], when: () => !hasFolder(), run: () => showPanel('output', true) },
   { id: 'lay.resetSizes', category: 'View', title: 'Reset Sizes of the Side Bars and the Panel', run: resetSizes },
   { id: 'lay.messages', category: 'View', title: 'Toggle Messages of the Scan', when: () => !!now().meta?.diagnostics?.length, checked: () => now().messagesOpen, run: () => store.set({ messagesOpen: !now().messagesOpen }) },
 
-  { id: 'workbench.action.closeActiveEditor', category: 'View', title: 'Close Editor', keys: ['Ctrl+F4', 'Ctrl+W'], when: () => !!activePage(now()), run: () => closePage(pageKey(activePage(now())!)) },
+  {
+    id: 'workbench.action.closeActiveEditor', category: 'View', title: 'Close Editor', keys: ['Ctrl+F4', 'Ctrl+W'], overBox: true, when: () => !!now().box || !!activePage(now()),
+    run: () => (now().box ? openBox(null) : closePage(pageKey(activePage(now())!))),
+  },
   { id: 'workbench.action.closeOtherEditors', category: 'View', title: 'Close Other Editors', when: () => now().main.tabs.length > 1, run: () => closePages('others', pageKey(activePage(now())!)) },
   { id: 'workbench.action.closeAllEditors', category: 'View', title: 'Close All Editors', keys: ['Ctrl+K Ctrl+W'], when: () => !!activePage(now()), run: () => closePages('all') },
   { id: 'workbench.action.keepEditor', category: 'View', title: 'Keep Editor', keys: ['Ctrl+K Enter'], when: () => !!now().main.tabs[now().main.active]?.preview, run: () => keepPage(pageKey(activePage(now())!)) },
   { id: 'workbench.action.nextEditor', category: 'View', title: 'Open Next Editor', keys: ['Ctrl+PageDown'], when: () => now().main.tabs.length > 1, run: () => stepTab(1) },
   { id: 'workbench.action.previousEditor', category: 'View', title: 'Open Previous Editor', keys: ['Ctrl+PageUp'], when: () => now().main.tabs.length > 1, run: () => stepTab(-1) },
 
-  { id: 'workbench.action.openSettings', category: 'Preferences', title: 'Open Settings', keys: ['Ctrl+,'], run: () => store.set({ box: 'settings' }) },
-  { id: 'workbench.action.openGlobalKeybindings', category: 'Preferences', title: 'Open Keyboard Shortcuts', keys: ['Ctrl+K Ctrl+S'], run: () => store.set({ box: 'keys' }) },
-  { id: 'workbench.action.selectTheme', category: 'Preferences', title: 'Color Theme', keys: ['Ctrl+K Ctrl+T'], when: themeIsOurs, run: pickTheme },
+  { id: 'workbench.action.openSettings', category: 'Preferences', title: 'Open Settings', keys: ['Ctrl+,'], overBox: true, run: () => openBox('settings') },
+  { id: 'workbench.action.openGlobalKeybindings', category: 'Preferences', title: 'Open Keyboard Shortcuts', keys: ['Ctrl+K Ctrl+S'], overBox: true, run: () => openBox('keys') },
+  { id: 'workbench.action.selectTheme', category: 'Preferences', title: 'Color Theme', keys: ['Ctrl+K Ctrl+T'], overBox: true, when: themeIsOurs, run: pickTheme },
   { id: 'workbench.action.toggleLightDarkThemes', category: 'Preferences', title: 'Toggle between Light/Dark Themes', when: themeIsOurs, run: () => setSetting('workbench.colorTheme', now().theme === 'dark' ? 'light' : 'dark') },
   {
     id: 'workbench.action.togglePreview', category: 'Preferences', title: 'Toggle Preview Editors', checked: () => valueOf(now().settings, 'workbench.editor.enablePreview'),
     run: () => setSetting('workbench.editor.enablePreview', !valueOf(now().settings, 'workbench.editor.enablePreview')),
   },
 
-  { id: 'lay.map.fit', category: 'Map', title: 'Fit to Window', keys: ['f'], when: () => kind() === 'map' || onMap(), run: () => (kind() === 'map' ? requestFit() : act().fit()) },
-  { id: 'actions.find', title: 'Find', keys: ['Ctrl+F'], when: () => onMap() || hasFilter(), run: () => (onMap() ? act().find(true) : toFilter()) },
+  { id: 'lay.map.fit', category: 'Map', title: 'Fit to Window', keys: ['F'], when: () => kind() === 'map' || onMap(), run: () => (kind() === 'map' ? requestFit() : act().fit()) },
+  { id: 'lay.map.zoomIn', category: 'Map', title: 'Zoom In', keys: ['=', '+'], when: () => kind() === 'map' || onMap(), run: () => requestZoom(1.25) },
+  { id: 'lay.map.zoomOut', category: 'Map', title: 'Zoom Out', keys: ['-'], when: () => kind() === 'map' || onMap(), run: () => requestZoom(0.8) },
+  // the Code map has no list of its own to narrow: the search over parts and code finds what is on it
+  { id: 'editor.action.nextMatchFindAction', title: 'Find Next', keys: ['F3'], when: onMap, run: () => act().nextMatch(1) },
+  { id: 'editor.action.previousMatchFindAction', title: 'Find Previous', keys: ['Shift+F3'], when: onMap, run: () => act().nextMatch(-1) },
+  { id: 'actions.find', title: 'Find', keys: ['Ctrl+F'], when: () => onMap() || kind() === 'map' || hasFilter(), run: () => (onMap() ? act().find(true) : kind() === 'map' ? openSearch() : toFilter()) },
   { id: 'lay.map.whole', category: 'Map', title: 'Show Every Part', when: () => onMap() && !wholeMap(), run: () => act().toWhole() },
   { id: 'lay.map.overview', category: 'Map', title: 'Show Overview', when: wholeMap, run: () => act().toOverview() },
   { id: 'lay.map.unfoldAll', category: 'Map', title: 'Expand All', keys: ['Ctrl+K Ctrl+J'], when: wholeMap, run: () => act().expandAll() },
@@ -156,24 +189,26 @@ export const COMMANDS: readonly Command[] = [
   { id: 'lay.map.onlyProblems', category: 'Map', title: 'Show Only Parts with Problems', when: wholeMap, checked: () => !!screen.get()?.filters.onlyIssues, run: () => act().setFilters({ ...screen.get()!.filters, onlyIssues: !screen.get()!.filters.onlyIssues }) },
   { id: 'lay.map.hideWorkedOut', category: 'Map', title: 'Hide Worked Out Links', when: wholeMap, checked: () => !!screen.get()?.filters.hideInferred, run: () => act().setFilters({ ...screen.get()!.filters, hideInferred: !screen.get()!.filters.hideInferred }) },
   { id: 'lay.map.reset', category: 'Map', title: 'Clear All Filters', when: () => wholeMap() && !!screen.get()?.filtered, run: () => act().resetFilters() },
-  { id: 'lay.live.toggle', category: 'Live', title: 'Toggle Live Traffic', when: hasFolder, checked: () => now().liveOn, run: () => store.set({ liveOn: !now().liveOn }) },
+  { id: 'lay.live.toggle', category: 'Live', title: 'Toggle Live Traffic', when: hasFolder, checked: () => now().liveOn, run: () => setSetting('live.enabled', !now().liveOn) },
+  { id: 'lay.security.check', category: 'Security', title: 'Check Now', when: canCheck, run: checkNow },
   { id: 'lay.reload', category: 'lay', title: 'Reload', when: hasFolder, run: reload },
 
   { id: 'lay.kit.import', category: 'Packs', title: 'Import a Kit...', when: () => !hasFolder(), run: () => openKits('kitImport') },
   { id: 'lay.kit.export', category: 'Packs', title: 'Save a Kit from a Folder...', when: () => !hasFolder(), run: () => openKits('kitExport') },
 
-  { id: 'workbench.action.files.openFolder', category: 'File', title: 'Open Folder...', keys: ['Ctrl+K Ctrl+O'], when: inApp, run: () => askDesktop('open') },
+  { id: 'workbench.action.files.openFolder', category: 'File', title: 'Open Folder...', keys: ['Ctrl+K Ctrl+O'], overBox: true, when: inApp, run: () => askDesktop('open') },
   { id: 'lay.openWith', category: 'File', title: 'Open Folder with a Settings File...', when: inApp, run: () => askDesktop('open-with') },
-  { id: 'workbench.action.openRecent', category: 'File', title: 'Open Recent...', keys: ['Ctrl+R'], when: () => !!desktop()?.recent.length, run: pickRecent },
+  { id: 'workbench.action.openRecent', category: 'File', title: 'Open Recent...', keys: ['Ctrl+R'], overBox: true, when: () => !!desktop()?.recent.length, run: pickRecent },
   { id: 'lay.rescan', category: 'File', title: 'Scan Again', when: openInApp, run: () => askDesktop('rescan') },
   { id: 'lay.inBrowser', category: 'File', title: 'Open in Browser', when: () => inApp() && hasFolder(), run: () => askDesktop('browser') },
-  { id: 'workbench.action.closeFolder', category: 'File', title: 'Close Folder', keys: ['Ctrl+K F'], when: openInApp, run: () => askDesktop('close-folder') },
+  { id: 'workbench.action.closeFolder', category: 'File', title: 'Close Folder', keys: ['Ctrl+K F'], overBox: true, when: openInApp, run: () => askDesktop('close-folder') },
   { id: 'workbench.action.quit', category: 'File', title: 'Exit', when: inApp, run: () => askDesktop('exit') },
 
-  { id: 'workbench.action.openWalkthrough', category: 'Help', title: 'Welcome', when: () => !hasFolder(), run: () => openPage({ kind: 'welcome' }) },
-  { id: 'workbench.action.keybindingsReference', category: 'Help', title: 'Keyboard Shortcuts Reference', run: () => store.set({ box: 'keys' }) },
+  { id: 'workbench.action.openWalkthrough', category: 'Help', title: 'Welcome', run: () => openPage({ kind: 'welcome' }) },
+  { id: 'workbench.action.keybindingsReference', category: 'Help', title: 'Keyboard Shortcuts Reference', run: () => openBox('keys') },
   { id: 'workbench.action.openDocumentationUrl', category: 'Help', title: 'Guide on GitHub', run: () => void window.open(GUIDE, '_blank', 'noreferrer') },
-  { id: 'lay.escape', title: 'Close What Is Open', keys: ['Escape'], always: true, hidden: true, run: escape },
+  { id: 'workbench.actions.menubar.focus', category: 'View', title: 'Focus Application Menu', keys: ['F10', 'Alt+F10'], run: focusMenuBar },
+  { id: 'lay.escape', title: 'Close What Is Open', keys: ['Escape'], always: true, hidden: true, overBox: true, run: escape },
 ];
 
 const byId = new Map(COMMANDS.map((c) => [c.id, c]));
@@ -185,8 +220,10 @@ export const commandOf = (id: string): Command => {
   if (!command) throw new Error(`no command ${id}`);
   return command;
 };
+/** The keys that work here. */
+export const keysOf = (c: Command): readonly string[] => keysShown(c, { inEditor: host.inEditor, inApp: inApp() });
 /** The key that is shown for it, if one works here. */
-export const keyFor = (id: string): string | undefined => keysHere(commandOf(id), host.inEditor)[0];
+export const keyFor = (id: string): string | undefined => keysOf(commandOf(id))[0];
 
 export function run(id: string): void {
   const command = commandOf(id);
@@ -199,7 +236,8 @@ const WAIT_MS = 5000;
 let waiting: string | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function say(keyNote: string | null, ms?: number): void {
+/** A short word in the status bar. */
+export function say(keyNote: string | null, ms?: number): void {
   clearTimeout(timer);
   store.set({ keyNote });
   if (ms)
@@ -224,7 +262,8 @@ export function keyDown(e: Press, at: { typing?: boolean }): boolean {
     say(keys ? `The key combination (${keys.join(', ')}) is not a command.` : null, 3000);
   } else {
     if (s.keyNote) say(null);
-    run(result.run);
+    // what is behind the open settings stays as it is
+    if (!s.box || commandOf(result.run).overBox) run(result.run);
   }
   return true;
 }

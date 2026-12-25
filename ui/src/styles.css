@@ -572,10 +572,20 @@ select:focus {
   font-size: 12px;
   fill: var(--c-dim);
 }
-.map-svg .n-toggle {
+.map-svg:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.map-svg .n-toggle rect {
+  fill: transparent;
+}
+.map-svg .n-toggle path {
   fill: none;
   stroke: var(--c-dim);
   stroke-width: 1.4;
+}
+.map-svg .n-toggle:hover path {
+  stroke: var(--c-strong);
 }
 .n.sel > .n-box {
   stroke: var(--c-accent);
@@ -694,6 +704,9 @@ select:focus {
 }
 .lg-added::before {
   background: var(--d-added);
+}
+.lg-changed::before {
+  background: var(--d-changed);
 }
 .lg-removed::before {
   background: var(--d-removed);

@@ -133,7 +133,7 @@ describe('lay live and lay ingest', () => {
     await writeFile(path.join(root, 'traffic.ndjson'), JSON.stringify(event()) + '\n');
     const ingest = cliIo();
     expect(await main(['ingest', 'traffic.ndjson', '--format', 'ndjson'], ingest)).toBe(0);
-    expect(ingest.out).toBe('ingest: 1 lines, 1 accepted, 0 already known, 0 rejected\n');
+    expect(ingest.out).toBe('ingest: 1 line, 1 accepted, 0 already known, 0 rejected\n');
     expect(existsSync(path.join(defaultOutDir(root), 'live'))).toBe(true);
     expect(existsSync(path.join(root, '.lay'))).toBe(false);
     const bad = cliIo();

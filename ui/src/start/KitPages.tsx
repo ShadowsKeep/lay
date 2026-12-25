@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { folderName } from '../desktop';
 import { Icon } from '../frame/icons';
-import { closePage, openPage } from '../state';
+import { closePage, keepPage, openPage, useStore } from '../state';
 import { addKit, allowCode, codeOf, importKit, pickKit, readKits, readProjects, removeKit, saveKit, switchOff, useStart } from './data';
 import { kitRows, packState, printable, type Kit, type KitPack } from './model';
 
@@ -122,8 +122,9 @@ export function KitImport() {
     setPreview(null);
     setPreview((await pickKit()) ?? null);
   };
-  // "Import a Kit..." asks for the file at once
-  useEffect(() => void pick(), []);
+  // "Import a Kit..." asks for the file at once, also when this page is open already
+  const asked = useStore((s) => s.kitAsked);
+  useEffect(() => void pick(), [asked]);
   const take = async () => {
     const name = preview!.kit.name;
     if (!(await importKit())) return;
@@ -164,7 +165,7 @@ export function KitImport() {
 }
 
 export function KitExport() {
-  const { projects } = useStart();
+  const projects = useStart().projects.filter((p) => !p.missing);
   const [folder, setFolder] = useState('');
   const [name, setName] = useState('');
   const [settings, setSettings] = useState(false);
@@ -185,6 +186,8 @@ export function KitExport() {
       {from ? (
         <form
           class="kit-form"
+          // as a file that is edited: the next page does not take this tab over
+          onInput={() => keepPage('kitExport')}
           onSubmit={(e) => {
             e.preventDefault();
             void save();

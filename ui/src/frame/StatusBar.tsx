@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { usePartProblems } from '../panel/data';
-import { closePages, openPage, showPanel, store, useStore } from '../state';
+import { hasDetailsColumn, openPage, showOpening, showPanel, store, useStore } from '../state';
 import { reload } from '../commands';
 import { Icon } from './icons';
 import { statusItems, statusWithoutFolder, type StatusItem } from './status';
@@ -14,14 +14,15 @@ export function useStatus(): StatusItem[] {
   const now = useNow();
   const without = useStore((s) => s.noFolder);
   const opening = useStore((s) => s.opening);
-  return without ? statusWithoutFolder(opening) : statusItems(meta, live, now, error, inParts);
+  const code = useStore(hasDetailsColumn);
+  return without ? statusWithoutFolder(opening) : statusItems(meta, live, now, error, inParts, code);
 }
 
 export function open(item: StatusItem): void {
   if (item.open === 'reload') reload();
   else if (item.open === 'messages') store.set((s) => ({ messagesOpen: !s.messagesOpen }));
   else if (item.open === 'problems') showPanel('problems', true);
-  else if (item.open === 'opening') closePages('all');
+  else if (item.open === 'opening') showOpening();
   else if (item.open) openPage(item.open);
 }
 
@@ -33,7 +34,7 @@ export function StatusText({ item }: { item: StatusItem }) {
   ) : (
     <>
       {item.busy ? <Icon name="reload" /> : item.tone ? <Icon name={item.tone} /> : null}
-      {item.text}
+      <span class="status-text">{item.text}</span>
     </>
   );
   const cls = `status-item${item.tone ? ` tone-${item.tone}` : ''}${item.busy ? ' busy' : ''}`;
@@ -59,7 +60,8 @@ export function Messages() {
     ref.current?.focus();
     const outside = (e: Event) => {
       const t = e.target as Element;
-      if (!ref.current?.contains(t) && !t.closest?.('[data-id="messages"]')) store.set({ messagesOpen: false });
+      // its item in the bar and its row in the View menu close it themselves
+      if (!ref.current?.contains(t) && !t.closest?.('[data-id="messages"], .menu')) store.set({ messagesOpen: false });
     };
     window.addEventListener('pointerdown', outside);
     return () => window.removeEventListener('pointerdown', outside);

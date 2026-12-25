@@ -37,8 +37,22 @@ export function tidy(items: readonly MenuItem[]): MenuItem[] {
   return out;
 }
 
+/** Room between a menu and the edge of the window. */
+const EDGE = 4;
+
+/** Where a menu goes. `from`: its button, its row, or the point of the click. Pure (unit tested). */
+export function placeMenu(how: 'under' | 'above' | 'beside' | 'at', from: { left: number; right: number; top: number; bottom: number }, menu: { width: number; height: number }, window: { width: number; height: number }): { left: number; top: number } {
+  const last = window.width - EDGE - menu.width;
+  const [left, other] = how === 'beside' ? [from.right - 2, from.left + 2 - menu.width] : how === 'above' ? [from.right + EDGE, last] : [from.left, from.right - menu.width];
+  const top = how === 'under' ? from.bottom + 3 : how === 'beside' ? from.top - 5 : how === 'above' ? from.bottom - menu.height : from.top;
+  return {
+    left: Math.max(EDGE, left <= last ? left : other >= EDGE ? other : last),
+    top: Math.max(EDGE, Math.min(top, window.height - EDGE - menu.height)),
+  };
+}
+
 /** The box of rows. `side`: the arrow keys that lead out of it, for the row of menus. */
-function MenuList({ label, items, done, close, side, at, first }: { label: string; items: readonly MenuItem[]; done: () => void; close: () => void; side?: (by: 1 | -1) => void; at?: { x: number; y: number }; first?: boolean }) {
+function MenuList({ label, items, done, close, side, at, how, first }: { label: string; items: readonly MenuItem[]; done: () => void; close: () => void; side?: (by: 1 | -1) => void; at?: { x: number; y: number }; how: 'under' | 'above' | 'beside' | 'at'; first?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(-1);
   const byKey = useRef(false);
@@ -50,10 +64,11 @@ function MenuList({ label, items, done, close, side, at, first }: { label: strin
     const el = root.current!;
     if (first) rows()[0]?.focus();
     else if (at) el.focus();
-    // never past an edge of the window
-    const box = el.getBoundingClientRect();
-    if (box.right > innerWidth - 4) el.classList.add('left');
-    if (box.bottom > innerHeight - 4) el.style.marginTop = `${Math.max(4 - box.top, innerHeight - 4 - box.bottom)}px`;
+    const place = placeMenu(how, at ? { left: at.x, right: at.x, top: at.y, bottom: at.y } : el.parentElement!.getBoundingClientRect(), el.getBoundingClientRect(), { width: innerWidth, height: innerHeight });
+    Object.assign(el.style, { left: `${place.left}px`, top: `${place.top}px` });
+    // a box around it can be what "fixed" counts from
+    const got = el.getBoundingClientRect();
+    if (got.left !== place.left || got.top !== place.top) Object.assign(el.style, { left: `${2 * place.left - got.left}px`, top: `${2 * place.top - got.top}px` });
     return () => clearTimeout(under.current);
   }, []);
 
@@ -81,7 +96,7 @@ function MenuList({ label, items, done, close, side, at, first }: { label: strin
   };
 
   return (
-    <div class={`menu-list${at ? ' menu-free' : ''}`} style={at ? { left: `${at.x}px`, top: `${at.y}px` } : undefined} role="menu" aria-label={label} tabIndex={-1} ref={root} onKeyDown={onKeyDown}>
+    <div class={`menu-list${at ? ' menu-free' : ''}`} role="menu" aria-label={label} tabIndex={-1} ref={root} onKeyDown={onKeyDown}>
       {shown.map((item, i) =>
         item === '-' ? (
           <div key={i} class="menu-rule" role="separator" />
@@ -89,7 +104,9 @@ function MenuList({ label, items, done, close, side, at, first }: { label: strin
           <div
             key={i}
             class="menu-row"
-            onPointerEnter={() => {
+            onPointerEnter={(e) => {
+              // one row is marked at a time, and the arrow keys go on from it
+              e.currentTarget.querySelector<HTMLElement>(':scope > .menu-item:not([aria-disabled])')?.focus({ preventScroll: true });
               clearTimeout(under.current);
               under.current = setTimeout(() => {
                 byKey.current = false;
@@ -109,6 +126,7 @@ function MenuList({ label, items, done, close, side, at, first }: { label: strin
             {open === i && item.items ? (
               <MenuList
                 label={item.text}
+                how="beside"
                 items={item.items()}
                 done={done}
                 first={byKey.current}
@@ -197,7 +215,11 @@ export function MenuBar({ menus, label }: { menus: readonly MenuInfo[]; label: s
     if (e.key === 'ArrowRight') side(1);
     else if (e.key === 'ArrowLeft') side(-1);
     else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && open < 0) setOpen(buttons().indexOf(document.activeElement as HTMLElement));
-    else return;
+    else if (e.key === 'Escape') (document.activeElement as HTMLElement).blur();
+    else if (/^[a-z]$/i.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const named = menus.findIndex((m) => m.label.toLowerCase().startsWith(e.key.toLowerCase()));
+      if (named >= 0) setOpen(named);
+    } else return;
     e.preventDefault();
     e.stopPropagation();
   };
@@ -219,7 +241,7 @@ export function MenuBar({ menus, label }: { menus: readonly MenuInfo[]; label: s
           >
             {menu.face ?? menu.label}
           </button>
-          {open === i ? <MenuList label={menu.label} items={menu.items()} done={() => close(i)} close={() => close(i)} side={side} first /> : null}
+          {open === i ? <MenuList label={menu.label} how="under" items={menu.items()} done={() => close(i)} close={() => close(i)} side={side} first /> : null}
         </div>
       ))}
     </div>
@@ -236,11 +258,11 @@ export function MenuButton({ menu, cls, up }: { menu: MenuInfo; cls: string; up?
     root.current?.querySelector('button')?.focus();
   };
   return (
-    <div class={`menu${up ? ' menu-up' : ''}`} ref={root}>
+    <div class="menu" ref={root}>
       <button class={cls} aria-label={menu.label} title={menu.label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         {menu.face}
       </button>
-      {open ? <MenuList label={menu.label} items={menu.items()} done={close} close={close} first /> : null}
+      {open ? <MenuList label={menu.label} how={up ? 'above' : 'under'} items={menu.items()} done={close} close={close} first /> : null}
     </div>
   );
 }
@@ -259,7 +281,7 @@ export function ContextMenu() {
   if (!root.current) before.current = document.activeElement;
   return (
     <div ref={root} key={`${at.x} ${at.y}`} onContextMenu={(e) => e.preventDefault()}>
-      <MenuList label="Actions" items={at.items} at={at} done={close} close={close} />
+      <MenuList label="Actions" how="at" items={at.items} at={at} done={close} close={close} />
     </div>
   );
 }

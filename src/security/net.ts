@@ -35,6 +35,17 @@ export class DownloadError extends Error {
   }
 }
 
+/** Lay may not go on asking. Nothing is tried again after this. `isWanted`: the person said no, or lay ends. */
+export class AskingStopped extends Error {
+  override name = 'AskingStopped';
+  constructor(
+    message: string,
+    readonly isWanted = true,
+  ) {
+    super(message);
+  }
+}
+
 const IDLE_MS = 30_000;
 const RETRY_MS = 1000;
 /** Node.js gives each address of a host a quarter of a second, too little for a server far away. */
@@ -88,6 +99,7 @@ async function once(url: string, { fetch, maxBytes, body, etag, idleMs = IDLE_MS
   const sent = body && { method: 'POST', body: 'json' in body ? JSON.stringify(body.json) : new URLSearchParams(body.form).toString() };
   try {
     const response = await fetch(url, { ...sent, headers, redirect: 'error', signal: abort.signal }).catch((err: unknown) => {
+      if (err instanceof AskingStopped) throw err;
       throw failed(err, 'could not be reached');
     });
     if (response.status === 304 && etag !== undefined) return 'unchanged';

@@ -310,7 +310,10 @@ export class SystemGraph {
       const hit = this.outermost(resolved(this.named(name, REPORTER_KINDS)));
       if (hit) return hit;
     }
-    return resolved([...this.nodes.values()].filter((n) => (attrString(n, 'packageName') ?? attrString(n, 'package')) === service));
+    const named = [...this.nodes.values()].filter((n) => (attrString(n, 'packageName') ?? attrString(n, 'package')) === service);
+    // an app before the container that is built from it
+    const apps = named.filter((n) => !HOST_KINDS.has(n.kind));
+    return resolved(apps.length ? apps : named);
   }
 
   /** The app named by attrs.app / source.service, preferring app nodes over same-named processes. */

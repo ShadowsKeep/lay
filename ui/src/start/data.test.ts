@@ -82,6 +82,49 @@ describe('a scan', () => {
   });
 });
 
+describe('the way to a folder that opens', () => {
+  const opens = async () => {
+    await all.D.begin();
+    answers.status = { ...idle, state: 'scanning', project: shop, log: ['discovering programs'] };
+    await all.D.look();
+  };
+
+  it('leads back from another page, which stays open', async () => {
+    await opens();
+    all.S.openPage({ kind: 'ai' });
+    all.S.showOpening();
+    expect([tabs(), all.S.activePage(all.S.store.state)]).toEqual([['ai'], undefined]);
+    all.S.closePage('ai');
+    expect(tabs()).toEqual(['welcome']);
+  });
+
+  it('shows another folder that is opened after one failed', async () => {
+    await opens();
+    answers.status = { ...idle, project: shop, error: 'Node.js was not found.' };
+    await all.D.look();
+    all.S.openPage({ kind: 'welcome' });
+    await all.D.look();
+    expect(tabs()).toEqual(['welcome']);
+    answers.status = { ...idle, state: 'scanning', project: { folder: 'C:\\work\\blog', config: null } };
+    await all.D.look();
+    expect([tabs(), all.S.store.state.opening?.phase]).toEqual([[], 'scanning']);
+  });
+
+  it('is taken once, also when it is clicked twice', async () => {
+    await Promise.all([all.D.openFolder(shop), all.D.openFolder(shop)]);
+    await all.D.openFolder(shop);
+    expect(asked.filter(([command]) => command === 'open')).toHaveLength(2);
+  });
+
+  it('leaves what lay said in the output when it is stopped', async () => {
+    await opens();
+    answers.status = { ...idle, log: ['discovering programs', 'building 2 programs'] };
+    await all.D.look();
+    expect(all.S.store.state.opening).toBeNull();
+    expect(all.D.start.get().log).toEqual(['discovering programs', 'building 2 programs']);
+  });
+});
+
 describe('what was asked for', () => {
   it('and refused is said in a notice, once', async () => {
     answers.kit_remove = new Error('kit "x" is not there');

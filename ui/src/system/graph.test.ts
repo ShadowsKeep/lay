@@ -3,6 +3,7 @@ import { IDS, bigModel, ev, link, model, twentyModel } from './fixture';
 import {
   ancestorsOf,
   attrLine,
+  attrLines,
   buildIndex,
   buildViewGraph,
   crossingLinks,
@@ -13,6 +14,7 @@ import {
   highlightFor,
   linkStyleOf,
   localNodeDetail,
+  matchesText,
   neighbours,
   nodeStyleOf,
   resolveSelection,
@@ -123,6 +125,23 @@ describe('buildViewGraph', () => {
     expect(v.matches).toEqual([IDS.F_INTAKE]);
     expect(v.nodes.find((n) => n.id === IDS.APP)!.match).toBe(true);
     expect(v.nodes.find((n) => n.id === IDS.PG)!.match).toBe(false);
+  });
+
+  it('finds what a part is called, not what stands in its file name, kind or details', () => {
+    const intake = IDX.byId.get(IDS.F_INTAKE)!;
+    expect(matchesText(intake, 'INTAKE')).toBe(true);
+    expect(matchesText(intake, 'function')).toBe(false);
+    expect(matchesText(intake, intake.file!)).toBe(false);
+    expect(matchesText(intake, '/acme/intake/shippo')).toBe(false);
+    expect(matchesText(intake, ' ')).toBe(false);
+  });
+
+  it('writes what a pack stored as data in words, one line for each', () => {
+    expect(attrLines('POST /x')).toEqual(['POST /x']);
+    expect(attrLines(['a', 'b'])).toEqual(['a, b']);
+    expect(attrLines(['{"line":7,"op":"create","fields":["a","b"]}', '{"line":9}'])).toEqual(['line: 7 · op: create · fields: a, b', 'line: 9']);
+    expect(attrLines('{not data')).toEqual(['{not data']);
+    expect(attrLines(undefined)).toEqual(['']);
   });
 
   it('"only issues" keeps issue / failed nodes and their ancestors', () => {

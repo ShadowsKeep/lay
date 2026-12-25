@@ -204,7 +204,7 @@ describe('diff against a git ref', () => {
     expect(text.out).toMatch(/src\/services\/format\.ts:\d+ {2}export function shout/);
 
     const bad = await run(['diff', 'no-such-ref-xyz', repo, '--out', path.join(tmp, 'diff out')]);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(2);
     expect(bad.err).toMatch(/^lay: .*no-such-ref-xyz/m);
 
     // serve --diff HEAD: the diff is served at /api/diff and announced by meta.hasDiff.

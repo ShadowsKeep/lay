@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { CheckBox } from '../system/MapShown';
 import { fmtNum } from '../util';
 
-export function CheckRow({ text, face, hint, count, checked, on }: { text: string; /** Before the text. */ face?: ComponentChildren; hint?: string; count?: number; checked: boolean; on: (checked: boolean) => void }) {
+export function CheckRow({ text, face, hint, count, off, checked, on }: { text: string; /** Before the text. */ face?: ComponentChildren; hint?: string; count?: number; /** What is counted is not in the list now. */ off?: boolean; checked: boolean; on: (checked: boolean) => void }) {
   return (
     <label class="row check-row" title={hint} style={{ paddingLeft: '4px' }}>
       <span class="tree-turn" />
@@ -13,7 +13,7 @@ export function CheckRow({ text, face, hint, count, checked, on }: { text: strin
       {count === undefined ? null : (
         <>
           <span class="grow" />
-          <span class="row-count">{fmtNum(count)}</span>
+          <span class={`row-count${off ? ' off' : ''}`}>{fmtNum(count)}</span>
         </>
       )}
     </label>

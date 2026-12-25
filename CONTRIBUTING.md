@@ -8,7 +8,10 @@ Needs Node 22.12 or newer.
 npm ci
 npm run build
 npm test
+npm run test:page   # every function of the pages, in the Chrome or Edge you have
 ```
+
+A new button, key or page gets a line in its list in [e2e/](e2e/README.md).
 
 The desktop app also needs Rust and the [Tauri system packages](https://v2.tauri.app/start/prerequisites/):
 
@@ -29,18 +32,24 @@ A version number on npm cannot be used again, so a release goes in this order:
    files. Move the changelog's Unreleased lines under the version, and open a pull
    request.
 2. Run the Desktop app workflow by hand on the release branch (it does not run on pull requests):
-   `gh workflow run desktop.yml --ref <branch>`. Wait for it and CI to pass on every system (see below about
-   macOS). Look for `no licence text` in the Desktop log: a tag build stops on it.
+   `gh workflow run desktop.yml --ref <branch>`. Wait for it and CI to pass on both
+   systems. Look for `no licence text` in the Desktop log: a tag build stops on it.
 3. Tag the last commit of the pull request, such as `v0.4.0`, and push the tag. The tag publishes
    `@shadowskeep/lay` to npm, and the Desktop app workflow builds the installers into a draft release with a
    `SHA256SUMS` file. Publish the draft by hand.
 4. Try the published package, then merge with a merge commit, so the tagged commit stays on `main`. Never
    merge first: the plugin and the guides on `main` would name a version that does not exist.
 
-macOS is left out of automatic runs for now, because GitHub often has no free machine for it. CI and the
-Desktop app skip it and pass without it, so a release made meanwhile has no Mac installer. A run by hand still
-includes macOS: while it is left out, a macOS job there that got no machine does not hold up a release. To
-bring it back, set the repository variable `RUN_MACOS` to `true` (`gh variable set RUN_MACOS --body true`).
+The Mac has a workflow of its own, [macos.yml](.github/workflows/macos.yml), because GitHub often has no free machine
+for it. It starts when a release is published, tests lay and the app, and adds the `.dmg` and its line in
+`SHA256SUMS` to that release only when all of it passed. A release never waits for it. Try it as often as needed:
+
+```sh
+gh workflow run macos.yml -f release=v0.7.0   # build that release, and add the installer to it
+gh workflow run macos.yml --ref <branch>      # only test and build a branch
+```
+
+A fix in the workflow itself counts for older releases too; a fix in the code comes with the next release.
 
 npm is published with trusted publishing, so there is no token. An owner of the package sets it up once:
 

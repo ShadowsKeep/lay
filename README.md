@@ -31,7 +31,7 @@ tells you where the code does not do what the system needs.
 - **Changes**: what broke since a git ref, on your computer or in CI.
 - **Expected connections**: write them in `lay.ts`; lay checks them like an end-to-end test.
 - **[Security check](#known-vulnerabilities)**: installed npm and PHP packages with known vulnerabilities, malware first,
-  and the version that fixes each one, if there is one.
+  and the version that fixes each one, if there is one. It marks what is new, and what you have dealt with can be snoozed.
 - **Live traffic**: what actually fired, how often and how slow. Shapes only, never content.
 
 **Fits your work**
@@ -112,9 +112,9 @@ click has the rest.
 
 Open a folder, or drop one on the window, and see the map without a terminal. Installers for Windows and Linux are on
 [Releases](https://github.com/ShadowsKeep/lay/releases); they are not code-signed, so your system warns you
-the first time. There is no macOS installer yet: [build it yourself](CONTRIBUTING.md). The app needs Node 22.12 or
-newer installed; if it does not find it, set `LAY_NODE` to the full path of `node`. More in
-[the guide](https://github.com/ShadowsKeep/lay/wiki/Desktop-app).
+the first time. The macOS one is built apart and added to a release when it is ready; until then you can
+[build it yourself](CONTRIBUTING.md). The app needs Node 22.12 or newer installed; if it does not find it, set
+`LAY_NODE` to the full path of `node`. More in [the guide](https://github.com/ShadowsKeep/lay/wiki/Desktop-app).
 
 Each release has a `SHA256SUMS` file to check a download against. The licences of what is inside the app
 are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.
@@ -126,18 +126,25 @@ uses it, and connects Claude Code in one click. It is not on a marketplace yet; 
 
 ## Known vulnerabilities
 
+Open **Security** in the bar of icons (key `4`), or ask in a terminal:
+
 ```sh
 lay security path/to/your/project
 ```
 
+![Security: the packages with known problems, the worst first](docs/images/security.jpg)
+
 lay reads your lockfiles (npm, pnpm, yarn, bun, Composer) and looks the installed versions up at
 [OSV](https://osv.dev) and [Packagist](https://packagist.org). [CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
 says which vulnerabilities are being exploited. The first time, lay says which names go to whom and asks you.
-Nothing is sent before you answer yes. Packages that your settings or lockfile show to be private are not sent. A private package on the public npm registry
+Nothing is sent before you answer yes. With your yes, an open page asks again once a day; that can be switched off. Packages that your settings or lockfile show to be private are not sent. A private package on the public npm registry
 looks like any other: list it under `neverSend`.
 
 You get malware first, then what is known to be exploited, then the rest by severity, each with the lowest
-checked version that fixes it. What could not be checked is listed too.
+checked version that fixes it. What could not be checked is listed too. A problem that was not there at the last check is
+marked NEW for a week, and one that is gone is listed for a month, with the reason. On the page you can snooze a package
+until a day you choose: it comes back earlier when something new is known about it. A snooze counts on your computer only, so
+CI still reports the finding.
 
 In CI, `lay security --online on --fail-on high` agrees without the question. It exits 1 on a finding, and 2 when
 something was not checked. Behind a proxy, set `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` (Node 22.21 or newer).

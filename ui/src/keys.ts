@@ -69,6 +69,12 @@ const isCommand = (p: Press): boolean => p.ctrlKey || p.altKey || /^F\d+$/.test(
 /** The keys of a command that work here. */
 export const keysHere = (b: Bound, inEditor: boolean): readonly string[] => (b.keys ?? []).filter((k) => !inEditor || !pressesOf(k).some(isCommand));
 
+/** A browser keeps these for its own tabs and windows: they never get to the page. */
+const isBrowsers = (p: Press): boolean => p.ctrlKey && ['w', 't', 'n', 'F4', 'PageUp', 'PageDown'].includes(p.key);
+
+/** Those that are named in menus, tips and lists. */
+export const keysShown = (b: Bound, at: { inEditor: boolean; inApp: boolean }): readonly string[] => keysHere(b, at.inEditor).filter((k) => at.inApp || !pressesOf(k).some(isBrowsers));
+
 /** Undefined: the key is not lay's. */
 export function keyResult(list: readonly Bound[], e: Press, at: KeyContext): KeyResult | undefined {
   if (MODIFIERS.has(e.key)) return undefined;

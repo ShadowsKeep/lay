@@ -7,14 +7,17 @@ this page does not claim that it meets WCAG or any other standard. It lists what
 ## What works
 
 - **Keyboard:** the keys of VS Code, listed under Ctrl+K Ctrl+S. Ctrl+Shift+P or F1 opens a list of everything the page
-  can do, so nothing needs the mouse but moving around in a map. `/` or Ctrl+P opens search, `1`, `2`, `3` and `5` open
-  System, Code, Problems and Changes, `Esc` closes or clears, `[` and `]` go back and forward. Inside VS Code the keys
+  can do, so nothing needs the mouse but moving around in a map. `/` or Ctrl+P opens search, `1` to `5` open
+  System, Code, Problems, Security and Changes, `Esc` closes or clears, `[` and `]` go back and forward. Inside VS Code the keys
   with Ctrl are VS Code's own; the menu does the same. The arrow keys move in menus, tabs, trees and lists; Delete closes
   a tab. The edges that change a size also take the arrow keys.
 - **The map is not the only way to read the facts.** The parts of the system are a tree beside it, and the panel lists
   every link of the one that is picked. All code, Problems, Changes, Calls and Import cycles show the same
   things as rows and text. The arrow keys go from row to row, and Ctrl+F goes to the filter. Lines of code carry their
   file and line.
+- **Security:** the rating of a package is a word (critical, high, moderate, low, not rated), its colour only repeats it.
+  The arrow keys go from package to package in the side bar and on the page, and Enter opens one. While a check runs, a
+  status message says so.
 - **Function and route pages:** the diagram's facts are also under "Show as a list", as text with buttons and
   code lines.
 - **Names and roles:** menus, tabs, toolbars, buttons and status messages carry ARIA roles, and most controls have an

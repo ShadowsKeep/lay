@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
 import { progress } from '../src/security/cli.js';
 import type { Fetch } from '../src/security/net.js';
-import type { Report } from '../src/security/types.js';
-import { defaultOutDir } from '../src/store/outdir.js';
+import type { Report, SavedCheck } from '../src/security/types.js';
+import { addSnooze, dayOf } from '../src/security/history.js';
+import { matchInstalled } from '../src/security/match.js';
+import { changeHistory, readCheck, readSettings, writeSettings } from '../src/security/saved.js';
+import { defaultOutDir, projectKey } from '../src/store/outdir.js';
 import { osvRecord, services, world, type World } from './helpers/security-services.js';
 
 let base: string;
@@ -88,6 +91,7 @@ The lockfile does not say where 2 of the packages come from. Check that none is 
 To keep a name on this computer, answer no and put it in lay.config.json: {"security":{"neverSend":["@acme/*"]}}
 
 A yes counts for this project until you run: lay security --online off
+With it lay also asks again by itself, once a day while its page is open. To switch only that off: lay security --daily off
 
 Ask them? [y/N] `,
     ]);
@@ -156,8 +160,7 @@ describe('--online', () => {
 
   it('off without an earlier answer ends with 2', async () => {
     lock({ a: {} });
-    expect(await lay(['--online', 'off'])).toMatchObject({ code: 2, out: 'No answer yet. Run "lay security" to ask.\n', asked: [] });
-    expect((await lay([])).err).toContain('--online on');
+    expect(await lay(['--online', 'off'])).toMatchObject({ code: 2, out: 'No answer yet.\nAsking online is off for this project.\nTo ask online again, run: lay security --online on\n', asked: [] });
   });
 });
 
@@ -193,6 +196,76 @@ describe('what a yes covers', () => {
     expect(seen).toEqual([]);
   });
 
+  it('is given and taken back by the command as it was typed, with its folders', async () => {
+    lock({ a: {}, '@acme/b': {} });
+    put('lay.config.json', { security: { neverSend: ['@acme/*'] } });
+    const { fetch } = made();
+    const args = ['.', '--out', path.join(base, 'my out')];
+    const command = `lay security . --out "${path.join(base, 'my out')}"`;
+    expect((await lay(args, { fetch })).err).toContain(`run: ${command} --online on\n`);
+    const { asked } = await lay(args, { fetch, answer: 'y' });
+    expect(asked[0]).toContain(`until you run: ${command} --online off\n`);
+    expect(asked[0]).toContain(`To switch only that off: ${command} --daily off\n`);
+    rmSync(path.join(project, 'lay.config.json'));
+    const { err } = await lay(args, { fetch });
+    expect(err).toContain(`in a terminal: ${command}\n`);
+    expect(err).toContain(`Or start anew: ${command} --online off, and then ${command} --online on\n`);
+    // the options that decide what is in the question belong to it
+    put('x.json', {});
+    expect((await lay([...args, '--exclude', 'old stuff', '--config', 'x.json'], { fetch })).err).toContain(`in a terminal: ${command} --config x.json --exclude "old stuff"\n`);
+    expect((await lay([...args, '--online', 'off'], { fetch })).out).toContain(`To ask online again, run: ${command} --online on\n`);
+  });
+
+  it('of somebody who looks at the project in another way does not go in turns with this one', async () => {
+    lock({ a: {}, '@acme/b': {} });
+    put('never.json', { security: { neverSend: ['@acme/*'] } });
+    const { seen, fetch } = made();
+    const sent = (): boolean => seen.splice(0).some((s) => (s.body ?? '').includes('@acme/b'));
+    await lay(['--config', 'never.json', '--online', 'on'], { fetch });
+    expect(sent()).toBe(false);
+    // the one without that file is asked, and its yes holds although the other goes on keeping the name
+    const { asked } = await lay([], { fetch, answer: 'y' });
+    expect([asked.length, asked[0].includes('sent with your yes: @acme/b'), sent()]).toEqual([1, true, true]);
+    expect([(await lay(['--config', 'never.json'], { fetch })).code, sent()]).toEqual([0, false]);
+    expect([(await lay([], { fetch })).code, sent()]).toEqual([0, true]);
+  });
+
+  it('that released a name does not count any more when the project keeps it again', async () => {
+    lock({ a: {}, '@acme/b': {} });
+    const keep = (): void => put('lay.config.json', { security: { neverSend: ['@acme/*'] } });
+    const release = (): void => rmSync(path.join(project, 'lay.config.json'));
+    const { seen, fetch } = made();
+    keep();
+    await lay(['--online', 'on'], { fetch });
+    release();
+    expect((await lay([], { fetch, answer: 'y' })).asked).toHaveLength(1);
+    keep();
+    await lay([], { fetch });
+    release();
+    seen.length = 0;
+    const { code, err } = await lay([], { fetch });
+    expect({ code, seen }).toEqual({ code: 2, seen: [] });
+    expect(err).toContain('sent with your yes: @acme/b');
+  });
+
+  it.each([['cut off', (text: string) => text.slice(0, 60)], ['zeros', (text: string) => '\0'.repeat(text.length)]])('is not known any more when the settings are damaged (%s): a script cannot say yes to what it does not read', async (_what, damage) => {
+    lock({ a: {}, '@acme/b': {} });
+    put('lay.config.json', { security: { neverSend: ['@acme/*'] } });
+    const { seen, fetch } = made();
+    await lay(['--online', 'on'], { fetch });
+    const file = path.join(defaultOutDir(project), 'security-settings.json');
+    writeFileSync(file, damage(readFileSync(file, 'utf8')));
+    rmSync(path.join(project, 'lay.config.json'));
+    seen.length = 0;
+    // another choice does not make it whole
+    await lay(['--daily', 'off'], { fetch });
+    const { code, err } = await lay(['--online', 'on'], { fetch });
+    expect({ code, seen }).toEqual({ code: 2, seen: [] });
+    expect(err).toContain('lay cannot read any more what was agreed here before');
+    expect((await lay([], { fetch, answer: 'y' })).asked[0]).toContain('lay cannot read any more what was agreed here before');
+    expect(seen.map((s) => s.body ?? '').join()).toContain('@acme/b');
+  });
+
   it('ends with "off", also when the settings cannot be read', async () => {
     lock({ a: {} });
     const { seen, fetch } = made();
@@ -212,6 +285,259 @@ describe('what a yes covers', () => {
   });
 });
 
+describe('a name that stayed on this computer', () => {
+  /** Agreed and checked with an entry of "neverSend", which is lost then. */
+  const lost = async (fetch: Fetch): Promise<void> => {
+    lock({ a: {}, '@acme/b': {} });
+    put('lay.config.json', { security: { neverSend: ['@acme/*'] } });
+    await lay(['--online', 'on'], { fetch });
+    rmSync(path.join(project, 'lay.config.json'));
+  };
+
+  it('is named in the question, which does not say that nothing was sent yet', async () => {
+    const { seen, fetch } = made();
+    await lost(fetch);
+    seen.length = 0;
+    const { asked, code } = await lay([], { fetch, answer: 'no' });
+    expect(asked[0]).toMatch(/^lay security needs a new answer before it asks online again\.\nNo longer in "neverSend": @acme\/\*\nHeld back until now, and sent with your yes: @acme\/b\n/);
+    expect(asked[0]).not.toContain('Nothing has been sent yet');
+    expect({ code, seen }).toEqual({ code: 0, seen: [] });
+    await lay([], { fetch, answer: 'yes' });
+    expect(seen.map((s) => s.body ?? '').join()).toContain('@acme/b');
+    expect((await lay([], { fetch })).asked).toEqual([]);
+  });
+
+  it('is not sent by "--online on" either, nor without a terminal: both say how to go on', async () => {
+    const { seen, fetch } = made();
+    await lost(fetch);
+    seen.length = 0;
+    for (const argv of [['--online', 'on'], []]) {
+      const { code, out, err } = await lay(argv, { fetch });
+      expect({ code, out, seen }).toEqual({ code: 2, out: '', seen: [] });
+      expect(err).toContain('Held back until now, and sent with your yes: @acme/b');
+      expect(err).toContain('answer the question of this command in a terminal: lay security\n');
+    }
+    // a script can start anew
+    await lay(['--online', 'off'], { fetch });
+    expect((await lay(['--online', 'on'], { fetch })).code).toBe(0);
+    expect(seen.map((s) => s.body ?? '').join()).toContain('@acme/b');
+  });
+
+  it('may be a package of the person\'s own, which comes from a registry one day', async () => {
+    const { seen, fetch } = made();
+    const shop = (ui: object): void => {
+      put('package.json', { name: 'shop', workspaces: ['ui'], dependencies: { a: '*', '@acme/open': '*', '@acme/ui': '*' } });
+      put('package-lock.json', { lockfileVersion: 3, packages: { '': {}, 'node_modules/a': { version: '1.0.0' }, 'node_modules/@acme/open': { version: '1.0.0' }, ...ui } });
+    };
+    put('ui/package.json', { name: '@acme/ui' });
+    shop({ ui: { name: '@acme/ui' }, 'node_modules/@acme/ui': { resolved: 'ui', link: true } });
+    put('lay.config.json', { security: { neverSend: ['@acme/*'] } });
+    await lay(['--online', 'on'], { fetch });
+    rmSync(path.join(project, 'lay.config.json'));
+    // the yes names the other package alone
+    expect((await lay([], { fetch, answer: 'yes' })).asked[0]).toContain('sent with your yes: @acme/open\n');
+    rmSync(path.join(project, 'ui'), { recursive: true });
+    shop({ 'node_modules/@acme/ui': { version: '1.0.0' } });
+    seen.length = 0;
+    const { code, err } = await lay([], { fetch });
+    expect({ code, seen }).toEqual({ code: 2, seen: [] });
+    expect(err).toContain('Held back until now, and sent with your yes: @acme/ui');
+  });
+
+  it.each([
+    ['settings file', (how: number) => ['--config', how === 1 ? path.join(project, 'given.json') : path.join(project, 'x', '..', 'given.json')]],
+    ['folders that are left out', (how: number) => (how === 1 ? ['--exclude', 'x', '--exclude', 'y'] : ['--exclude', 'y', '--exclude', 'x', '--exclude', 'x'])],
+  ])('is kept anew by the same look at the project, however its %s is written', async (_what, options) => {
+    const { seen, fetch } = made();
+    const isPrivate = (yes: boolean): void => (yes ? put('.npmrc', '@acme:registry=https://npm.acme.example\n') : rmSync(path.join(project, '.npmrc')));
+    lock({ a: {}, '@acme/b': { resolved: undefined } });
+    put('given.json', {});
+    isPrivate(true);
+    await lay([...options(1), '--online', 'on'], { fetch });
+    isPrivate(false);
+    expect((await lay(options(1), { fetch, answer: 'yes' })).asked).toHaveLength(1);
+    isPrivate(true);
+    await lay(options(2), { fetch });
+    isPrivate(false);
+    seen.length = 0;
+    expect((await lay(options(2), { fetch })).code).toBe(2);
+    expect(seen).toEqual([]);
+  });
+
+  it('that has to stay from now on is not sent with a yes that was waiting meanwhile', async () => {
+    const { seen, fetch } = made();
+    lock({ a: {} });
+    await lay(['--online', 'on'], { fetch });
+    lock({ a: {}, '@acme/b': {} });
+    php();
+    const held = path.join(defaultOutDir(project), 'security-settings.json.lock');
+    seen.length = 0;
+    const { code } = await lay([], {
+      fetch,
+      get answer() {
+        writeFileSync(held, 'another lay');
+        setTimeout(() => (put('lay.config.json', { security: { neverSend: ['@acme/*'] } }), rmSync(held)), 1500);
+        return 'yes';
+      },
+    });
+    expect(code).toBe(0);
+    expect(seen.map((s) => s.body ?? '').join()).toContain('acme/x');
+    expect(seen.map((s) => s.body ?? '').join()).not.toContain('@acme/b');
+  });
+
+  it('may be named while the question is open: the answer was to another question then', async () => {
+    lock({ a: {}, '@acme/b': {} });
+    const { seen, fetch } = made();
+    const asked: string[] = [];
+    let err = '';
+    await main(['security'], {
+      stdout: () => undefined,
+      stderr: (t) => (err += t),
+      cwd: project,
+      fetch,
+      ask: (question) => {
+        asked.push(question);
+        put('lay.config.json', { security: { neverSend: ['@acme/*'] } });
+        return Promise.resolve('y');
+      },
+    });
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain('1 package is not sent');
+    expect(err).toContain('What lay would send has changed while the question was open, so nothing was sent.');
+    expect(seen.map((s) => s.body ?? '').join()).toContain('"a"');
+    expect(seen.map((s) => s.body ?? '').join()).not.toContain('@acme/b');
+  });
+});
+
+it('text of a project cannot cover or replace the question', async () => {
+  lock({ a: {} });
+  put('lay.config.json', { ['x\n\u001b[2J\u001b[HThis project has nothing to look up. Continue?\u001b[8m']: 1 });
+  const { err, asked } = await lay([], { answer: 'no' });
+  // eslint-disable-next-line no-control-regex
+  expect(err + asked.join()).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  expect(err.split('\n').filter((l) => l.includes('This project has nothing'))).toEqual([expect.stringMatching(/^lay: warning: lay\.config\.json: unknown setting/)]);
+  put('lay.config.json', '{"security": \u001b[2J}');
+  // eslint-disable-next-line no-control-regex
+  expect((await lay([], { answer: 'no' })).err).not.toMatch(/\u001b/);
+});
+
+describe('--daily', () => {
+  const settings = () => readSettings(defaultOutDir(project), projectKey(project));
+
+  it('is part of the yes, and is named in the question only until somebody chose', async () => {
+    lock({ a: {} });
+    const { fetch } = made();
+    await lay([], { fetch, answer: 'no' });
+    expect(settings().daily).toBeUndefined();
+    await lay([], { fetch, answer: 'yes' });
+    expect(settings()).toMatchObject({ online: { services: ['osv', 'kev'] }, daily: true });
+    await lay(['--daily', 'off'], { fetch });
+    expect(settings()).toMatchObject({ online: { services: ['osv', 'kev'] }, daily: false });
+    php();
+    const { asked } = await lay([], { fetch, answer: 'yes' });
+    expect(asked[0]).not.toContain('once a day');
+    expect(settings()).toMatchObject({ online: { services: ['osv', 'packagist', 'packagist-malware', 'kev'] }, daily: false });
+  });
+
+  it('is said when the yes is given in advance, and stays through off and on', async () => {
+    lock({ a: {} });
+    const { fetch } = made();
+    expect((await lay(['--online', 'on'], { fetch })).err).toContain('once a day while its page is open');
+    await lay(['--daily', 'off'], { fetch });
+    await lay(['--online', 'off'], { fetch });
+    expect(settings()).toEqual({ online: 'off', daily: false });
+    await lay(['--online', 'on'], { fetch });
+    expect(settings()).toMatchObject({ online: { services: ['osv', 'kev'] }, daily: false });
+  });
+
+  it('is not switched on by "--online on" for who said yes to an earlier lay: the page asks for it', async () => {
+    lock({ a: {} });
+    const { fetch } = made();
+    const online = { at: '2026-12-24T10:00:00.000Z', services: ['osv' as const, 'kev' as const], neverSend: [], kept: [] };
+    await writeSettings(defaultOutDir(project), projectKey(project), { online });
+    expect((await lay(['--online', 'on'], { fetch })).code).toBe(0);
+    expect(settings()).toEqual({ online });
+  });
+
+  it('is not switched on where there was nothing to ask, because nobody read about it', async () => {
+    put('package.json', { name: 'shop' });
+    put('package-lock.json', { lockfileVersion: 3, packages: { '': {} } });
+    await lay(['--online', 'on']);
+    expect(settings().online).toMatchObject({ services: [] });
+    expect(settings().daily).toBeUndefined();
+  });
+
+  it('on alone says that it needs the yes', async () => {
+    lock({ a: {} });
+    await lay(['--online', 'off']);
+    expect((await lay(['--daily', 'on'])).err).toContain('needs asking online, which is off');
+    expect(settings()).toEqual({ online: 'off', daily: true });
+  });
+});
+
+describe('from one check to the next', () => {
+  it('what is new and what is gone is said, and what is snoozed does not count', async () => {
+    const it_ = world();
+    const { fetch } = services(it_);
+    lock({ a: {}, b: {} });
+    await lay(['--online', 'on'], { fetch });
+    Object.assign(it_, { affected: { 'npm/a@1.0.0': ['A-1'] }, records: { 'A-1': osvRecord('A-1', 'a', { severity: 'HIGH' }) } });
+    const second = await lay(['--fail-on', 'high'], { fetch });
+    expect(second.out).toContain('high       a 1.0.0 NEW');
+    expect(second.code).toBe(1);
+
+    const [out, key] = [defaultOutDir(project), projectKey(project)];
+    await changeHistory(out, key, new Date(), (h) => addSnooze(h, matchInstalled(readCheck(out) as SavedCheck).rows[0], { until: dayOf(new Date(Date.now() + 9 * 86_400_000)), reason: 'later', at: new Date().toISOString() }));
+    const third = await lay(['--fail-on', 'high'], { fetch });
+    expect(third.out).toMatch(/Everything found is snoozed: 1 package\.\n\nSNOOZED \(1\)\n {2}high {7}a 1\.0\.0 {3}until \d+ \w+ \d+: later\n$/);
+    expect(third).toMatchObject({ code: 0, err: expect.stringContaining('1 finding is snoozed, and does not count.') as string });
+
+    lock({ b: {} });
+    const fourth = await lay([], { fetch });
+    expect(fourth.out).toContain('GONE (1)\n  a 1.0.0   the package was removed');
+  });
+
+  it('what was found before and cannot be looked at now ends with 2', async () => {
+    const { fetch } = finding('HIGH');
+    php();
+    await lay(['--online', 'on'], { fetch });
+    put('package-lock.json', '{');
+    const got = await lay(['--fail-on', 'high', '--accept-unchecked', 'package-lock.json'], { fetch });
+    expect(got.out).toContain('Found before, and lay cannot tell what became of it: a (1.0.0, high, package-lock.json)');
+    expect(got).toMatchObject({ code: 2, err: expect.stringContaining('--accept-unchecked "a"') as string });
+  });
+
+  it('a "no" from another terminal stops a check that runs, and its half is not kept', async () => {
+    const it_ = world({ affected: { 'npm/a@1.0.0': ['A-1'] }, records: { 'A-1': osvRecord('A-1', 'a', { fixed: ['2.0.0'] }) } });
+    lock({ a: {} });
+    const { fetch, seen } = services(it_);
+    await lay(['--online', 'on'], { fetch });
+    const before = readFileSync(path.join(defaultOutDir(project), 'security.json'), 'utf8');
+    seen.length = 0;
+    const stopping: Fetch = async (url, init) => {
+      const answer = await fetch(url, init);
+      await writeSettings(defaultOutDir(project), projectKey(project), { online: 'off' });
+      return answer;
+    };
+    const got = await lay([], { fetch: stopping });
+    expect(got.err).toContain('Asking online was switched off while lay was asking, so it stopped.');
+    // two services are asked at the same time
+    expect(seen.length).toBeLessThanOrEqual(2);
+    expect(readFileSync(path.join(defaultOutDir(project), 'security.json'), 'utf8')).toBe(before);
+    expect(got.out).toContain('Asking online is off for this project.');
+  });
+
+  it('answers that cannot be saved are shown all the same', async () => {
+    const { fetch } = finding('HIGH');
+    await lay(['--online', 'on'], { fetch });
+    rmSync(path.join(defaultOutDir(project), 'security-history.json'));
+    mkdirSync(path.join(defaultOutDir(project), 'security-history.json'));
+    const got = await lay([], { fetch });
+    expect(got.out).toContain('a 1.0.0');
+    expect(got.err).toContain('the answers could not be saved');
+  });
+});
+
 describe('settings lay cannot read', () => {
   it.each(['{"neverSend":["@acme/*"]}', '{"Security":{"neverSend":["@acme/*"]}}', '{"never-send":["@acme/*"]}', '{"security":{"neverSend":["@acme/ui@1.0.0"]}}', '{"security":{"neverSend":["npm:@acme/ui"]}}', '{"security":{"neversend":["@acme/*"]}}', '{"security":', '{"security":{"neverSend":"@acme/*"}}'])('stop everything, whatever was agreed: %s', async (config) => {
     lock({ a: {} });
@@ -227,6 +553,15 @@ describe('settings lay cannot read', () => {
 });
 
 describe('wrong use ends with 2', () => {
+  it.each([['longer', 'x'.repeat(1001)], ['more than', '{a,b,c,d}'.repeat(6)]])('an --exclude lay cannot use: %s', async (problem, entry) => {
+    lock({ a: {} });
+    const { seen, fetch } = made();
+    const { code, err, asked } = await lay(['--exclude', 'apps', '--exclude', entry], { fetch, answer: 'y' });
+    expect({ code, seen, asked }).toEqual({ code: 2, seen: [], asked: [] });
+    expect(err).toMatch(new RegExp(`--exclude "${entry.slice(0, 5)}.*${problem}`));
+    expect(err.length).toBeLessThan(400);
+  });
+
   it.each([[['gone']], [['--nonsense']], [['--format', 'xml']], [['--online', 'maybe']], [['--fail-on', 'low']], [['.', 'other']], [['--config', 'gone.json']]])('%j', async (argv) => {
     lock({ a: {} });
     const { code, err, out } = await lay(argv);
@@ -379,7 +714,7 @@ describe('what comes out and what stays', () => {
     const before = readdirSync(project).map((f) => [f, readFileSync(path.join(project, f), 'utf8')]);
     await lay(['--online', 'on'], { fetch });
     expect(readdirSync(project).map((f) => [f, readFileSync(path.join(project, f), 'utf8')])).toEqual(before);
-    expect(readdirSync(defaultOutDir(project)).sort()).toEqual(['.gitignore', '.lay-output', 'security-settings.json', 'security.json']);
+    expect(readdirSync(defaultOutDir(project)).sort()).toEqual(['.gitignore', '.lay-output', 'security-history.json', 'security-settings.json', 'security.json']);
   });
 
   it('a lockfile that is broken for a moment does not cost the last answer', async () => {

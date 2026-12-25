@@ -181,16 +181,6 @@ export function dominantKind(kinds: Partial<Record<RelationKind, number>>): Rela
   return best;
 }
 
-/** "imports 3 · calls 5" in RELATION_KINDS order. */
-export function kindsSummary(kinds: Partial<Record<RelationKind, number>>): string {
-  const parts: string[] = [];
-  for (const k of RELATION_KINDS) {
-    const n = kinds[k];
-    if (n) parts.push(`${k} ${n}`);
-  }
-  return parts.join(' · ');
-}
-
 /**
  * Parse a relation id `${kind}|${from}|${to}`. Entity ids may in theory contain '|';
  * when `known` ids are given, prefer the split whose both ends are known.
@@ -230,6 +220,12 @@ export function truncate(s: string, max: number): string {
   return `${s.slice(0, max - 1)}…`;
 }
 
+/** What is said when a request got no answer at all. The browser's own words ("Failed to fetch") say nothing to a person. */
+export const NO_ANSWER = 'lay does not answer. It may have been closed';
+
+/** With a full stop at the end, for what comes after it. */
+export const sentence = (s: string): string => (/[.!?]$/.test(s) ? s : `${s}.`);
+
 export function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === 'string') return e;
@@ -239,3 +235,8 @@ export function errorMessage(e: unknown): string {
     return String(e);
   }
 }
+
+/** "1 part", "2 parts". */
+export const many = (n: number, one: string, more = `${one}s`): string => `${fmtNum(n)} ${n === 1 ? one : more}`;
+
+export const PACK_GUIDE = 'https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md';

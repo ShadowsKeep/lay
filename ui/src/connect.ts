@@ -34,3 +34,22 @@ export const CONNECT: readonly ConnectWay[] = [
     ],
   },
 ];
+
+/** The lay that runs this page. */
+export interface OwnLay {
+  node: string;
+  cli: string;
+}
+
+const quoted = (path: string): string => (/^[A-Za-z]:\\|^\\\\/.test(path) ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`);
+
+/** In the app the lines name the lay that is in it, and can be used as they are. An app that runs from a place that does not last has the texts of the guide. */
+export function connectWays(own: OwnLay | undefined): readonly ConnectWay[] {
+  if (!own || /\/\.mount_|\/AppTranslocation\//.test(own.node)) return CONNECT;
+  const [plugin, byHand, others] = CONNECT;
+  return [
+    plugin,
+    { ...byHand, about: 'Without the plugin: run this once in a terminal.', copy: [`claude mcp add --transport stdio --scope user lay "--" ${quoted(own.node)} ${quoted(own.cli)} mcp`] },
+    { ...others, copy: [JSON.stringify({ mcpServers: { lay: { type: 'stdio', command: own.node, args: [own.cli, 'mcp'] } } }, null, 2)] },
+  ];
+}

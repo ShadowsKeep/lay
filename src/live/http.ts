@@ -8,8 +8,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import type { SystemModel } from '../system/types.js';
+import type { Subject } from './attribute.js';
 import { literalSegments, SystemGraph } from './graph.js';
-import { matchOverlay } from './match.js';
+import { matchOverlay, whereOnMap } from './match.js';
 import { isRecord, parseEnvelope } from './normalize.js';
 import { ingestEnvelope } from './sources/ingest.js';
 import { resolveWindow } from './store.js';
@@ -30,7 +31,7 @@ import {
 
 const PREFIX = '/api/live/';
 const POST_ROUTES: ReadonlySet<string> = new Set([INGEST_PATH, '/v1/traces', '/v1/metrics', '/v1/logs']);
-const GET_ROUTES: ReadonlySet<string> = new Set(['overlay', 'recent', 'test', 'sources', 'stream'].map((r) => `${PREFIX}${r}`));
+const GET_ROUTES: ReadonlySet<string> = new Set(['overlay', 'recent', 'where', 'test', 'sources', 'stream'].map((r) => `${PREFIX}${r}`));
 const JSON_TYPE = 'application/json';
 const PROTOBUF_TYPE = 'application/x-protobuf';
 const STREAM_INTERVAL_MS = 1000;
@@ -58,6 +59,31 @@ class HttpError extends Error {
 export function isLoopbackName(name: string): boolean {
   const host = name.replace(/^\[|\]$/g, '').toLowerCase();
   return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/** A call as the page has it from "recent". */
+function subjectOf(text: string | null): Subject {
+  let o: unknown;
+  try {
+    o = JSON.parse(text ?? '');
+  } catch {
+    o = undefined;
+  }
+  const source = isRecord(o) && isRecord(o.source) ? o.source : {};
+  if (!isRecord(o) || typeof o.kind !== 'string' || typeof source.service !== 'string') throw new HttpError(400, 'invalid call (an observation as JSON)');
+  const word = (key: 'method' | 'scheme' | 'host' | 'route' | 'path') => (typeof (o as Record<string, unknown>)[key] === 'string' ? { [key]: (o as Record<string, string>)[key] } : {});
+  const attrs = isRecord(o.attrs) ? Object.fromEntries(Object.entries(o.attrs).filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) : undefined;
+  return {
+    service: source.service,
+    kind: o.kind,
+    ...word('method'),
+    ...word('scheme'),
+    ...word('host'),
+    ...word('route'),
+    ...word('path'),
+    ...(typeof o.port === 'number' ? { port: o.port } : {}),
+    ...(attrs ? { attrs: attrs as Subject['attrs'] } : {}),
+  };
 }
 
 /** The name part of a Host header. */
@@ -375,6 +401,10 @@ export const createLiveHandler: CreateLiveHandler<IncomingMessage, ServerRespons
     if (route === 'sources') return sendJson(res, 200, await sourcesResponse(req));
     const model = await requireSystem();
     const at = now().toISOString();
+    if (route === 'where') {
+      const call = subjectOf(url.searchParams.get('call'));
+      return sendJson(res, 200, whereOnMap({ system: model, snapshot: store.snapshot(resolveWindow('24h', at)), config }, call));
+    }
     if (route === 'overlay') {
       const window = windowOf(url);
       return sendJson(res, 200, matchOverlay({ system: model, snapshot: store.snapshot(window), config, now: at }));

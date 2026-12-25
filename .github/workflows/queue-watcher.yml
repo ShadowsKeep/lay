@@ -5,7 +5,7 @@ name: Queue watcher
 # It works from main only (that is how workflow_run behaves), and it checks out no code.
 on:
   workflow_run:
-    workflows: [CI, Desktop app]
+    workflows: [CI, Desktop app, macOS]
     types: [completed]
 
 permissions:

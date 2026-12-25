@@ -76,7 +76,7 @@ describe('merge', () => {
       ['p:service:c', undefined],
     ]);
     expect(s.links).toEqual([]);
-    expect(logs.join('\n')).toMatch(/dropped 1 link/);
+    expect(logs.join('\n')).toMatch(/left out 1 link with a missing end/);
     expect(logs.join('\n')).toMatch(/parent cycle/);
     expect(logs.join('\n')).toMatch(/dropped link without evidence/);
   });

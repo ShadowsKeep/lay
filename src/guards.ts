@@ -38,6 +38,16 @@ export function memoryCeilingMb(input: MemoryInput): number {
   return Math.max(LEAST_DEFAULT_MB, Math.floor((0.5 * mem) / MB));
 }
 
+/** What is wrong with LAY_MAX_MEMORY_MB, as a line for the person who set it. Undefined when it is used as it is. */
+export function memorySettingProblem(env: NodeJS.ProcessEnv): string | undefined {
+  const asked = env.LAY_MAX_MEMORY_MB?.trim();
+  if (!asked) return undefined;
+  const mb = Number(asked);
+  if (!Number.isFinite(mb) || mb <= 0) return `LAY_MAX_MEMORY_MB=${JSON.stringify(asked)} is not a number of megabytes, so lay does not use it`;
+  if (mb < LEAST_ASKED_MB) return `LAY_MAX_MEMORY_MB=${asked} is too little to read any project, so lay uses ${LEAST_ASKED_MB}`;
+  return undefined;
+}
+
 export interface PriorityInput {
   env: NodeJS.ProcessEnv;
   /** Test hook: os.setPriority. */

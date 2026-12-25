@@ -4,7 +4,7 @@ import { useMemo, useReducer, useState } from 'preact/hooks';
 import type { IssueSeverity } from '../../../src/model/types';
 import { CodeBelow } from '../code/CodeBelow';
 import { showOnCodeMap } from '../code/code-menu';
-import { copyText } from '../components/CopyButton';
+import { copy } from '../copy';
 import { openInEditor } from '../editor';
 import { Rows, rowId } from '../frame/Rows';
 import { Icon, type IconName } from '../frame/icons';
@@ -29,8 +29,13 @@ const groupsOf = (list: readonly Problem[], by: 'file' | 'kind'): Group[] =>
     ? problemFiles(list).map(({ file, items }) => ({ key: file, title: file.slice(cut(file) + 1), about: file.slice(0, Math.max(0, cut(file))), items }))
     : problemKinds(list).map(({ kind, items }) => ({ key: kind, title: kindName(kind), about: kind, items }));
 
-/** The groups that were folded, for as long as the page is open. */
-const folded = new Set<string>();
+/** The groups that were folded in each list, for as long as the page is open. */
+const foldedIn = new Map<string, Set<string>>();
+const foldedOf = (label: string): Set<string> => {
+  let folded = foldedIn.get(label);
+  if (!folded) foldedIn.set(label, (folded = new Set()));
+  return folded;
+};
 
 const onTheMap = (p: Problem) => p.part && showOnMap(p.part);
 const inTheCode = (p: Problem) => p.entity && showOnCodeMap(p.entity);
@@ -38,26 +43,35 @@ const inTheCode = (p: Problem) => p.entity && showOnCodeMap(p.entity);
 export function ProblemList({ label, list, by, below, children }: { label: string; list: readonly Problem[]; by: 'file' | 'kind'; /** The code goes under the list, not beside it. */ below?: boolean; /** After the last row. */ children?: ComponentChildren }) {
   const root = useStore((s) => s.meta?.root) ?? '';
   const [, draw] = useReducer((n: number) => n + 1, 0);
-  const [at, setAt] = useState(-1);
+  const folded = foldedOf(label);
+  /** The row the keys are on, by its name: it stays the same one when the list gets shorter. */
+  const [mark, setMark] = useState('');
   const [picked, setPicked] = useState<Problem | undefined>(undefined);
   const groups = useMemo(() => groupsOf(list, by), [list, by]);
   const rows: Array<{ group: Group; problem?: Problem }> = groups.flatMap((group) => [{ group }, ...(folded.has(group.key) ? [] : group.items.map((problem) => ({ group, problem })))]);
   const n = countsOf(list);
+  const keyOf = (row: (typeof rows)[number] | undefined): string => (row ? (row.problem ? `problem ${row.problem.id}` : `group ${row.group.key}`) : '');
+  const at = mark ? rows.findIndex((r) => keyOf(r) === mark) : -1;
+  const setAt = (i: number) => setMark(keyOf(rows[i]));
 
   const turn = (key: string) => {
     if (!folded.delete(key)) folded.add(key);
     draw(0);
   };
+  const go = (i: number) => {
+    const p = rows[i]?.problem;
+    setAt(i);
+    setPicked(p);
+    // the page that is open shows it, when it can; the tree of calls stays what it is
+    if (p?.entity && hasDetailsColumn(store.state)) selectEntity(p.entity, { keepFlowRoot: true });
+    else if (p?.part && screen.get()?.active) onTheMap(p);
+  };
   const pick = (i: number) => {
     const row = rows[i];
-    setAt(i);
     if (!row) return;
-    const p = row.problem;
-    if (!p) return turn(row.group.key);
-    setPicked(p);
-    // the page that is open shows it, when it can
-    if (p.entity && hasDetailsColumn(store.state)) selectEntity(p.entity);
-    else if (p.part && screen.get()?.active) onTheMap(p);
+    if (row.problem) return go(i);
+    setAt(i);
+    turn(row.group.key);
   };
   const open = (p: Problem) => (p.part && !(p.entity && hasDetailsColumn(store.state)) ? onTheMap(p) : p.entity ? inTheCode(p) : openInEditor(root, p));
 
@@ -67,10 +81,8 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
         label={label}
         count={rows.length}
         at={at}
-        onAt={(i) => {
-          setAt(i);
-          setPicked(rows[i].problem);
-        }}
+        onAt={go}
+        names={() => rows.map((r) => (r.problem ? '' : r.group.title))}
         onKey={(e) => {
           const row = rows[at];
           if (!row) return false;
@@ -78,7 +90,8 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
           if (e.key === 'Enter') {
             if (row.problem) open(row.problem);
             else turn(row.group.key);
-          } else if (!row.problem && ((e.key === 'ArrowRight' && isFolded) || (e.key === 'ArrowLeft' && !isFolded))) turn(row.group.key);
+          } else if (!row.problem && e.key === 'ArrowRight' && !isFolded) go(at + 1);
+          else if (!row.problem && ((e.key === 'ArrowRight' && isFolded) || (e.key === 'ArrowLeft' && !isFolded))) turn(row.group.key);
           else if (e.key === 'ArrowLeft' && row.problem) setAt(rows.findIndex((r) => r.group === row.group));
           else return false;
           return true;
@@ -87,7 +100,14 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
           const { group, problem: p } = rows[i];
           if (!p)
             return (
-              <div key={group.key} id={rowId(label, i)} class={`row tree-row${i === at ? ' at' : ''}`} style={{ paddingLeft: '6px' }} role="treeitem" aria-level={1} aria-expanded={!folded.has(group.key)} title={group.key} onClick={() => pick(i)}>
+              <div key={group.key} id={rowId(label, i)} class={`row tree-row${i === at ? ' at' : ''}`} style={{ paddingLeft: '6px' }} role="treeitem" aria-level={1} aria-expanded={!folded.has(group.key)} title={group.key} onClick={() => pick(i)} onContextMenu={(e) => {
+                  setAt(i);
+                  const file = group.items[0];
+                  openMenu(e, [
+                    { text: folded.has(group.key) ? 'Expand' : 'Collapse', on: () => turn(group.key) },
+                    ...(by === 'file' && group.key ? ['-' as const, { text: 'Show on the Code Map', on: () => showOnCodeMap(`file:${group.key}`) }, { text: 'Open in Editor', on: () => openInEditor(root, { file: file.file, line: 1 }) }, { text: 'Copy Path', on: () => void copy(group.key) }] : []),
+                  ]);
+                }}>
                 <span class="tree-turn">
                   <Icon name={folded.has(group.key) ? 'right' : 'down'} />
                 </span>
@@ -116,8 +136,8 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
                   ...(p.other ? [{ text: `Show ${p.other.name} on the Code Map`, on: () => showOnCodeMap(p.other!.id) }] : []),
                   { text: 'Open in Editor', on: () => openInEditor(root, p) },
                   '-',
-                  { text: 'Copy', on: () => void copyText(`${p.file}:${p.line}:${p.col} ${p.source}: ${p.message}`) },
-                  { text: 'Copy Message', on: () => void copyText(p.message) },
+                  { text: 'Copy', on: () => void copy(`${p.file}:${p.line}:${p.col} ${p.source}: ${p.message}`) },
+                  { text: 'Copy Message', on: () => void copy(p.message) },
                 ]);
               }}
             >

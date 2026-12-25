@@ -33,6 +33,11 @@ describe('the status bar', () => {
     expect(items().filter((i) => i.right).map((i) => i.id)).toEqual(['watching', 'age', 'packs', 'version']);
   });
 
+  it('counts files and functions while a page about the code is open', () => {
+    expect(statusItems(meta(), 'live', now, undefined, undefined, true).find((i) => i.id === 'counts')!.text).toBe('1,204 files, 30 functions');
+    expect(statusItems(meta({ counts: { file: 1 } } as Partial<MetaResponse>), 'live', now, undefined, undefined, true).find((i) => i.id === 'counts')!.text).toBe('1 file');
+  });
+
   it('says so when this is not the code as it is on disk', () => {
     expect(one('source', { source: 'working tree' })).toBeUndefined();
     expect(one('source')).toBeUndefined();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyResult, keyText, pressesOf, type Bound, type Press } from './keys';
+import { keyResult, keyText, keysShown, pressesOf, type Bound, type Press } from './keys';
 
 const LIST: Bound[] = [
   { id: 'open', keys: ['Ctrl+P', '/'] },
@@ -68,6 +68,20 @@ describe('a key press', () => {
   it('with Ctrl, Alt or an F key is VS Code\'s own inside VS Code', () => {
     for (const key of ['Ctrl+P', 'F1', 'Alt+LeftArrow', 'Ctrl+,', 'Ctrl+K']) expect(on(key, { inEditor: true }), key).toBeUndefined();
     expect([on('/', { inEditor: true }), on('[', { inEditor: true }), on('Escape', { inEditor: true })]).toEqual([{ run: 'open' }, { run: 'back' }, { run: 'close' }]);
+  });
+});
+
+describe('the keys that are named', () => {
+  const close: Bound = { id: 'close', keys: ['Ctrl+F4', 'Ctrl+W'] };
+  it('leave out those that a browser keeps for itself, also as the second of two', () => {
+    expect(keysShown(close, { inEditor: false, inApp: false })).toEqual([]);
+    expect(keysShown({ id: 'theme', keys: ['Ctrl+K Ctrl+T'] }, { inEditor: false, inApp: false })).toEqual([]);
+    expect(keysShown({ id: 'next', keys: ['Ctrl+PageDown', 'n'] }, { inEditor: false, inApp: false })).toEqual(['n']);
+    expect(keysShown({ id: 'open', keys: ['Ctrl+P', 'Ctrl+Shift+E'] }, { inEditor: false, inApp: false })).toEqual(['Ctrl+P', 'Ctrl+Shift+E']);
+  });
+  it('are all there in the window of lay, and only the plain ones inside VS Code', () => {
+    expect(keysShown(close, { inEditor: false, inApp: true })).toEqual(['Ctrl+F4', 'Ctrl+W']);
+    expect(keysShown({ id: 'open', keys: ['Ctrl+P', '/'] }, { inEditor: true, inApp: false })).toEqual(['/']);
   });
 });
 

@@ -40,6 +40,14 @@ beforeEach(async () => {
   S.metaArrived(meta(ready));
 });
 
+it('names the project in the title of the page', () => {
+  const document = { title: 'lay' };
+  vi.stubGlobal('document', document);
+  S.metaArrived({ ...meta(ready), rootName: 'shop' });
+  vi.unstubAllGlobals();
+  expect(document.title).toBe('shop - lay');
+});
+
 describe('moving around', () => {
   it('goes back through picked things and pages together', () => {
     S.openPage({ kind: 'map' });
@@ -58,6 +66,16 @@ describe('moving around', () => {
     expect(key()).toBe('system');
     for (let i = 0; i < 4; i++) S.forward();
     expect([key(), S.store.state.systemSelection]).toEqual(['function fn:a', 'obj:parcel']);
+  });
+
+  it('a double click is one step: what its first click picked is not a step of its own', () => {
+    S.setSystemSelection('app:shop');
+    S.setSystemSelection('pick|app:orders');
+    S.setSystemSelection('pair|app:shop|app:orders', true);
+    S.back();
+    expect(S.store.state.systemSelection).toBe('app:shop');
+    S.forward();
+    expect(S.store.state.systemSelection).toBe('pair|app:shop|app:orders');
   });
 
   it('first brings back what was cleared', () => {
@@ -89,6 +107,20 @@ describe('moving around', () => {
     expect(tabs()).toEqual(['system', 'function fn:a*']);
   });
 
+  it('comes back to where the calls started, and stays there when one of them is picked', () => {
+    S.startCalls('sym:a.ts#main');
+    S.selectEntity('sym:a.ts#one', { keepFlowRoot: true });
+    expect([key(), S.store.state.flowRoot]).toEqual(['flow', 'sym:a.ts#main']);
+    S.startCalls('sym:a.ts#one');
+    expect(S.store.state.flowRoot).toBe('sym:a.ts#one');
+    S.back();
+    expect([S.store.state.flowRoot, S.store.state.selection]).toEqual(['sym:a.ts#main', { type: 'entity', id: 'sym:a.ts#one' }]);
+    S.back();
+    expect([S.store.state.flowRoot, S.store.state.selection]).toEqual(['sym:a.ts#main', { type: 'entity', id: 'sym:a.ts#main' }]);
+    S.selectEntity('file:b.ts');
+    expect(S.store.state.flowRoot).toBe('file:b.ts');
+  });
+
   it('adds the same page with the same pick once', () => {
     const before = S.store.state.history.length;
     S.openPage({ kind: 'map' });
@@ -118,13 +150,57 @@ describe('moving around', () => {
     expect(key()).toBe('diff');
   });
 
-  it('opens the home page of its place when the last tab is closed', () => {
-    S.openPage({ kind: 'table' }, true);
-    S.closePage('system');
-    S.closePage('table');
-    expect(tabs()).toEqual(['map']);
-    S.closePage('map');
-    expect(tabs()).toEqual(['map']);
+  describe('closing the last tab', () => {
+    it('goes to the Welcome page, and leaves the side bar as it was', () => {
+      S.openPage({ kind: 'table' }, true);
+      S.closePage('system');
+      S.closePage('table');
+      expect([tabs(), S.placeShown(S.store.state), S.everyTabClosed(S.store.state)]).toEqual([['welcome*'], 'code', false]);
+      S.openPage({ kind: 'timers' });
+      S.closePages('all');
+      expect([tabs(), S.placeShown(S.store.state)]).toEqual([['welcome*'], 'system']);
+    });
+
+    it('leaves the window empty when it is the Welcome page itself', () => {
+      S.closePage('system');
+      S.closePage('welcome');
+      expect([tabs(), key(), S.placeShown(S.store.state), S.everyTabClosed(S.store.state)]).toEqual([[], undefined, 'system', true]);
+      // lay has read the code again
+      S.metaArrived(meta(ready));
+      expect(tabs()).toEqual([]);
+      S.back();
+      expect(key()).toBe('welcome');
+    });
+
+    it('is taken back by Back', () => {
+      S.setSystemSelection('obj:parcel');
+      S.closePage('system');
+      expect(S.canGoBack(S.store.state)).toBe(true);
+      S.back();
+      expect([key(), S.store.state.systemSelection]).toEqual(['system', 'obj:parcel']);
+    });
+
+    it('is not undone by the icon bar hiding its side bar: a click opens the place', () => {
+      S.closePage('system');
+      S.clickPlace('system');
+      expect([key(), S.store.state.sizes.sideOpen]).toEqual(['system', true]);
+      S.closePages('all');
+      S.closePages('all');
+      S.clickPlace('system');
+      expect([key(), S.store.state.sizes.sideOpen]).toEqual(['system', true]);
+    });
+
+    it('does not bring the closed tabs back after a reload', async () => {
+      S.openPage({ kind: 'timers' }, true);
+      S.closePages('all');
+      await load('#tab=welcome');
+      S.metaArrived(meta(ready));
+      expect(tabs()).toEqual(['welcome*']);
+      S.closePages('all');
+      await load('');
+      S.metaArrived(meta(ready));
+      expect(tabs()).toEqual(['system']);
+    });
   });
 
   it('makes the tab stay when it is asked to', () => {
@@ -323,9 +399,8 @@ describe('tabs', () => {
     S.openPage({ kind: 'timers' }, true);
     S.closePages('right', 'table');
     expect([tabs(), key()]).toEqual([['table'], 'table']);
-    // the last one leaves the map of its place, as closing it by hand does
     S.closePages('all');
-    expect(tabs()).toEqual(['map']);
+    expect(tabs()).toEqual(['welcome*']);
   });
 
   it('go to the next and the one before, around the ends', () => {
@@ -339,6 +414,36 @@ describe('tabs', () => {
 
 describe('the panel', () => {
   const panel = () => [S.store.state.sizes.panelOpen, S.store.state.panelTab];
+
+  it('gives the page back when one is opened under a panel that fills the window', () => {
+    S.showPanel('problems');
+    for (const open of [() => S.openPage({ kind: 'map' }), () => S.openPage({ kind: 'map' }), () => S.goPlace('packs'), () => S.back(), () => S.closePage('map')]) {
+      S.store.set({ panelFull: true });
+      open();
+      expect([S.store.state.panelFull, S.store.state.sizes.panelOpen]).toEqual([false, true]);
+    }
+  });
+
+  it('gives every bar its first size, and no panel that fills the window', () => {
+    S.showPanel('problems');
+    S.store.set({ panelFull: true });
+    S.resetSizes();
+    S.showPanel('problems');
+    expect(S.store.state.panelFull).toBe(false);
+  });
+
+  it('shows the list of the panel that was shown before a reload', async () => {
+    S.showPanel('problems');
+    await load('#tab=system');
+    expect(S.store.state.panelTab).toBe('problems');
+    S.setPanelTab('live');
+    await load('#tab=system');
+    expect(S.store.state.panelTab).toBe('live');
+    local.set('lay.panel', 'nonsense');
+    await load('#tab=system');
+    expect(S.store.state.panelTab).toBe('details');
+  });
+
   it('opens with the details when something is picked', () => {
     expect(panel()).toEqual([false, 'details']);
     S.pickedOnMap();
@@ -378,6 +483,31 @@ describe('the panel', () => {
   });
 });
 
+describe('the search box', () => {
+  const now = () => S.store.state.search;
+  it('goes from the commands to the search and back, also after a typed ">"', () => {
+    S.openSearch();
+    S.typeSearch('>');
+    S.openSearch();
+    expect(now()).toBe('');
+    S.openSearch('>');
+    expect(now()).toBe('>');
+  });
+
+  it('keeps what was typed when its own key is pressed again', () => {
+    S.openSearch();
+    S.typeSearch('pay');
+    S.openSearch();
+    expect(now()).toBe('pay');
+    S.typeSearch('>theme');
+    S.openSearch('>');
+    expect(now()).toBe('>theme');
+    S.closeSearch();
+    S.openSearch();
+    expect(now()).toBe('');
+  });
+});
+
 describe('without a folder', () => {
   beforeEach(async () => {
     local.set('lay.sizes', JSON.stringify({ side: 300, panelOpen: true }));
@@ -404,15 +534,19 @@ describe('without a folder', () => {
     expect([S.placeShown(S.store.state), S.store.state.sizes.sideOpen]).toEqual(['code', true]);
   });
 
-  it('has no page left when the last tab is closed', () => {
+  it('goes back to the Welcome page too, and has no page left when that is closed', () => {
     S.openPage({ kind: 'welcome' });
     S.openPage({ kind: 'ai' });
     expect(tabs()).toEqual(['ai*']);
     S.closePage('ai');
+    expect(tabs()).toEqual(['welcome*']);
+    S.closePage('welcome');
     expect(tabs()).toEqual([]);
     S.openPage({ kind: 'welcome' });
     S.closePages('all');
     expect(tabs()).toEqual([]);
+    S.clickPlace('system');
+    expect(S.store.state.sizes.sideOpen).toBe(false);
     S.openPage({ kind: 'welcome' });
     expect(tabs()).toEqual(['welcome*']);
   });

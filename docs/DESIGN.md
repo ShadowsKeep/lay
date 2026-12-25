@@ -183,7 +183,7 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 
 | Method and path | Response |
 |---|---|
-| GET `/api/meta` | `MetaResponse`; never waits for the parts of the system (`parts` says how far they are, when they were read, and why they could not be read again) |
+| GET `/api/meta` | `MetaResponse`; never waits for the parts of the system (`parts` says how far they are, when they were read, and why they could not be read again; `own` names the Node and the `lay` that run it, for the lines the page offers to copy) |
 | GET `/api/tree?id=` | `TreeNode[]` (no id: the children of the root) |
 | GET `/api/entity?id=` | `EntityDetail` |
 | GET `/api/relation?id=` | `RelationDetail` |
@@ -197,12 +197,16 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 | GET `/api/cycles` | `Cycle[]` |
 | GET `/api/issues?severity=&kind=&scope=&q=&limit=&offset=` | `IssuesResponse` (scope is an entity id; its subtree) |
 | GET `/api/source?file=&line=&context=` | `SourceExcerpt` (403 outside the root or for a secrets file) |
-| GET `/api/diff` | `ModelDiff`, or 404 without one |
+| GET `/api/diff` | `ModelDiff`, or 404 without one (`?none=1`: `null`) |
 | GET `/api/system`, GET `/api/system/node?id=` | the system model, or one node; 404 without one. `/api/system?wait=0` gives the last model at once, also the one saved last time |
-| GET `/api/events` | SSE stream: event `model`, data `ModelEvent`, after a new scan of the code; event `parts`, data `PartsEvent`, after a scan of the parts ended; a comment ping every 25 s |
+| GET `/api/events` | SSE stream: event `model`, data `ModelEvent`, after a new scan of the code; event `parts`, data `PartsEvent`, after a scan of the parts ended; event `security`, data `{ revision }`, when what Security shows has changed; a comment ping every 25 s. `?page` counts the listener as an open page: only then lay looks at the lockfiles and makes the daily check |
+| GET `/api/security` | `SecurityAnswer`: the `Report` that `lay security` prints, with what the buttons may do. It asks no service. `security.revision` of `/api/meta` grows with every change of it |
+| POST `/api/security/check` | body `{ yes: mark }` answers the question with that mark, `{}` asks again under an earlier yes. Answers at once with `busy` |
+| POST `/api/security/snooze`, `/api/security/unsnooze` | body `{ row, mark, until, reason }`, or `{ row }` |
+| POST `/api/security/settings` | body `{ online?: false, daily?: boolean }`. Asking online goes on only through the question |
 | POST `/api/open` | `OpenRequest`: asks the editor that started lay to open a file; 404 when none did, 403 for a file outside the root or a page that is not lay's own |
 | `/api/live/*`, `/v1/*` | live traffic (see [LIVE.md](LIVE.md)) |
-| GET `/*` | static files of the workbench; unknown paths outside `/api` get `index.html` |
+| GET `/*` | static files of the workbench. An unknown path gets `index.html`, but a file that is not there (`/assets/*`, or a name with an ending) gets 404 |
 
 With `expanded` and `root`, the `total` of `/api/edge` matches the weight of the edge on the map.
 
@@ -216,8 +220,8 @@ Errors are `{ "error": string }` with status 400, 403, 404, 405, 413 or 500.
 
 ```
 lay scan [dir]     [--out <dir>] [--tsconfig <path>] [--exclude <x>]... [--typecheck auto|on|off] [--json]
-lay check [dir]    [--since <git-ref>] [--severity error|warn|info] [--format text|md|json]
-                   [--fail-on error|warn|none] [--typecheck auto|on|off] [--out <dir>]
+lay check [dir]    [--since <git-ref>] [--severity error|warn|info] [--format text|md|json] [--json]
+                   [--fail-on error|warn|info|none] [--typecheck auto|on|off] [--out <dir>]
 lay serve [dir]    [--port N] [--host H] [--watch] [--open] [--out <dir>] [--diff <git-ref>] [--rescan]
                    [--typecheck auto|on|off]
 lay watch [dir]    the same as serve --watch
@@ -232,7 +236,7 @@ lay live | ingest                  live traffic (see LIVE.md)
 lay security [dir] [--format text|md|json] [--online on|off] [--fail-on malware|exploited|critical|high]
                    [--accept-unchecked <package or file>]... [--out <dir>]
 lay mcp                            MCP server for AI tools (see AI.md)
-lay projects [--json] <dir>...     what the last saved scan of each folder says
+lay projects <dir>... [--json]     what the last saved scan of each folder says
 lay help | lay --version
 ```
 
@@ -242,8 +246,10 @@ lay help | lay --version
   one it chose.
 - Text output is dense and aligned, one fact per line, with `file:line` on evidence lines.
 - An error prints one line.
-- The exit code is 1 for an error, and for `lay check` when an issue at or above `--fail-on` exists. It is 2
-  when lay refuses a folder or a kit, when a test cannot run, or when Node is too old.
+- The exit code is 0 when it is done, 1 when something was found (`lay check` with an issue at or above `--fail-on` or a
+  rule it could not check, `lay test` with a failure or nothing to test), and 2 when lay could not do it: a mistake in the
+  command, a folder it refuses, Node too old. `src/args.ts` reads the options of every command and says what is wrong
+  with one.
 - `lay security` exits 2 when there is no answer. With `--fail-on` it exits 1 for a finding, and 2 for an old answer, a
   service that failed, or anything not checked and not accepted by name.
 
@@ -294,10 +300,43 @@ before and after. [SAFETY.md](SAFETY.md) is the user's version of these rules.
    empty, or that has entries lay cannot read, counts as a failure. Versions that may
    fix something are asked about too, in at most three rounds, so that a fix is never a guess.
 5. `match.ts` joins advisories that describe one vulnerability, and finds the lowest version that has none of them.
-6. `report.ts` makes finished sentences. The terminal, JSON, Markdown and the AI tool all print the same `Report`.
+6. `history.ts` compares two checks: what is new and why, what is gone and why, and which snoozes still hold. Only a check
+   changes it. Something is gone only when nothing is unknown about it: a service that is silent or a lockfile that cannot be read
+   keeps it, and so does a project that lost its lockfile or is not in the one above it any more (`members`, `unheld`). A
+   snooze holds for the findings it was made for, each with its severity, so anything new brings the row back. It is made
+   for one version and hides others with the same findings; one that is shown again is put on its list `not`.
+7. `report.ts` makes finished sentences. The terminal, JSON, Markdown, the AI tool and the page all show the same `Report`:
+   none of them sorts, counts or words anything itself.
+
+`service.ts` is the same thing for a page that stays open: it reads the lockfiles again when one changes, answers the four
+buttons, and makes the daily check. A button carries the `mark` of what the person saw (the question, or the row), and is
+refused with 409 when that is not true any more. All buttons are refused with 403 while lay listens on the network, and
+for a page that is not lay's own, as `/api/open` is.
+
+`saved.ts` keeps three files in the output folder: the last check, the history and the settings. One rule stands above all of
+it: **a name that ever stayed here goes out only after a yes that named it, or after `--online off`.** So:
+
+- The yes in the settings has the names that stayed (`kept`), also those of the person's own packages in folders (`own`). Every
+  reader adds to them: the command, the page, also on the network, and the AI tool. Before the first request `state.ts` writes
+  them down or does not ask. What the page saw and could not write yet counts from its memory (`Seen`, `withSeen`): for its
+  question, its buttons and a check that is running. `openIn` is the only place that says what a new yes is needed for.
+- `afterYes` is the only place that releases a name. It takes the question that was shown, not what is true by then, and
+  refuses (`Outdated`) when the yes in the file is another one. A name that was released is kept again only by a look with the
+  same `--config` and `--exclude` as the one that released it (`view`, whatever way they are written); otherwise two of them
+  would ask in turns.
+- Settings that cannot be read, and a yes without `kept` (lay 0.6), are `unsure`: never "nothing agreed", and no script can
+  say yes to them. The same goes for settings that are gone although a check asked somebody. The yes is saved as `yes`, a "no" as
+  `online`: lay 0.6 looks only at `online`, and would send the names in a yes that it does not know about.
+- Settings and history of other projects in the same `--out` folder stay in the file, under `others`.
+
+Each file is changed under a lock that holds the number of its owner, from what is in it then, and the owner looks again right
+before the new file takes its place. `FileBusy` (another program holds it) is not `'damaged'`: the first is tried again for two
+seconds, never in a way that stops the server, and left alone; only the second goes to the end of `.bad` with the next write.
+`test/security-consent.test.ts` plays random sequences against the rule, with its own list of names.
 
 Text from an advisory is cleaned when the report is built. Links are made from the number of an advisory, never
-copied from an answer. `test/helpers/security-services.ts` plays the services: no test contacts a server.
+copied from an answer. `test/helpers/security-services.ts` plays the services, and `e2e/lib/made-up-services.mjs` does it
+for the page: no test contacts a server.
 
 ## Analyzer rules
 
@@ -316,13 +355,19 @@ copied from an answer. `test/helpers/security-services.ts` plays the services: n
   `on` they use the first copy found of each version. Two installs of a version are taken to be identical,
   which a patched copy would not be.
   Imports between these folders by package name are linked only for workspace packages and `include`.
-- Without a root tsconfig, one inferred Program over every `.ts .tsx .mts .cts .js .jsx .mjs .cjs` file that
+- Without a root tsconfig, an inferred Program over the `.ts .tsx .mts .cts .js .jsx .mjs .cjs` files that
   none of those Programs lists, with `allowJs`, `jsx: preserve`, `moduleResolution: bundler` and
   `module: esnext`. It also gets those projects' declaration files, so what an app declares is known to
-  the loose files.
+  the loose files. A folder below the root that has its own `.git` (a folder, or the file of a worktree or a
+  submodule) gets an inferred Program of its own, with its own declaration files only: a global type of one
+  repository does not answer for the same name in another. In such a folder these Programs read Node's types,
+  the repository's own copy or, when it is not installed, the one of another.
+- A pack asks `ctx.repositoryFor(file)` for the same border. A call whose server nobody names is not linked to
+  a catch-all route (`/api/[...slug]`) of another repository, which would fit any call; a route written out is,
+  and so is a catch-all when `packOptions.http.apiEnv` names the variable with the address. A variable is not
+  linked to a declaration in another repository, except to one at the top of the folder.
 - With `include` in `lay.config.json`, each listed folder is its own project, with its own tsconfig,
-  references and workspaces. Nothing outside becomes part of the model. Several repositories in one folder can
-  be read this way without sharing resolution settings.
+  references and workspaces. Nothing outside becomes part of the model.
 - Always forced: `noEmit`, `ignoreDeprecations: "6.0"`, `skipLibCheck` and `allowJs`.
 - Never analyzed as model files: anything under `node_modules`, `.git`, `.lay`, `dist`, `build`, `out`,
   `coverage`, `.next`, `.expo`, `.turbo`, `.vercel`, `.twenty`, `.worktrees`, `worktrees`, `.claude`, `tmp`,
@@ -415,6 +460,8 @@ The evidence of a relation is always in the file of its `from` end.
 - Diagnostics: an `info` line per tsconfig or inferred program, and a `warn` for a tsconfig problem, for an
   `include` entry that matches nothing, and for a file that could not be analyzed (the scan goes on). They are
   sorted by file, line and message.
+- An import that ends in a question for the bundler (`./styles.css?url`, `./work?worker`) means the file in
+  front of the question mark.
 
 ### Incremental
 
@@ -444,15 +491,17 @@ tabs with the path under them, a panel and a status bar. The colours are the val
 - **Settings** (Ctrl+,): one list (`ui/src/settings.ts`), kept in the browser and saved at once. What was changed is
   marked and can be reset.
 - **Tabs**: one page each. A page opens in the preview tab, with its title in italics, and the next one takes that
-  tab over. A double click, or Enter in the search, keeps it. Tabs are kept while the browser tab is open.
+  tab over. A double click, or Enter in the search, keeps it. Tabs are kept while the browser tab is open. After the last
+  tab comes Welcome (`ui/src/frame/ProjectWelcome.tsx`), with the folder still open; after Welcome the window is empty and
+  shows the main keys. Back opens what was closed.
 - **Addresses**: the page, what is picked and what is open are in the part after `#`, so a view can be shared. The
   addresses of 0.5.1 still open the same pages (`ui/src/hash.ts`).
 - **Less room**: from 1,100 px wide the details of code are beside the page, below that under it, and below 720 px the
   side bar lies over the page.
 - **In the desktop app** on Windows the title row is the window's title bar. The page asks for a window action by going
   to `lay:<action>`, from a fixed list (`ui/src/desktop.ts`, `ACTIONS` in `desktop/src-tauri/src/main.rs`).
-- **Without a folder** the desktop app shows the same frame with a Welcome page (`ui/src/start/`). It is a page of its
-  own, bundled with the app (`vite build --mode start`, into `desktop/out/start`), because only that page may call the
+- **Without a folder** the desktop app shows the same frame with a Welcome page of the same look (`ui/src/start/`). It is
+  a page of its own, bundled with the app (`vite build --mode start`, into `desktop/out/start`), because only that page may call the
   app's commands. lay's page is served by lay, has another origin and may not. Settings, sizes and the last commands
   would be lost between the two, so the app keeps them in `page.json` and gives them to each page in its address
   (`lay:keep`, `?kept=`; read in `ui/public/theme.js`). Only the names in `KEPT` are taken, and never more than fits.
@@ -471,7 +520,7 @@ tabs with the path under them, a panel and a status bar. The colours are the val
   500 rows at a time. In a narrow page it leaves out kind, exported and tags.
 - **Calls**: what the picked symbol calls, or what calls it, with kinds of links and the number of steps. The tree
   folds, and what is already above in its branch is marked as a loop.
-- **About this**: what is in the picked thing, what others use of it, and what it needs.
+- **About** a thing: what is in the picked thing, what others use of it, and what it needs.
 - **Changes**: when there is a base to compare with: newly broken and fixed problems, links between folders, files,
   functions and types, and links in the code, marked A, M and D as in Git. The map can lay the changes over itself
   (added edges green, removed ones red).

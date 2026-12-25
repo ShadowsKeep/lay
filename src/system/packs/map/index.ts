@@ -30,7 +30,7 @@ export default definePack({
 
   detect(ctx) {
     const maps = readMaps(ctx);
-    if (maps.length) return { applies: true, reason: `${maps.length} map file(s), e.g. ${maps[0].file}` };
+    if (maps.length) return { applies: true, reason: maps.length === 1 ? `1 map file: ${maps[0].file}` : `${maps.length} map files, e.g. ${maps[0].file}` };
     const commented = ctx.sourceFiles.find((file) => readDirectives(ctx, file));
     return commented
       ? { applies: true, reason: `@lay comments, e.g. in ${commented}` }

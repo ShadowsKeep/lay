@@ -5,7 +5,7 @@
  */
 import { existsSync, lstatSync, readFileSync, statSync, type Stats } from 'node:fs';
 import * as path from 'node:path';
-import { parseArgs } from 'node:util';
+import { readArgs } from '../../args.js';
 import { assertPlainFile, isSameOrInside, realPath } from '../../store/outdir.js';
 import { loadConfigDetailed } from '../runtime/config.js';
 import { discoverBuiltins, localPackFiles } from '../runtime/load.js';
@@ -57,7 +57,7 @@ const OPTIONS = {
   out: { type: 'string', short: 'o' },
 } as const;
 
-const parse = (args: string[]) => parseArgs({ args, allowPositionals: true, strict: true, options: OPTIONS });
+const parse = (args: string[]) => readArgs({ args, allowPositionals: true, strict: true, options: OPTIONS }, 'lay kit help');
 type Values = ReturnType<typeof parse>['values'];
 
 interface Command {
@@ -488,12 +488,12 @@ async function exportKit(refs: string[], values: Values, io: KitCliIO): Promise<
   // what goes out has to pass what coming in does
   checkKit(JSON.parse(text));
   await assertNotBuiltin(kit.packs);
-  if (values.out === undefined) return io.stdout(text);
+  const names = { name: kit.name, packs: kit.packs.map((p) => p.name), code: kit.packs.filter((p) => p.type === 'code').map((p) => p.name) };
+  if (values.out === undefined) return values.json ? send(io, { ok: true, ...names, kit: JSON.parse(text) as object }) : io.stdout(text);
   const file = path.resolve(io.cwd, values.out);
   assertExportTarget(file, from);
   await writeFileAtomic(file, text);
-  const code = kit.packs.filter((p) => p.type === 'code').map((p) => p.name);
-  if (values.json) return send(io, { ok: true, file: forward(file), name: kit.name, packs: kit.packs.map((p) => p.name), code });
+  if (values.json) return send(io, { ok: true, file: forward(file), ...names });
   io.stdout(`wrote ${forward(file)} (${kit.packs.map((p) => p.name).join(', ')})\n`);
   io.stdout('read it before you share it: it holds your pack files as they are\n');
 }
@@ -526,6 +526,8 @@ async function untrust([ref]: string[], values: Values, io: KitCliIO): Promise<v
   const { kit, pack, id } = packRef(ref);
   const home = packsDir();
   if (!kitExists(home, kit)) throw notInstalled(kit);
+  // a pack that is allowed can always be switched off, also when the kit no longer has it
+  if (!readTrust(home).trusted.has(id)) packIn(readKit(home, kit).kit, pack);
   await setTrust(home, id, undefined);
   if (values.json) return send(io, { ok: true, kit, pack, trusted: false });
   io.stdout(`${id} is switched off\n`);
@@ -567,7 +569,7 @@ async function run(argv: string[], io: KitCliIO): Promise<void> {
 function refusal(err: unknown): { code: KitErrorCode; message: string } {
   if (err instanceof KitError) return { code: err.code, message: err.message };
   const message = err instanceof Error ? err.message.split(/\r?\n/)[0] || err.name : String(err);
-  const code = (err as { code?: unknown } | null)?.code;
+  const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
   return { code: typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS') ? 'usage' : 'refused', message };
 }
 

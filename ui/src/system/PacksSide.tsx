@@ -2,7 +2,8 @@
 import { useState } from 'preact/hooks';
 import type { PackRunInfo } from '../../../src/system/types';
 import { Icon } from '../frame/icons';
-import { IconButton } from '../frame/TitleRow';
+import { FilterField } from '../frame/FilterField';
+import { onListKey } from '../frame/use';
 import { activePage, keepPage, openPage, useStore } from '../state';
 import { pageKey } from '../tabs';
 import { useSystem } from './data';
@@ -18,10 +19,18 @@ export const packGroups = (packs: readonly PackRunInfo[]): Array<[title: string,
 };
 
 const folded = new Set<string>();
+/** The same while something is searched for: every search starts with all of them open. */
+const foldedInSearch = new Set<string>();
+/** Stays while another place is shown. */
+let searched = '';
 
 export function PacksSide() {
   const { model, error } = useSystem();
-  const [q, setQ] = useState('');
+  const [q, setText] = useState(searched);
+  const setQ = (text: string) => {
+    foldedInSearch.clear();
+    setText((searched = text));
+  };
   const [, draw] = useState(0);
   const open = useStore((s) => {
     const page = activePage(s);
@@ -29,23 +38,23 @@ export function PacksSide() {
   });
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const packs = model?.packs.filter((p) => words.every((w) => `${p.name} ${p.description ?? ''}`.toLowerCase().includes(w))) ?? [];
+  const shut = q ? foldedInSearch : folded;
   return (
     <>
       <div class="side-filter">
-        <input type="text" value={q} placeholder="Search packs" aria-label="Search packs" spellcheck={false} autocomplete="off" onInput={(e) => setQ(e.currentTarget.value)} />
-        {q ? <IconButton name="close" label="Clear" on={() => setQ('')} /> : null}
+        <FilterField label="Search packs" hint="Search packs" value={q} on={setQ} />
       </div>
       {!model ? <p class="side-note">{error ? 'The packs could not be read.' : 'Reading the packs…'}</p> : null}
-      <div class="side-scroll">
+      <div class="side-scroll" onKeyDown={onListKey}>
         {packGroups(packs).map(([title, list]) => {
-          const shown = !folded.has(title) || !!q;
+          const shown = !shut.has(title);
           return (
             <section key={title} class="side-pane">
               <button
                 class="side-pane-h"
                 aria-expanded={shown}
                 onClick={() => {
-                  if (!folded.delete(title)) folded.add(title);
+                  if (!shut.delete(title)) shut.add(title);
                   draw((n) => n + 1);
                 }}
               >

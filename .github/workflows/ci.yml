@@ -1,5 +1,7 @@
 name: CI
 
+# Windows and Linux. The tests on a Mac are in macos.yml.
+
 on:
   push:
     branches: [main]
@@ -20,20 +22,15 @@ jobs:
       os: ${{ steps.set.outputs.os }}
     steps:
       - id: set
-        # While the repository is private, macOS and Windows minutes are billed at a multiple,
-        # so only a manual run uses them until it is public (update PRs would otherwise burn the quota).
+        # While a repository is private, Windows minutes are billed at a multiple, so there only a run by hand
+        # uses them (update PRs would otherwise burn the quota).
         env:
           LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.event.repository.private }}
-          # GitHub often has no free macOS machine. Until the repository variable RUN_MACOS is "true", only a
-          # run by hand tests on it.
-          SKIP_MACOS: ${{ github.event_name != 'workflow_dispatch' && vars.RUN_MACOS != 'true' }}
         run: |
           if [ "$LINUX_ONLY" = "true" ]; then
             echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-          elif [ "$SKIP_MACOS" = "true" ]; then
-            echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
           else
-            echo 'os=["ubuntu-latest","windows-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
+            echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
           fi
 
   test:
@@ -60,3 +57,28 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+
+  # The list takes some 35 minutes in one go, so four machines share it
+  pages:
+    name: Every function of the pages (${{ matrix.part }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:page -- --part ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() || cancelled() }}
+        with:
+          name: page-tests-${{ matrix.part }}
+          if-no-files-found: ignore
+          path: e2e/out

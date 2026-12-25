@@ -302,7 +302,7 @@ describe('protocol', () => {
     const s = start(['--root', path.join(base, 'nowhere')]);
     await s.init();
     expect((await s.call('projects')).data.current.scanned).toBe(false);
-    expect((await s.call('overview')).text).toContain('call the scan tool');
+    expect((await s.call('overview')).text).toContain('is not a directory: start lay mcp with --root');
     expect((await s.call('scan')).text).toContain('is not there');
     await s.close();
   });

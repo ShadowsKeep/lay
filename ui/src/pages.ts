@@ -14,7 +14,7 @@ export interface PageInfo {
   place?: PlaceId;
   title: string;
   /** The page is about one thing: one tab for each. */
-  subject?: 'part' | 'code' | 'pack';
+  subject?: 'part' | 'code' | 'pack' | 'package';
   /** Kept mounted, so that zoom and scrolling survive. */
   stays?: true;
 }
@@ -28,17 +28,17 @@ export const PAGES: Record<PageKind, PageInfo> = {
   map: { place: 'code', title: 'Code map', stays: true },
   table: { place: 'code', title: 'All code' },
   flow: { place: 'code', title: 'Calls' },
-  summary: { place: 'code', title: 'About this' },
+  summary: { place: 'code', title: 'About this project' },
   cycles: { place: 'code', title: 'Import cycles' },
   source: { place: 'code', title: 'Code', subject: 'code' },
   broken: { place: 'problems', title: 'Problems' },
-  security: { place: 'security', title: 'Security' },
+  security: { place: 'security', title: 'Security', subject: 'package' },
   diff: { place: 'changes', title: 'Changes' },
   packs: { place: 'packs', title: 'Packs', subject: 'pack' },
   ai: { title: 'Connect AI' },
   settings: { title: 'Settings' },
-  // only in lay's own window, without a folder: src/start/
   welcome: { title: 'Welcome' },
+  // only in lay's own window, without a folder: src/start/
   kitImport: { place: 'packs', title: 'Import a Kit' },
   kitExport: { place: 'packs', title: 'Save a Kit' },
 };
@@ -51,21 +51,22 @@ export interface Place {
   home: PageKind;
 }
 
-/** What is here is in the icon bar, the menus and the keys. Security (key 4) joins when its page is built. */
+/** What is here is in the icon bar, the menus and the keys. */
 export const PLACES: readonly Place[] = [
   { id: 'system', label: 'System', key: '1', home: 'system' },
   { id: 'code', label: 'Code', key: '2', home: 'map' },
   { id: 'problems', label: 'Problems', key: '3', home: 'broken' },
+  { id: 'security', label: 'Security', key: '4', home: 'security' },
   { id: 'changes', label: 'Changes', key: '5', home: 'diff' },
   { id: 'packs', label: 'Packs', home: 'packs' },
 ];
 
-/** Pages that are not built yet, or not there with a project: an address that names one opens this instead, or nothing. */
-export const LATER: Partial<Record<PageKind, PageKind | null>> = { source: 'map', security: null, welcome: null, kitImport: 'packs', kitExport: 'packs' };
+/** Pages that are not built yet, or not there with a project: an address that names one opens this instead. */
+export const LATER: Partial<Record<PageKind, PageKind>> = { source: 'map', kitImport: 'packs', kitExport: 'packs' };
 
 export interface PageRef {
   kind: PageKind;
-  /** The part, the code or the pack the page is about. `function` and `packs` without one are the list. */
+  /** The part, the code, the pack or the installed package ("npm/axios@1.13.0") the page is about. `function`, `packs` and `security` without one are the list. */
   id?: string;
   line?: number;
 }
@@ -83,10 +84,19 @@ export function isHome(p: PageRef): boolean {
   return p.id === undefined && PLACES.some((place) => place.home === p.kind);
 }
 
+/** "npm/@acme/x@1.0.0", the key of a row in the security report: "@acme/x 1.0.0". */
+export function packageTitle(key: string): string {
+  const name = key.slice(key.indexOf('/') + 1);
+  // a name may begin with "@", and a version may hold one
+  const at = name.indexOf('@', 1);
+  return at < 0 ? name : `${name.slice(0, at)} ${name.slice(at + 1)}`;
+}
+
 /** The name a tab shows. `nameOf` knows the names of parts and code; without one the end of the id will do. */
 export function titleOf(p: PageRef, nameOf?: (id: string) => string | undefined): string {
   const info = PAGES[p.kind];
   if (!info.subject || !p.id) return info.title;
+  if (info.subject === 'package') return packageTitle(p.id);
   return nameOf?.(p.id) || p.id.split(/[/:|]/).filter(Boolean).pop() || p.id;
 }
 

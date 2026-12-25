@@ -26,6 +26,18 @@ describe('runChecks', () => {
     expect(r.verdict).toBe('fail');
     expect(unlinkedNodes(noLinksModel()).length).toBe(noLinksModel().nodes.length);
   });
+
+  it('counts in plain words', () => {
+    for (const m of [twentyModel(), mapWithoutConnections(), noLinksModel()]) expect(formatReport(runChecks(m))).not.toMatch(/\(s\)|\bnodes?\b|user map/);
+  });
+
+  it('a project without a lay.ts has no map, also when the map pack was asked and did not apply', () => {
+    const m = twentyModel();
+    m.links = m.links.filter((l) => l.pack !== 'map');
+    m.packs = [...m.packs.filter((p) => p.name !== 'map'), { name: 'map', source: 'builtin', applied: false, reason: 'no lay.ts', nodes: 0, links: 0, issues: 0 }];
+    expect(runChecks(m).map.present).toBe(false);
+    expect(formatReport(runChecks(m))).toContain('no lay.ts');
+  });
 });
 
 describe('runChecks with the map pack\'s stored results', () => {
@@ -58,7 +70,7 @@ describe('runChecks with the map pack\'s stored results', () => {
     expect(r.items.some((i) => i.rule === 'map/link')).toBe(false);
     expect(r.items.some((i) => i.rule === 'map/unconnected-node' && i.node === 'map:file:lay.ts')).toBe(false);
     expect(r.map).toMatchObject({ intended: 2, confirmed: 1, missing: 1, assertions: true, files: ['lay.ts'] });
-    expect(formatReport(r)).toContain('2 assertion(s): 1 passed, 1 failed');
+    expect(formatReport(r)).toContain('lay.ts: 2 checks: 1 passed, 1 failed\n');
     expect(r.verdict).toBe('fail');
   });
 

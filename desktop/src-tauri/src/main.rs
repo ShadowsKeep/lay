@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 /// Start node without a console window.
@@ -48,8 +48,21 @@ const MAX_HEAP_MB: u64 = 16384;
 const START_PAGE: &str = "http://tauri.localhost/index.html";
 #[cfg(unix)]
 const START_PAGE: &str = "tauri://localhost/index.html";
-/// The guide that the page's Help menu links to: GUIDE in ui/src/frame/menus.ts.
-const GUIDE: &str = "https://github.com/ShadowsKeep/lay#readme";
+/// The guides that the page links to: GUIDE in ui/src/commands.ts, PACK_GUIDE in
+/// ui/src/util.ts, and the one in ui/src/live/LiveFeed.tsx.
+const GUIDES: [&str; 3] = [
+    "https://github.com/ShadowsKeep/lay#readme",
+    "https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md",
+    "https://github.com/ShadowsKeep/lay/blob/main/docs/LIVE.md",
+];
+/// Where a known problem of a package is described, as src/security/records.ts writes it: the number of the
+/// problem comes after it, and after the last one the name of a PHP package.
+const RECORDS: [&str; 4] = [
+    "https://github.com/advisories/",
+    "https://osv.dev/vulnerability/",
+    "https://packagist.org/security-advisories/",
+    "https://packagist.org/packages/",
+];
 /// What a page may ask of the window, by going to `lay:<action>`: DESKTOP_ACTIONS in ui/src/desktop.ts.
 const ACTIONS: [&str; 9] = ["open", "open-with", "recent", "rescan", "browser", "close-folder", "minimize", "maximize", "exit"];
 /// What the page saves that is kept for the next start and for the app's other page: KEPT in ui/src/desktop.ts.
@@ -521,7 +534,7 @@ fn show(app: &AppHandle, shared: &Shared, generation: u64, url: Url) {
         if let Some(window) = app.get_webview_window("main") {
             let name = folder.as_deref().and_then(|f| Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
             let _ = window.set_title(&name.map_or("lay".to_string(), |n| format!("{n} - lay")));
-            let _ = window.navigate(page_address(&app, url));
+            go_to(&window, page_address(&app, url));
         }
     });
 }
@@ -627,9 +640,23 @@ fn editor_link(url: &Url) -> bool {
     url.scheme() == "vscode" && url.host_str() == Some("file")
 }
 
-/// The one link of the page that opens in the browser. No other is passed on: the page shows text from scanned code.
-fn outside_link(url: &Url) -> Option<&'static str> {
-    (url.as_str() == GUIDE).then_some(GUIDE)
+/// A link of the page that opens in the browser: a guide of lay, or the page about a known problem, whose address
+/// is put together here again. No other is passed on: the page shows text from scanned code and from the services.
+fn outside_link(url: &Url) -> Option<String> {
+    let url = url.as_str();
+    if GUIDES.contains(&url) {
+        return Some(url.into());
+    }
+    let plain_name = |part: &str| {
+        part.len() <= 128
+            && part.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    RECORDS.into_iter().find_map(|page| {
+        let parts: Vec<&str> = url.strip_prefix(page)?.split('/').collect();
+        let wanted = if page == RECORDS[3] { 2 } else { 1 };
+        (parts.len() == wanted && parts.iter().all(|part| plain_name(part))).then(|| format!("{page}{}", parts.join("/")))
+    })
 }
 
 /// The page of the server this app started, for a browser: `lay.localhost` is a name that browsers on this
@@ -768,12 +795,24 @@ fn tell(app: &AppHandle) {
     let _ = window.eval(script);
 }
 
+/// Shows a page in place of the one there. The back button of a mouse must not lead from a project to the start page,
+/// where nothing says that the project is still open, so the old page does not stay in the window's history.
+fn go_to(window: &WebviewWindow, url: Url) {
+    if window.eval(in_place(&url)).is_err() {
+        let _ = window.navigate(url);
+    }
+}
+
+fn in_place(url: &Url) -> String {
+    format!("location.replace({})", serde_json::json!(url.as_str()))
+}
+
 /// The start page that is showing already stays as it is.
 fn go_to_start_page(app: &AppHandle) {
     if let (Ok(url), Some(window)) = (Url::parse(START_PAGE), app.get_webview_window("main")) {
         let _ = window.set_title("lay");
         if !window.url().is_ok_and(|now| now.scheme() == url.scheme() && now.host_str() == url.host_str()) {
-            let _ = window.navigate(page_address(app, url));
+            go_to(&window, page_address(app, url));
         }
     }
 }
@@ -879,6 +918,95 @@ fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The web view of an app that was cut off keeps its folder in use: mostly for a moment, now and then for minutes.
+/// `make` hears how often it was tried before.
+fn with_patience<T, E>(patience: Duration, pause: Duration, make: impl Fn(u32) -> Result<T, E>) -> Result<T, E> {
+    let began = Instant::now();
+    let mut before = 0;
+    loop {
+        match make(before) {
+            Err(_) if began.elapsed() < patience => thread::sleep(pause),
+            done => return done,
+        }
+        before += 1;
+    }
+}
+
+/// The spare folders of windows that have ended go away. One that is still in use cannot be renamed, and stays.
+fn clear_spares(folder: &Path) {
+    for path in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        let gone = path.with_extension("gone");
+        if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("spare-")) && std::fs::rename(&path, &gone).is_ok() {
+            let _ = std::fs::remove_dir_all(gone);
+        }
+    }
+}
+
+/// Without a window there is no page to say it on.
+fn give_up(reason: &str) -> ! {
+    eprintln!("{reason}");
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(owner: *const std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+        }
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (text, title) = (wide(reason), wide("lay"));
+        const STOP_SIGN: u32 = 0x10;
+        // SAFETY: both texts end with a zero and live until the call is over.
+        unsafe {
+            MessageBoxW(std::ptr::null(), text.as_ptr(), title.as_ptr(), STOP_SIGN);
+        }
+    }
+    std::process::exit(1)
+}
+
+/// The window with the start page in it. `spare`: with a folder of its own for the web view, not the usual one.
+fn window(app: &tauri::App, before: u32, spare: bool) -> tauri::Result<()> {
+    let navigation = app.state::<Shared>().inner().clone();
+    let asked = app.handle().clone();
+    let first = page_address(app.handle(), Url::parse(START_PAGE).map_err(tauri::Error::InvalidUrl)?);
+    let page = format!("index.html{}", first.query().map(|q| format!("?{q}")).unwrap_or_default());
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page.into()))
+        .title("lay")
+        .inner_size(1400.0, 900.0)
+        .min_inner_size(400.0, 270.0)
+        // a window that may fail again does not flash up
+        .visible(before == 0)
+        .initialization_script(told(&read_recent(app.handle()), false))
+        .on_page_load(|window, page| {
+            if page.event() == tauri::webview::PageLoadEvent::Finished {
+                tell(window.app_handle());
+            }
+        })
+        .on_navigation(move |url| {
+            if let Some((action, at)) = page_asks(url) {
+                let app = asked.clone();
+                thread::spawn(move || act(&app, action, at));
+            } else if let Some(kept) = page_keeps(url) {
+                save_kept(&asked, &kept);
+            }
+            !opened_outside(url) && allowed(url, navigation.lock().port)
+        })
+        .on_new_window(|url, _| {
+            if let Some(link) = outside_link(&url) {
+                open_with_system(&link);
+            }
+            NewWindowResponse::Deny
+        });
+    // One row at the top, drawn by the page: it moves the window and has its buttons.
+    #[cfg(windows)]
+    let window = window.decorations(false).shadow(true);
+    let window = if spare { window.data_directory(app.path().app_local_data_dir()?.join(format!("spare-{}", std::process::id()))) } else { window };
+    let window = window.build()?;
+    if before > 0 {
+        window.show()?;
+        window.set_focus()?;
+    }
+    Ok(())
+}
+
 fn main() {
     let shared = Shared::default();
     tauri::Builder::default()
@@ -894,39 +1022,12 @@ fn main() {
             #[cfg(not(windows))]
             add_menu(app)?;
 
-            let navigation = app.state::<Shared>().inner().clone();
-            let asked = app.handle().clone();
-            let first = page_address(app.handle(), Url::parse(START_PAGE)?);
-            let page = format!("index.html{}", first.query().map(|q| format!("?{q}")).unwrap_or_default());
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page.into()))
-                .title("lay")
-                .inner_size(1400.0, 900.0)
-                .min_inner_size(400.0, 270.0)
-                .initialization_script(told(&read_recent(app.handle()), false))
-                .on_page_load(|window, page| {
-                    if page.event() == tauri::webview::PageLoadEvent::Finished {
-                        tell(window.app_handle());
-                    }
-                })
-                .on_navigation(move |url| {
-                    if let Some((action, at)) = page_asks(url) {
-                        let app = asked.clone();
-                        thread::spawn(move || act(&app, action, at));
-                    } else if let Some(kept) = page_keeps(url) {
-                        save_kept(&asked, &kept);
-                    }
-                    !opened_outside(url) && allowed(url, navigation.lock().port)
-                })
-                .on_new_window(|url, _| {
-                    if let Some(link) = outside_link(&url) {
-                        open_with_system(link);
-                    }
-                    NewWindowResponse::Deny
-                });
-            // One row at the top, drawn by the page: it moves the window and has its buttons.
-            #[cfg(windows)]
-            let window = window.decorations(false).shadow(true);
-            window.build()?;
+            with_patience(Duration::from_secs(2), Duration::from_millis(250), |before| window(app, before, false))
+                .or_else(|_| window(app, 1, true))
+                .unwrap_or_else(|e| give_up(&format!("The window could not be opened.\n\n{e}")));
+            if let Ok(folder) = app.path().app_local_data_dir() {
+                thread::spawn(move || clear_spares(&folder));
+            }
 
             if let Some(window) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
@@ -951,7 +1052,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("lay could not start")
+        .unwrap_or_else(|e| give_up(&format!("lay could not start.\n\n{e}")))
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 stop(&mut app.state::<Shared>().lock());
@@ -962,6 +1063,37 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_that_is_in_use_is_tried_again() {
+        let tries = std::cell::Cell::new(0);
+        let made = with_patience(Duration::from_secs(5), Duration::ZERO, |before| {
+            tries.set(tries.get() + 1);
+            if before < 3 { Err("in use") } else { Ok(before) }
+        });
+        assert_eq!((made, tries.get()), (Ok(3), 4));
+        let never: Result<(), _> = with_patience(Duration::ZERO, Duration::ZERO, |_| Err("in use"));
+        assert_eq!(never, Err("in use"));
+    }
+
+    #[test]
+    fn only_spare_folders_are_cleared_away() {
+        let folder = std::env::temp_dir().join(format!("lay-spares-{}", std::process::id()));
+        for name in ["spare-1", "spare-22.gone", "EBWebView"] {
+            std::fs::create_dir_all(folder.join(name).join("inside")).unwrap();
+        }
+        clear_spares(&folder);
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["EBWebView"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+        clear_spares(&folder);
+    }
+
+    #[test]
+    fn a_page_takes_the_place_of_the_one_before() {
+        let url = Url::parse("http://127.0.0.1:4777/?kept=\"a'b\"").unwrap();
+        assert_eq!(in_place(&url), "location.replace(\"http://127.0.0.1:4777/?kept=%22a%27b%22\")");
+    }
 
     #[test]
     fn reads_the_ready_line() {
@@ -992,12 +1124,40 @@ mod tests {
     }
 
     #[test]
-    fn only_the_guide_opens_in_the_browser() {
+    fn only_guides_and_known_problems_open_in_the_browser() {
         let outside = |u: &str| outside_link(&Url::parse(u).unwrap());
-        assert_eq!(outside("https://github.com/ShadowsKeep/lay#readme"), Some(GUIDE));
-        assert_eq!(outside("https://github.com/ShadowsKeep/lay/issues"), None);
-        assert_eq!(outside("https://example.com/"), None);
-        assert_eq!(outside("vscode://publisher.extension/run"), None);
+        for yes in GUIDES.into_iter().chain([
+            "https://github.com/advisories/GHSA-abcd-1234-wxyz",
+            "https://osv.dev/vulnerability/MAL-2026-1",
+            "https://osv.dev/vulnerability/DRUPAL-CONTRIB-2026-001",
+            "https://packagist.org/security-advisories/PKSA-1234-abcd-5678",
+            "https://packagist.org/packages/acme/some.thing_else-2",
+        ]) {
+            assert_eq!(outside(yes).as_deref(), Some(yes));
+        }
+        let long = format!("https://osv.dev/vulnerability/{}", "a".repeat(300));
+        for no in [
+            "https://github.com/ShadowsKeep/lay/issues",
+            "https://github.com/advisories/",
+            "https://github.com/advisories/GHSA-a/b",
+            "https://github.com/advisories/GHSA-a?to=https://example.com",
+            "https://github.com/advisories/GHSA-a#x",
+            "https://github.com/advisories/../login/oauth",
+            "https://github.com/advisories/%2e%2e%2flogin",
+            "https://github.com/advisories/-rf",
+            "http://github.com/advisories/GHSA-a",
+            "https://github.com:8443/advisories/GHSA-a",
+            "https://somebody@github.com/advisories/GHSA-a",
+            "https://github.com.example.com/advisories/GHSA-a",
+            "https://packagist.org/packages/acme",
+            "https://packagist.org/packages/acme/a/b",
+            "https://packagist.org/packages/acme/%20",
+            "https://example.com/",
+            "vscode://publisher.extension/run",
+            &long,
+        ] {
+            assert_eq!(outside(no), None, "{no}");
+        }
     }
 
     #[test]

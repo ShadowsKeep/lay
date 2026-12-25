@@ -11,6 +11,7 @@ import { item } from '../frame/menus';
 import type { PageRef } from '../pages';
 import { valueOf } from '../settings';
 import { openMenu, pickedOnMap, showPanel, useStore } from '../state';
+import { sentence } from '../util';
 import { liveGraphKey, mergeLiveGraph } from '../live/decorate';
 import { LiveLinkDetail, LiveNodeDetail } from '../live/LiveLinkDetail';
 import { useLive, useLiveDecorations } from '../live/useLive';
@@ -21,11 +22,13 @@ import { EdgeDetailPanel, LinkDetailPanel, NodeDetailPanel, Overview, type Detai
 import {
   columnLayout,
   factsOf,
+  findIn,
   FOCUS_THRESHOLD,
   lineKey,
   OVERVIEW,
   parsePlace,
   pickString,
+  pickedAt,
   pickedIn,
   pinned,
   placeExists,
@@ -71,8 +74,8 @@ export interface SystemViewProps {
   onOpenCodeEntity?: (entityId: string) => void;
   /** A node id or a link id (`kind|from|to`). Changing it later moves the selection (hash navigation). */
   initialSelection?: string;
-  /** Called on user actions only, with a node id, a link id, or undefined. */
-  onSelectionChange?: (id: string | undefined) => void;
+  /** Called on user actions only, with a node id, a link id, or undefined. `instead`: of the pick just before it. */
+  onSelectionChange?: (id: string | undefined, instead?: boolean) => void;
   /** Open the page of a function, or of an object's fields. */
   onOpenPage: (page: PageRef) => void;
 }
@@ -84,6 +87,8 @@ const TRAIL_MAX = 5;
 const NONE: ReadonlySet<string> = new Set<string>();
 /** So long a second click may take to come: the panel must not move the box away from under it. */
 const SECOND_CLICK_MS = 280;
+/** So long after its first click a double click can still come, on a slow setting of the system. */
+const DOUBLE_CLICK_MS = 900;
 
 export function SystemView(props: SystemViewProps) {
   const load = useSystem();
@@ -105,7 +110,10 @@ export function SystemView(props: SystemViewProps) {
   const [fitToken, setFitToken] = useState(0);
   const focusSeq = useRef(0);
   const [finding, setFinding] = useState(0);
-  const [matchAt, setMatchAt] = useState(-1);
+  /** What was searched for last: Find opens with it again. */
+  const searched = useRef('');
+  /** The match that is shown. */
+  const [match, setMatch] = useState<string | undefined>(undefined);
   const [modeChoice, setModeChoice] = useState<Mode | undefined>(undefined);
   /** Focus views: the way here, last = shown. */
   const [trail, setTrail] = useState<Place[]>(() => [OVERVIEW]);
@@ -130,7 +138,7 @@ export function SystemView(props: SystemViewProps) {
   const picked = sel?.type === 'link' ? index?.linkById.get(sel.id) : undefined;
   const scene = useMemo(() => (facts ? sceneFor(facts, place, pinned(facts, open, picked)) : undefined), [facts, trail, open, picked]);
   const drawn = useMemo(() => (scene ? sceneView(scene, report?.nodeFlags) : undefined), [scene, report]);
-  const sceneGraph = useMemo(() => (drawn ? found(drawn, filters.text) : undefined), [drawn, filters.text]);
+  const sceneGraph = useMemo(() => (drawn && scene && facts ? findIn(facts, drawn, scene, filters.text) : undefined), [drawn, filters.text]);
   const columns = useMemo(() => (scene ? (v: ViewGraph) => columnLayout(scene, v) : undefined), [scene]);
   const mapGraph = useMemo(
     () => (!focusMode && model && index ? buildViewGraph(model, index, { filters, collapsed, flags: report?.nodeFlags }) : undefined),
@@ -154,17 +162,17 @@ export function SystemView(props: SystemViewProps) {
   const lastReported = useRef<string | undefined>(undefined);
   const lastProp = useRef<string | undefined>(undefined);
 
-  const tell = (value: string | undefined) => {
+  const tell = (value: string | undefined, instead = false) => {
     if (value !== lastReported.current) {
       lastReported.current = value;
-      props.onSelectionChange?.(value);
+      props.onSelectionChange?.(value, instead);
     }
   };
 
   /** What the host remembers for a pick at a place. */
   const said = (next: Selection | undefined, at: Place): string | undefined => {
     if (!focusMode) return selectionString(next);
-    return next?.type === 'node' ? pickString(next.id) : (selectionString(next) ?? placeString(at));
+    return next?.type === 'node' ? pickString(next.id, at) : (selectionString(next) ?? placeString(at));
   };
 
   /** A user action: select and tell the host. In the overview, selecting nothing is the place itself. */
@@ -175,13 +183,17 @@ export function SystemView(props: SystemViewProps) {
   };
 
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** When a click on the map last picked something new: a second click on it then goes on from there, as one step. */
+  const pickedNow = useRef(-Infinity);
   useEffect(() => () => clearTimeout(soon.current), []);
   /** A click on the map: picks, and shows the details once it is clear that no second click comes. */
   const pick = (next: Selection | undefined) => {
     clearTimeout(soon.current);
     setBackTo(undefined);
     setList(undefined);
+    const before = lastReported.current;
     choose(next);
+    if (lastReported.current !== before) pickedNow.current = performance.now();
     if (next) soon.current = setTimeout(pickedOnMap, SECOND_CLICK_MS);
   };
 
@@ -194,13 +206,13 @@ export function SystemView(props: SystemViewProps) {
     setSel(picked);
   };
 
-  /** Open a place from where we are (back returns here). */
-  const go = (p: Place, picked?: Selection) => {
+  /** Open a place from where we are (back returns here). `byDouble`: with a double click, whose first click picked it. */
+  const go = (p: Place, picked?: Selection, byDouble = false) => {
     const at = trail.findIndex((x) => samePlace(x, p));
     let next = at >= 0 ? trail.slice(0, at + 1) : trail.length < 2 && facts ? trailFor(facts, p) : [...trail, p];
     if (next.length > TRAIL_MAX) next = [next[0], ...next.slice(next.length - TRAIL_MAX + 1)];
     land(next, picked);
-    tell(said(picked, p));
+    tell(said(picked, p), byDouble && performance.now() - pickedNow.current < DOUBLE_CLICK_MS);
   };
 
   const step = (i: number) => {
@@ -292,13 +304,14 @@ export function SystemView(props: SystemViewProps) {
     lastReported.current = value;
     const id = pickedIn(value);
     if (facts) {
-      if (id && isDrawn(id)) {
+      const at = pickedAt(facts, value);
+      if (id && (at ? samePlace(at, place) : isDrawn(id))) {
         setList(undefined);
         setSel({ type: 'node', id });
         return;
       }
       const link = value ? index.linkById.get(value) : undefined;
-      const p = (link ? placeForLink(facts, link) : id ? placeFor(facts, id) : parsePlace(facts, value)) ?? OVERVIEW;
+      const p = at ?? (link ? placeForLink(facts, link) : id ? placeFor(facts, id) : parsePlace(facts, value)) ?? OVERVIEW;
       let picked: Selection | undefined;
       if (link) picked = { type: 'link', id: link.id };
       else if (id && index.byId.has(id)) picked = { type: 'node', id };
@@ -331,30 +344,42 @@ export function SystemView(props: SystemViewProps) {
 
   // ---------------------------------------------------------------- find
   const matches = view?.matches ?? [];
+  const matchAt = match === undefined ? -1 : matches.indexOf(match);
   const find = (text: string) => {
     setFilters({ ...filters, text });
-    setMatchAt(-1);
+    setMatch(undefined);
+  };
+  const startFind = () => {
+    if (!finding && searched.current) find(searched.current);
+    setFinding((n) => n + 1);
   };
   const nextMatch = (by: 1 | -1) => {
+    if (!finding) return startFind();
     if (!matches.length) return;
-    const at = matchAt < 0 ? (by > 0 ? 0 : matches.length - 1) : (matchAt + by + matches.length) % matches.length;
-    setMatchAt(at);
-    goNode(matches[at]);
+    const id = matches[matchAt < 0 ? (by > 0 ? 0 : matches.length - 1) : (matchAt + by + matches.length) % matches.length];
+    setMatch(id);
+    // one that stands behind "+ 4 more": the rest of that list is shown first
+    const more = scene?.boxes.find((b) => b.rest?.includes(id))?.more;
+    if (!more) return goNode(id);
+    setOpen((o) => new Set([...o, more]));
+    choose({ type: 'node', id });
+    lookAt([id]);
   };
   const endFind = () => {
+    searched.current = filters.text;
     setFinding(0);
     find('');
   };
 
   // ---------------------------------------------------------------- clicks
-  /** The second click on a box, or Enter: what the box stands for. */
+  /** The second click on a box: what the box stands for, or else what is known about it. */
   const open2 = (id: string) => {
     clearTimeout(soon.current);
     const node = index?.byId.get(id);
     const does = node && opens(node, scene?.boxes.find((b) => b.id === id), !focusMode && !!index?.children.get(id)?.length);
-    if (!does) return;
-    if ('page' in does) props.onOpenPage(does.page);
-    else if ('place' in does) go(does.place);
+    if (!does) pickedOnMap();
+    else if ('page' in does) props.onOpenPage(does.page);
+    else if ('place' in does) go(does.place, undefined, true);
     else if ('fold' in does) setCollapsed((c) => toggled(c, does.fold));
   };
 
@@ -426,7 +451,8 @@ export function SystemView(props: SystemViewProps) {
         onEdgeOpen={(edge) => {
           const to = lineOf(edge)?.go;
           clearTimeout(soon.current);
-          if (to && !samePlace(to, place)) go(to);
+          if (to && !samePlace(to, place)) go(to, undefined, true);
+          else pickedOnMap();
         }}
       />
     );
@@ -497,7 +523,7 @@ export function SystemView(props: SystemViewProps) {
     expandAll: () => setCollapsed(new Set()),
     collapseAll: () => index && setCollapsed(new Set(index.children.keys())),
     foldAgain: () => index && setCollapsed(defaultCollapsed(index)),
-    find: (on) => (on ? setFinding((n) => n + 1) : endFind()),
+    find: (on) => (on ? startFind() : endFind()),
     nextMatch,
   };
   const act = useMemo(() => Object.fromEntries(Object.keys(latest.current).map((k) => [k, (...a: unknown[]) => (latest.current[k as keyof SystemScreen['act']] as (...a: unknown[]) => void)(...a)])) as unknown as SystemScreen['act'], []);
@@ -510,7 +536,7 @@ export function SystemView(props: SystemViewProps) {
   return (
     <div class="system-view" tabIndex={-1}>
       <div class="sv-center">
-        {model && load.error ? <div class="sv-banner">Reading your parts again failed: {load.error.message} This is what was read before.</div> : null}
+        {model && load.error ? <div class="sv-banner">Reading your parts again failed: {sentence(load.error.message)} This is what was read before.</div> : null}
         {center}
         {finding && drawable ? <FindBox key="find" asked={finding} text={filters.text} at={matchAt} count={matches.length} onText={find} onNext={nextMatch} onClose={endFind} /> : null}
         {drawable && !focusMode && view && !view.nodes.length ? (
@@ -524,12 +550,4 @@ export function SystemView(props: SystemViewProps) {
       </div>
     </div>
   );
-}
-
-/** Marks what is found among the boxes of the overview. */
-function found(view: ViewGraph, text: string): ViewGraph {
-  const q = text.trim().toLowerCase();
-  if (!q) return view;
-  const nodes = view.nodes.map((n) => ({ ...n, match: n.action !== 'more' && [n.title, n.sub, n.node.name].some((t) => t?.toLowerCase().includes(q)) }));
-  return { ...view, nodes, matches: nodes.filter((n) => n.match).map((n) => n.id) };
 }

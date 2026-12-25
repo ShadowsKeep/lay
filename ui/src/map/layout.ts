@@ -5,7 +5,7 @@
 import { textWidth } from '../measure';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import type { AggregateEdge, AggregateGraph, AggregateNode } from '../../../src/model/api';
-import { fmtCompact, isStructureKind, truncate } from '../util';
+import { fmtCompact, idTouchesFiles, isStructureKind, truncate } from '../util';
 
 export interface Point {
   x: number;
@@ -106,6 +106,15 @@ export interface ElkBuild {
 }
 
 /** Resolve each node's drawable parent: its container if present in the graph (cycle-safe). */
+/** The boxes that hold these files, each the innermost one that is drawn. */
+export function touchedBy(nodes: readonly AggregateNode[], files: readonly string[]): Set<string> {
+  const touched = nodes.filter((n) => idTouchesFiles(n.id, files)).map((n) => n.id);
+  const parents = resolveParents(nodes);
+  const around = new Set<string>();
+  for (const id of touched) for (let p = parents.get(id); p && !around.has(p); p = parents.get(p)) around.add(p);
+  return new Set(touched.filter((id) => !around.has(id)));
+}
+
 export function resolveParents(nodes: readonly AggregateNode[]): Map<string, string | undefined> {
   const byId = new Map(nodes.map((n) => [n.id, n] as const));
   const out = new Map<string, string | undefined>();

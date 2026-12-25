@@ -92,7 +92,7 @@ describe('finding lockfiles', () => {
     put('b/composer.lock', '');
     put('c/.npmrc', '\0');
     expect(missed()).toEqual(['a/package-lock.json unreadable :1', 'a/package.json unreadable', 'b/composer.lock unreadable :1']);
-    expect(read({}, 'gone')).toEqual({ installed: { lockfiles: [], packages: [], notChecked: [] }, unused: [] });
+    expect(read({}, 'gone')).toEqual({ installed: { lockfiles: [], packages: [], notChecked: [] }, neverSend: [], unused: [], files: expect.any(Array) as unknown });
   });
 });
 
@@ -114,6 +114,8 @@ describe('what is not checked', () => {
     put('own/package-lock.json', npm({ b: '1.0.0' }));
     put('own/deep/package.json', wants('b'));
     expect(missed()).toEqual(['examples/demo/package.json not-in-lockfile', 'own/deep/package.json not-in-lockfile']);
+    expect(installed().lockfiles.map(({ file, members }) => [file, members])).toEqual([['own/package-lock.json', undefined], ['package-lock.json', ['../beside', 'packages/in']]]);
+    expect(installed()).not.toHaveProperty('unheld');
   });
 
   it('nothing more about a project whose lockfile cannot be read', () => {
@@ -122,6 +124,9 @@ describe('what is not checked', () => {
     put('packages/a/package.json', wants('a'));
     expect(missed()).toEqual(['package-lock.json unreadable (merge conflict) :2']);
     expect(installed().lockfiles).toEqual([]);
+    // but the history of its findings has to know that it is still there
+    put('packages/nothing/package.json', { name: 'x' });
+    expect(installed().unheld).toEqual(['packages/a/package.json']);
   });
 
   it('formats lay does not know', () => {
@@ -268,6 +273,76 @@ describe('a package a project asks for and its lockfile does not have', () => {
   });
 });
 
+describe('a small file that is made to take long', () => {
+  const LONG = 100_000;
+  const quick = (work: () => void): void => {
+    const start = performance.now();
+    work();
+    expect(performance.now() - start).toBeLessThan(2000);
+  };
+
+  it('a .git file with a long line', () => {
+    put('package.json', wants('a'));
+    put('package-lock.json', npm({ a: '1.0.0' }));
+    put('dist/.git', `gitdir: x/worktrees/${' '.repeat(LONG)}/`);
+    put('dist/package-lock.json', npm({ z: '1.0.0' }));
+    quick(() => expect(missed()).toEqual(['dist/package-lock.json generated-folder']));
+  });
+
+  it('a long name under "resolutions"', () => {
+    put('package.json', { ...wants('a'), resolutions: { [`${'a'.repeat(LONG)}/`]: '1.0.0', 'x/@scope/b': '2.0.0', 'x/c': '1.0.0' } });
+    put('yarn.lock', '# yarn lockfile v1\n\na@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/a/-/a-1.0.0.tgz#x"\n');
+    quick(() => expect(found()).toEqual(['yarn.lock a']));
+  });
+
+  it('many spaces in a key of a newer yarn', () => {
+    put('package.json', { ...wants('a'), name: 'made-up' });
+    const key = `a@npm:^1.0.0,  a@npm:~1.0.0${' '.repeat(LONG)}x`;
+    put('yarn.lock', `__metadata:\n  version: 8\n\n? "${key}"\n: version: 1.0.0\n  resolution: "a@npm:1.0.0"\n  linkType: hard\n\n"made-up@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "made-up@workspace:."\n  dependencies:\n    a: "npm:^1.0.0"\n  linkType: soft\n`);
+    quick(() => expect(found()).toEqual(['yarn.lock a']));
+  });
+
+  describe('a yarn.lock', () => {
+    const many = (n: number, line: (i: number) => string): string => Array.from({ length: n }, (_, i) => line(i)).join('');
+    const classic = (body: string): string => `# yarn lockfile v1\n\n${body}`;
+    const version = (i: number): string => `a@${i}:\n  version "1.0.${i}"\n  resolved "https://registry.yarnpkg.com/a/-/a-1.0.${i}.tgz#x"\n`;
+    const berry = (body: string): string => `__metadata:\n  version: 8\n\n${body}`;
+    const resolved = (resolution: string): string => `"a@npm:^1.0.0":\n  version: 1.0.0\n  resolution: ${JSON.stringify(resolution)}\n  linkType: hard\n`;
+    beforeEach(() => put('package.json', wants('a')));
+
+    it.each([
+      ['in many entries that each ask for one that is not there', classic(many(8000, (i) => `${version(i)}  dependencies:\n    a none\n`)), 8000],
+      ['in many entries, asked for by many others', classic(many(4000, version) + many(4000, (i) => `b${i}@1:\n  version "1.0.0"\n  dependencies:\n    a none\n`)), 8000],
+      ['in many entries, asked for many times by one', classic(`${many(4000, version)}b@1:\n  version "1.0.0"\n  dependencies:\n${many(8000, (i) => `    a none${i}\n`)}`), 4001],
+      ['in many entries of a newer yarn', berry(many(4000, (i) => `"a@npm:${i}":\n  version: 1.0.${i}\n  resolution: "a@npm:1.0.${i}"\n  dependencies:\n    a: none\n`)), 4000],
+    ])('with one name %s', (_what, text, packages) => {
+      put('yarn.lock', text);
+      quick(() => expect(found()).toHaveLength(packages));
+    });
+
+    it('with a patch of a patch of a patch, without an end', () => {
+      put('yarn.lock', berry(resolved('a@patch:'.repeat(40_000))));
+      quick(() => expect([found(), unsent()]).toEqual([['yarn.lock a'], ['a other-registry']]));
+      // one that is patched twice is still the package from the registry
+      put('yarn.lock', berry(resolved(`a@patch:${encodeURIComponent(`a@patch:${encodeURIComponent('a@npm:1.0.0')}#./one.patch`)}#./two.patch`)));
+      expect([found(), unsent()]).toEqual([['yarn.lock a'], []]);
+    });
+  });
+
+  it('a pattern with many stars under "exclude"', () => {
+    const exclude = ['a*a*a*a*a*a*a*a*b', '**/{x,y*z*z*z*z}', '**/a/**/b/**/c/**/d/**/e'];
+    put('lay.config.json', { exclude });
+    put('package.json', wants('a'));
+    put('package-lock.json', npm({ a: '1.0.0' }));
+    put(`${'a'.repeat(120)}/package-lock.json`, npm({ z: '1.0.0' }));
+    quick(() => {
+      const { config, warnings } = loadConfigDetailed(root);
+      expect([config.exclude, warnings]).toEqual([exclude, []]);
+      expect(installed(config).lockfiles).toHaveLength(2);
+    });
+  });
+});
+
 describe('a folder lay takes for generated files', () => {
   it.each(['build', 'out', 'dist', 'worktrees/one', 'packages/build', 'dist/deep/er'])('is not read, and its lockfile is said: %s', (folder) => {
     put('package.json', wants('a'));
@@ -299,11 +374,111 @@ describe('a folder lay takes for generated files', () => {
     expect(lockfilesIn(root).sort()).toEqual(['build/package-lock.json', 'package-lock.json']);
   });
 
+  it('is quiet about another checkout of a submodule, and not about a submodule in a folder "worktrees"', () => {
+    const at = (folder: string, git: string): void => {
+      put(`${folder}/.git`, `gitdir: ${git}\n`);
+      put(`${folder}/package-lock.json`, npm({ z: '1.0.0' }));
+    };
+    // git names a submodule by its folder
+    at('worktrees/x', '../../.git/modules/worktrees/x');
+    at('worktrees/far', 'C:/x/.git/modules/worktrees/far');
+    at('worktrees/deep', '../../.git/modules/a/modules/worktrees/deep');
+    at('worktrees/one', '../../.git/modules/sub/worktrees/one');
+    at('worktrees/two', 'C:/modules/x/.git/worktrees/two');
+    at('dist', '../.git/worktrees/dist');
+    expect(missed()).toEqual(['deep', 'far', 'x'].map((name) => `worktrees/${name}/package-lock.json generated-folder`));
+  });
+
+  it('asks git\'s own folder when the address can mean both', () => {
+    for (const name of ['part', 'other']) {
+      put(`libs/worktrees/${name}/.git`, `gitdir: ../../../.git/modules/libs/worktrees/${name}\n`);
+      put(`libs/worktrees/${name}/package-lock.json`, npm({ z: '1.0.0' }));
+      put(`.git/modules/libs/worktrees/${name}/HEAD`, 'ref: refs/heads/main\n');
+    }
+    put('.git/modules/libs/worktrees/other/commondir', '../..\n');
+    expect(missed()).toEqual(['libs/worktrees/part/package-lock.json generated-folder']);
+  });
+
   it('still says what needs a package when the project runs', () => {
     put('package.json', { private: true, workspaces: ['packages/*'], devDependencies: { b: '^1.0.0' } });
     put('packages/build/package.json', { name: 'build', dependencies: { b: '^1.0.0' } });
     put('yarn.lock', '# yarn lockfile v1\n\nb@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/b/-/b-1.0.0.tgz#x"\n');
     expect(installed().packages.map((p) => p.dev)).toEqual([false]);
+  });
+});
+
+describe('the files to look at again', () => {
+  /** Relative to the project, of those that are not there. */
+  const awaited = (config?: LayConfig, folder = ''): string[] => read(config, folder).files.filter((file) => !fs.existsSync(file)).map((file) => path.relative(path.join(root, folder), file).replaceAll('\\', '/'));
+  const NPM_LOCKS = ['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+  const REGISTRIES = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'pnpm-workspace.yaml'];
+  const inside = (folder: string, files: string[]): string[] => files.filter((f) => path.posix.dirname(f) === folder).map((f) => path.posix.basename(f)).sort();
+
+  it('are those that are there, each once', () => {
+    for (const file of ['package.json', 'package-lock.json', 'web/package.json', 'web/.npmrc', 'api/composer.json', 'api/composer.lock', 'dist/package.json', 'dist/lay.config.json', 'rust/Cargo.lock']) put(file, file.endsWith('.json') ? {} : '');
+    put('web/index.js', '');
+    const { files } = read();
+    expect(new Set(files).size).toBe(files.length);
+    expect(files.every((file) => path.isAbsolute(file))).toBe(true);
+    const there = files.filter((file) => fs.existsSync(file)).map((file) => path.relative(root, file).replaceAll('\\', '/'));
+    expect(there.sort()).toEqual(['api/composer.json', 'api/composer.lock', 'dist/lay.config.json', 'dist/package.json', 'package-lock.json', 'package.json', 'rust/Cargo.lock', 'web/.npmrc', 'web/package.json']);
+  });
+
+  it('are also every lockfile and settings file that can come beside a package.json, with a lockfile or without', () => {
+    put('package.json', { name: 'top' });
+    put('apps/web/package.json', wants('a'));
+    put('apps/api/package.json', wants('a'));
+    put('apps/api/yarn.lock', '# yarn lockfile v1\n');
+    // a lockfile whose package.json is not there yet
+    put('apps/new/package-lock.json', npm({}));
+    expect(inside('apps/web', awaited())).toEqual([...NPM_LOCKS, ...REGISTRIES, 'lay.config.json'].sort());
+    expect(inside('apps/api', awaited())).toEqual([...NPM_LOCKS.filter((n) => n !== 'yarn.lock'), ...REGISTRIES, 'lay.config.json'].sort());
+    expect(inside('apps/new', awaited())).toEqual([...NPM_LOCKS.filter((n) => n !== 'package-lock.json'), ...REGISTRIES, 'lay.config.json', 'package.json'].sort());
+  });
+
+  it('are fewer beside a composer.json, above a lockfile, and in a folder for generated files', () => {
+    put('api/composer.json', { require: { 'vendor/x': '^1.0' } });
+    put('deep/er/web/package.json', wants('a'));
+    put('deep/er/web/package-lock.json', npm({ a: '1.0.0' }));
+    put('packages/build/package.json', wants('a'));
+    expect(inside('api', awaited())).toEqual(['composer.lock', 'lay.config.json']);
+    // the registries of every folder above a lockfile count for it
+    expect(inside('deep/er', awaited())).toEqual([...REGISTRIES].sort());
+    expect(inside('deep', awaited())).toEqual([...REGISTRIES].sort());
+    // in a folder for generated files lay names the lockfiles and does not read them, and the names kept here count
+    expect(inside('packages/build', awaited())).toEqual([...NPM_LOCKS, 'lay.config.json'].sort());
+    // most builds write a package.json that asks for nothing: a lockfile is not to be expected there
+    put('packages/ui/dist/esm/package.json', { type: 'module' });
+    expect(inside('packages/ui/dist/esm', awaited())).toEqual(['lay.config.json']);
+    expect(inside('packages', awaited())).toEqual([]);
+  });
+
+  it('go up to the repository, and take in what the settings leave out', () => {
+    mkdirSync(path.join(root, '.git'));
+    put('apps/web/old/package.json', wants('a'));
+    const files = awaited({ exclude: ['old'] }, 'apps/web');
+    for (const folder of ['.', '..', '../..']) expect(inside(folder, files), folder).toEqual(expect.arrayContaining(['.npmrc', 'composer.lock', 'lay.config.json', 'package-lock.json']) as unknown as string[]);
+    expect(inside('old', files)).toContain('lay.config.json');
+    expect(files.some((f) => f.startsWith('../../../'))).toBe(false);
+  });
+
+  it('notice the first lockfile, neverSend and registry of a folder', () => {
+    put('package.json', { workspaces: ['packages/*'], ...wants('a') });
+    put('package-lock.json', npm({ a: '1.0.0' }, ['packages/a']));
+    put('packages/a/package.json', wants('a'));
+    put('apps/web/package.json', wants('a'));
+    const { files } = read();
+    for (const [file, content, change] of [
+      ['apps/web/package-lock.json', npm({ a: '1.0.0' }), () => installed().lockfiles.length],
+      ['packages/a/lay.config.json', { security: { neverSend: ['a'] } }, () => unsent()],
+      ['packages/a/.npmrc', 'registry=https://npm.example.com/\n', () => unsent()],
+    ] as const) {
+      const before = JSON.stringify(change());
+      put(file, content);
+      expect(JSON.stringify(change()), file).not.toBe(before);
+      expect(files).toContain(path.join(root, file));
+      rmSync(path.join(root, file));
+    }
   });
 });
 
@@ -450,7 +625,23 @@ describe('what may be sent', () => {
     // a scope or a vendor alone means all of it
     expect(never('@ACME', 'open', 'a')).toEqual(['@acme/b never-send', 'a never-send', 'open/y never-send']);
     expect(never('*')).toHaveLength(6);
+    // also at a branch, which could not be looked up anyway: one day there is a release
+    put('composer.lock', JSON.stringify(composer('acme/x')).replace('1.0.0', 'dev-main'));
+    expect([never(), never('acme')]).toEqual([['acme/x version'], ['acme/x never-send']]);
+    put('composer.lock', composer('acme/x'));
     expect(never('@acme/c', 'b', 'x', '.')).toEqual([]);
+  });
+
+  it('is no package of the person\'s own: lay knows its name, and lists it nowhere', () => {
+    put('package.json', { name: 'shop', workspaces: ['ui'], dependencies: { '@acme/ui': '*', '@acme/near': 'file:../near' } });
+    put('ui/package.json', { name: '@acme/ui' });
+    put('package-lock.json', { lockfileVersion: 3, packages: { '': { workspaces: ['ui'] }, ui: { name: '@acme/ui', version: '1.0.0' }, 'node_modules/@acme/ui': { resolved: 'ui', link: true }, '../near': { name: '@acme/near', version: '1.0.0' }, 'node_modules/@acme/near': { resolved: '../near', link: true } } });
+    expect(read().installed).toMatchObject({ packages: [], own: ['npm/@acme/near', 'npm/@acme/ui'] });
+    expect(read({ security: { neverSend: ['@acme/ui', 'gone'] } }).unused).toEqual(['gone']);
+    // the project itself is not one of its packages
+    put('package-lock.json', { lockfileVersion: 3, packages: { '': { name: 'shop' } } });
+    rmSync(path.join(root, 'ui'), { recursive: true });
+    expect(read().installed).not.toHaveProperty('own');
   });
 
   it('is only what looks like a package in a version', () => {
@@ -491,6 +682,31 @@ describe('registry settings', () => {
   it('the public registry and its two copies are no other registry', () => {
     for (const host of ['registry.npmjs.org', 'registry.yarnpkg.com', 'registry.npmmirror.com']) expect(otherRegistryOf('a', [{ all: host, scopes: new Map() }])).toBeUndefined();
     expect(otherRegistryOf('a', [{ all: 'registry.npmjs.org.example.com', scopes: new Map() }])).toBe('registry.npmjs.org.example.com');
+  });
+});
+
+describe('settings made to keep lay busy', () => {
+  const quick = (work: () => void): void => {
+    const start = performance.now();
+    work();
+    expect(performance.now() - start).toBeLessThan(1500);
+  };
+
+  it('a pattern with many stars takes no longer than another, and still counts', () => {
+    const name = `${'a'.repeat(200)}c`;
+    put('package-lock.json', { lockfileVersion: 3, packages: { '': {}, [`node_modules/${name}`]: { version: '1.0.0', resolved: 'https://registry.npmjs.org/a/-/a.tgz' } } });
+    put('package.json', { dependencies: { [name]: '1' } });
+    const unsent = (pattern: string): number => read({ security: { neverSend: [pattern] } }).installed.packages.filter((p) => p.notSent).length;
+    quick(() => expect([unsent(`${'a*'.repeat(12)}b`), unsent(`${'a*'.repeat(12)}c`), unsent('*A*'), unsent('*a'), unsent('a*'), unsent('b*c')]).toEqual([0, 1, 1, 0, 1, 0]));
+  });
+
+  it('a line of spaces, or one with odd line ends, does not either', () => {
+    quick(() => {
+      expect(registriesOf(`registry${' '.repeat(80_000)}x`, 'npmrc')).toEqual({ scopes: new Map() });
+      expect(registriesOf(`${' '.repeat(80_000)}x`, 'yarnrc-1')).toEqual({ scopes: new Map() });
+      expect(registriesOf(`registry=${' '.repeat(80_000)}\u2028x`, 'npmrc').all).toBe('');
+      expect(registriesOf(`registry = https://two.example ${' '.repeat(80_000)}`, 'npmrc').all).toBe('two.example');
+    });
   });
 });
 

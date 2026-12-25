@@ -1,6 +1,7 @@
 /** The one row inside VS Code, which draws its own title row, icon bar and status bar. */
 import { PAGES, PLACES } from '../pages';
 import { activePage, useStore } from '../state';
+import { PLACE_COMMAND } from './IconBar';
 import { Icon } from './icons';
 import { MenuBar, type MenuInfo } from './Menu';
 import { GO, HELP, VIEW, item } from './menus';
@@ -21,7 +22,7 @@ export function HostRow({ narrow }: { narrow: boolean }) {
       </>
     ),
     items: () => [
-      ...PLACES.map((p) => item({ system: 'workbench.view.system', code: 'workbench.view.code', problems: 'workbench.view.problems', changes: 'workbench.view.scm', packs: 'workbench.view.extensions', security: 'workbench.view.system' }[p.id], p.label)),
+      ...PLACES.map((p) => item(PLACE_COMMAND[p.id], p.label)),
       '-',
       item('workbench.action.showCommands', 'Command Palette...'),
       item('workbench.action.openSettings', 'Settings'),

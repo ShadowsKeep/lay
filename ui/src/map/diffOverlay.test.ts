@@ -69,6 +69,16 @@ describe('computeDiffOverlay', () => {
     expect(o.extraEdges).toEqual([{ from: 'chunk:c', to: 'chunk:a', info: { status: 'removed', before: 4, after: 0 } }]);
   });
 
+  it('marks a closed folder in which something came, went or changed, but not the open one around it', () => {
+    const file = (path: string): EntitySummary => ({ id: `file:${path}`, kind: 'file', name: path, file: path });
+    const g = graph();
+    g.nodes = [{ ...g.nodes[0], id: 'chunk:apps', expanded: true }, { ...g.nodes[1], id: 'chunk:apps/shop', container: 'chunk:apps' }, { ...g.nodes[2], id: 'chunk:site' }];
+    const d = diff([], [file('apps/shop/new.ts')]);
+    expect([...computeDiffOverlay(g, d).nodeStatus]).toEqual([['chunk:apps/shop', 'changed']]);
+    d.entities.added = [];
+    d.entities.removed = [file('site/old.ts')];
+    expect([...computeDiffOverlay(g, d).nodeStatus]).toEqual([['chunk:site', 'changed']]);
+  });
   it('sorts removed edges deterministically and marks visible added entities', () => {
     const o = computeDiffOverlay(
       graph(),

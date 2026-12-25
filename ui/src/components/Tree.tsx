@@ -8,6 +8,8 @@ import { badgeFor } from '../issues';
 import { openBroken, openMenu, selectEntity, useStore } from '../state';
 import { errorMessage, fmtCompact, idTouchesFiles } from '../util';
 import { ErrorBox, Loading } from './common';
+import { rowId } from '../frame/Rows';
+import { createTyped, typedTo } from '../frame/typed';
 import { Turn } from '../frame/icons';
 
 const ROOT = '\u0000root';
@@ -17,7 +19,15 @@ type Row =
   | { type: 'status'; key: string; depth: number; loading: boolean; error?: string };
 
 /** What was opened and read stays when the side bar is closed or shows something else. */
-const kept = { rev: -1, children: new Map<string, TreeNode[]>(), open: new Set<string>(), opened: false };
+const kept = { rev: -1, children: new Map<string, TreeNode[]>(), open: new Set<string>(), opened: false, fold: undefined as (() => void) | undefined };
+
+/** Closes every folder but the project itself. */
+export function foldFiles(): void {
+  kept.fold?.();
+}
+
+const FOLDER: ReadonlySet<string> = new Set(['project', 'package', 'chunk']);
+const ROW = 22;
 
 export function Tree() {
   const rev = useStore((s) => s.dataRev);
@@ -35,23 +45,37 @@ export function Tree() {
   childrenRef.current = children;
   kept.children = children;
   kept.open = open;
+  kept.fold = () => {
+    setOpen(new Set((children.get(ROOT) ?? []).filter((n) => n.kind === 'project').map((n) => n.id)));
+    setCursor(null);
+  };
+  const typed = useRef(createTyped());
   const inflight = useRef(new Set<string>());
   const listRef = useRef<HTMLDivElement>(null);
 
-  const load = (key: string, force = false) => {
-    if (inflight.current.has(key)) return;
-    if (!force && childrenRef.current.has(key)) return;
+  const load = (key: string, force = false): Promise<TreeNode[] | void> => {
+    if (inflight.current.has(key)) return Promise.resolve();
+    if (!force && childrenRef.current.has(key)) return Promise.resolve();
     inflight.current.add(key);
     setLoading((prev) => new Set(prev).add(key));
-    api.tree(key === ROOT ? undefined : key).then(
+    return api.tree(key === ROOT ? undefined : key).then(
       (list) => {
-        setChildren((prev) => new Map(prev).set(key, Array.isArray(list) ? list : []));
+        if (!Array.isArray(list)) list = [];
+        const here = new Set(list.map((n) => n.id));
+        const gone = (childrenRef.current.get(key) ?? []).filter((n) => !here.has(n.id)).map((n) => n.id);
+        setChildren((prev) => {
+          const next = new Map(prev).set(key, list);
+          for (const id of gone) next.delete(id);
+          return next;
+        });
+        if (gone.length) setOpen((prev) => (gone.some((id) => prev.has(id)) ? new Set([...prev].filter((id) => !gone.includes(id))) : prev));
         setErrors((prev) => {
           if (!prev.has(key)) return prev;
           const m = new Map(prev);
           m.delete(key);
           return m;
         });
+        return list;
       },
       (e: unknown) => setErrors((prev) => new Map(prev).set(key, errorMessage(e))),
     ).finally(() => {
@@ -68,7 +92,13 @@ export function Tree() {
   useEffect(() => {
     const changed = kept.rev !== rev;
     kept.rev = rev;
-    for (const k of new Set([ROOT, ...childrenRef.current.keys(), ...open])) load(k, changed);
+    const has = new Set([...childrenRef.current.keys(), ...open]);
+    // from the top down: what is not there any more is not asked for
+    const again = async (key: string): Promise<void> => {
+      for (const n of (await load(key, true)) ?? []) if (has.has(n.id)) void again(n.id);
+    };
+    if (changed && childrenRef.current.has(ROOT)) void again(ROOT);
+    else for (const k of new Set([ROOT, ...has])) void load(k);
   }, [rev]);
 
   // a single top-level node (the project) opens by itself
@@ -119,7 +149,8 @@ export function Tree() {
     const walk = (key: string, depth: number, parentId: string | null, guard: Set<string>) => {
       const list = children.get(key);
       if (!list) {
-        if (loading.has(key) || errors.has(key))
+        // of the whole list, that is said over it
+        if (key !== ROOT && (loading.has(key) || errors.has(key)))
           out.push({ type: 'status', key, depth, loading: loading.has(key), error: errors.get(key) });
         return;
       }
@@ -151,9 +182,11 @@ export function Tree() {
     }
   }, [cursor, selectedId, rows.length]);
 
+  const at = nodeRows.findIndex((r) => r.node.id === cursor);
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!nodeRows.length) return;
-    const idx = nodeRows.findIndex((r) => r.node.id === cursor);
+    if (!nodeRows.length || e.ctrlKey || e.altKey || e.metaKey) return;
+    const idx = at;
+    const page = Math.max(1, Math.floor((listRef.current?.clientHeight ?? 0) / ROW) - 1);
     const cur = idx >= 0 ? nodeRows[idx] : undefined;
     const move = (i: number) => {
       const j = Math.max(0, Math.min(nodeRows.length - 1, i));
@@ -172,6 +205,12 @@ export function Tree() {
       case 'End':
         move(nodeRows.length - 1);
         break;
+      case 'PageDown':
+        move(Math.max(idx, 0) + page);
+        break;
+      case 'PageUp':
+        move(idx - page);
+        break;
       case 'ArrowRight':
         if (!cur) move(0);
         else if (cur.node.hasChildren && !open.has(cur.node.id)) toggle(cur.node);
@@ -186,17 +225,22 @@ export function Tree() {
       case ' ':
         if (cur) selectEntity(cur.node.id);
         break;
-      default:
-        return;
+      default: {
+        const text = typed.current(e.key, e.timeStamp);
+        const to = text ? typedTo(nodeRows.map((r) => r.node.name), idx, text) : -1;
+        if (to < 0) return;
+        move(to);
+      }
     }
     e.preventDefault();
     e.stopPropagation();
   };
 
   const rootError = errors.get(ROOT);
+  let nth = -1;
   return (
     <div class="tree">
-      <div class="tree-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown} role="tree" aria-label="Files">
+      <div class="tree-list" ref={listRef} tabIndex={0} onKeyDown={onKeyDown} role="tree" aria-label="Files" aria-activedescendant={at >= 0 ? rowId('Files', at) : undefined}>
         {!rootList && rootError ? <ErrorBox error={rootError} what="files" /> : null}
         {!rootList && !rootError ? <Loading text="Reading the files…" /> : null}
         {rootList && rootList.length === 0 ? <p class="side-note">No files were found.</p> : null}
@@ -227,16 +271,20 @@ export function Tree() {
             <div
               key={n.id}
               class={cls}
+              id={rowId('Files', ++nth)}
               data-id={n.id}
               role="treeitem"
+              aria-level={r.depth + 1}
               aria-expanded={n.hasChildren ? isOpen : undefined}
               aria-selected={n.id === selectedId}
               title={[n.id.slice(n.id.indexOf(':') + 1), [n.files > 1 && many(n.files, 'file'), many(n.loc, 'line')].filter(Boolean).join(', '), n.tags?.join(', ')].filter(Boolean).join('\n')}
-              onClick={() => {
+              onClick={(e) => {
                 setCursor(n.id);
                 selectEntity(n.id);
+                // the second click of a double click does not close it again
+                if (FOLDER.has(n.kind) && e.detail < 2) toggle(n);
               }}
-              onDblClick={() => (n.hasChildren && n.kind !== 'file' && n.kind !== 'class' ? toggle(n) : showOnCodeMap(n.id))}
+              onDblClick={() => !FOLDER.has(n.kind) && showOnCodeMap(n.id)}
               onContextMenu={(e) => {
                 setCursor(n.id);
                 openMenu(e, codeMenu(n));

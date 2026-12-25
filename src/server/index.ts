@@ -3,8 +3,10 @@
  *
  * - JSON API over the current ModelIndex (`getIndex()` is called per request, so swapping the
  *   served index in watch mode takes effect immediately).
- * - SSE on /api/events: event "model" with a ModelEvent payload, "parts" with a PartsEvent, comment pings every 25 s.
+ * - SSE on /api/events: event "model" with a ModelEvent payload, "parts" with a PartsEvent, "security" with a SecurityEvent, comment pings every 25 s.
  * - System layer (src/system/types.ts): GET /api/system and /api/system/node?id=.
+ * - /api/security and its buttons (src/security/service.ts). A route with `changes` answers only to lay's own page on
+ *   this computer.
  * - POST /api/open, when an editor started lay: its own browser does not follow vscode: links, so the page asks here.
  * - Live traffic (src/live/http.ts), when a handler is given: /api/live/* and /v1/*, answered before
  *   the Host check below because that handler applies its own (the Android emulator alias and
@@ -17,17 +19,20 @@
  *
  * Only node built-ins are used.
  */
-import { createReadStream, promises as fsp, type Stats } from 'node:fs';
+import { createReadStream, existsSync, promises as fsp, type Stats } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS } from '../model/types.js';
-import type { SystemState, AggregateRequest, MetaResponse, ModelDiff, ModelEvent, OpenRequest, PartsEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
+import type { SystemState, AggregateRequest, MetaResponse, ModelDiff, ModelEvent, OpenRequest, PartsEvent, SecurityEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
 import type { LiveHandler } from '../live/types.js';
+import { ON_THE_NETWORK, Refused, type SecurityService } from '../security/service.js';
 import { isSecretName } from '../system/runtime/secrets.js';
+import { textOf } from '../text.js';
 import {
   type ModelIndex,
   NotFoundError,
@@ -67,6 +72,8 @@ export interface ServerOptions {
   peekSystem?: () => { model?: SystemModel; state: SystemState; failed?: string };
   /** The live traffic routes. The caller owns the handler and closes it. */
   live?: LiveHandler<http.IncomingMessage, http.ServerResponse>;
+  /** The security check. The caller owns it and closes it. Absent => /api/security is 404. */
+  security?: SecurityService;
   watching?: boolean;
   /** True while a scan saved earlier is served and the files are being read again behind it. */
   refreshing?: () => boolean;
@@ -86,6 +93,12 @@ export interface RunningServer {
   notify(event: ModelEvent): void;
   /** A scan of the System model has ended. The revision, which counts code models, stays. */
   notifyParts(event: PartsEvent): void;
+  /** What the Security page shows has changed. */
+  notifySecurity(revision: number): void;
+  /** How many pages of lay are open and in view. */
+  pages(): number;
+  /** The routes that change something. */
+  changing: readonly string[];
   close(): Promise<void>;
 }
 
@@ -95,10 +108,13 @@ export const DEFAULT_HOST = '127.0.0.1';
 // ship one: the page asks for these.
 const VENDOR_FILES = new Map(['elk-api.js', 'elk-worker.min.js', 'elk.bundled.js'].map((name) => [`/vendor/elkjs/${name}`, `elkjs/lib/${name}`]));
 const require = createRequire(import.meta.url);
+const OWN_CLI = fileURLToPath(new URL('../cli.js', import.meta.url));
 
 const PORT_FALLBACKS = 10;
 const DEFAULT_PING_MS = 25_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+/** A button of the page says little. */
+const MAX_CHANGE_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_SOURCE_CONTEXT = 6;
 const MAX_SOURCE_CONTEXT = 500;
@@ -252,8 +268,7 @@ export async function readSourceExcerpt(root: string, file: string, line?: numbe
   const { abs, real, rel, size } = await projectFile(root, file, true);
   if (size > MAX_SOURCE_BYTES) throw badRequest(`file too large to preview: ${rel}`);
 
-  let text = await fsp.readFile(real, 'utf8');
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const text = textOf(await fsp.readFile(real));
   const all = text.split(/\r?\n/);
   if (all.length > 0 && all[all.length - 1] === '' && /\n$/.test(text)) all.pop();
   if (text === '') all.length = 0;
@@ -300,6 +315,13 @@ class Params {
     if (!/^[+-]?\d+$/.test(v.trim())) throw badRequest(`parameter ${name} must be an integer, got ${JSON.stringify(v)}`);
     const n = Number(v.trim());
     if (!Number.isSafeInteger(n)) throw badRequest(`parameter ${name} is out of range`);
+    return n;
+  }
+
+  /** A number of things: 0 or more. */
+  count(name: string): number | undefined {
+    const n = this.int(name);
+    if (n !== undefined && n < 0) throw badRequest(`parameter ${name} must be >= 0`);
     return n;
   }
 
@@ -382,8 +404,8 @@ export function parseAggregateRequest(body: unknown): AggregateRequest {
     req.root = b.root;
   }
   if (b.kinds !== undefined && b.kinds !== null) {
-    const kinds = stringArray(b.kinds, 'kinds');
-    if (kinds.length) req.kinds = validateRelationKinds(kinds, 'kinds');
+    // an empty list is an answer too: no kind of link
+    req.kinds = validateRelationKinds(stringArray(b.kinds, 'kinds'), 'kinds');
   }
   for (const key of ['externals', 'hideTests'] as const) {
     const v = b[key];
@@ -480,8 +502,8 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
   });
 }
 
-async function readJson(req: http.IncomingMessage): Promise<unknown> {
-  const text = await readBody(req, MAX_BODY_BYTES);
+async function readJson(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
+  const text = await readBody(req, limit);
   if (text.trim() === '') return {};
   try {
     return JSON.parse(text);
@@ -497,6 +519,17 @@ function fromOwnPage(req: http.IncomingMessage): boolean {
   } catch {
     return false;
   }
+}
+
+/** The body of a request that changes something, when it comes from lay's own page on this computer. */
+async function changeOf(req: http.IncomingMessage, isLocal: boolean): Promise<unknown> {
+  if (!isLocal) throw new HttpError(403, ON_THE_NETWORK);
+  if (!fromOwnPage(req)) throw new HttpError(403, 'forbidden: only lay’s own page may ask this');
+  // a form of another site cannot send this type
+  if (!/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'the body must be application/json');
+  return readJson(req, MAX_CHANGE_BYTES).catch((err: unknown) => {
+    throw err instanceof HttpError ? badRequest(err.message) : err;
+  });
 }
 
 function parseOpenRequest(body: unknown): OpenRequest {
@@ -515,6 +548,8 @@ interface RouteContext {
   params: Params;
   req: http.IncomingMessage;
   res: http.ServerResponse;
+  /** Of a route with `changes`. */
+  change?: unknown;
 }
 
 type RouteHandler = (ctx: RouteContext) => unknown | Promise<unknown>;
@@ -524,6 +559,8 @@ interface Route {
   handler: RouteHandler;
   /** The handler writes the response itself (SSE). */
   raw?: boolean;
+  /** It changes something: every request goes through `changeOf` first. */
+  changes?: true;
 }
 
 function listenOnce(server: http.Server, port: number, host: string): Promise<void> {
@@ -569,6 +606,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let revision = 0;
   let closing: Promise<void> | undefined;
   const clients = new Set<http.ServerResponse>();
+  /** Those of them that are a page of lay. */
+  const pages = new Set<http.ServerResponse>();
+
+  const security = (): SecurityService => {
+    if (!options.security) throw new HttpError(404, 'this server has no security check');
+    return options.security;
+  };
 
   const currentSystem = async (): Promise<SystemModel> => {
     const system = await options.getSystem?.();
@@ -585,6 +629,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ ix }) => ({
         ...meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
         ...(options.peekSystem ? { parts: partsOf(options.peekSystem()) } : {}),
+        ...(options.security ? { security: options.security.brief() } : {}),
+        ...(existsSync(OWN_CLI) ? { own: { node: process.execPath, cli: OWN_CLI } } : {}),
       }),
     },
     '/api/touches': {
@@ -606,7 +652,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ ix, params }) => {
         const opts: { kinds?: EntityKind[]; limit?: number } = {};
         const kinds = params.entityKinds('kinds');
-        const limit = params.int('limit');
+        const limit = params.count('limit');
         if (kinds) opts.kinds = kinds;
         if (limit !== undefined) opts.limit = limit;
         return search(ix(), params.str('q') ?? '', opts);
@@ -630,7 +676,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (kinds) req.kinds = kinds;
         if (externals !== undefined) req.externals = externals;
         if (hideTests !== undefined) req.hideTests = hideTests;
-        const maxNodes = params.int('maxNodes');
+        const maxNodes = params.count('maxNodes');
         if (maxNodes !== undefined) req.maxNodes = maxNodes;
         // Optional exact mode (same frontier as the aggregate request that drew the edge).
         if (params.has('expanded')) req.expanded = params.list('expanded');
@@ -647,7 +693,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           direction: params.oneOf('direction', ['out', 'in'] as const) ?? 'out',
         };
         const kinds = params.relationKinds('kinds');
-        const depth = params.int('depth');
+        const depth = params.count('depth');
         if (kinds) opts.kinds = kinds;
         if (depth !== undefined) opts.depth = depth;
         return flow(ix(), opts);
@@ -660,7 +706,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const to = params.required('to');
         const opts: { kinds?: RelationKind[]; max?: number } = {};
         const kinds = params.relationKinds('kinds');
-        const max = params.int('max');
+        const max = params.count('max');
         if (kinds) opts.kinds = kinds;
         if (max !== undefined) opts.max = max;
         return findPaths(ix(), from, to, opts);
@@ -675,8 +721,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const parent = params.str('parent');
         const sort = params.oneOf('sort', TABLE_SORT_KEYS);
         const dir = params.oneOf('dir', ['asc', 'desc'] as const);
-        const limit = params.int('limit');
-        const offset = params.int('offset');
+        const limit = params.count('limit');
+        const offset = params.count('offset');
         const q = params.str('q');
         if (kind) opts.kind = kind;
         if (parent) opts.parent = parent;
@@ -697,10 +743,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const kind = params.listOf<IssueKind>('kind', ISSUE_KINDS);
         const scope = params.str('scope');
         const q = params.str('q');
-        const limit = params.int('limit');
-        const offset = params.int('offset');
-        if (limit !== undefined && limit < 0) throw badRequest('parameter limit must be >= 0');
-        if (offset !== undefined && offset < 0) throw badRequest('parameter offset must be >= 0');
+        const limit = params.count('limit');
+        const offset = params.count('offset');
         if (severity) opts.severity = severity;
         if (kind) opts.kind = kind;
         if (scope !== undefined) opts.scope = scope;
@@ -715,15 +759,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ params }) => {
         const line = params.int('line');
         if (line !== undefined && line < 1) throw badRequest('parameter line must be >= 1');
-        const context = params.int('context');
-        if (context !== undefined && context < 0) throw badRequest('parameter context must be >= 0');
+        const context = params.count('context');
         return readSourceExcerpt(root, params.required('file'), line, context);
       },
     },
     '/api/diff': {
       method: 'GET',
-      handler: () => {
+      handler: ({ params }) => {
         const d = options.getDiff?.();
+        // none=1: for one who only wants to know if there is one
+        if (!d && params.bool('none')) return null;
         if (!d) throw new HttpError(404, 'no diff loaded (start with: lay serve --diff <git-ref>)');
         return d;
       },
@@ -739,6 +784,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return detail;
       },
     },
+    '/api/security': { method: 'GET', handler: () => security().answer() },
+    '/api/security/check': { method: 'POST', changes: true, handler: ({ change }) => security().check(change) },
+    '/api/security/snooze': { method: 'POST', changes: true, handler: ({ change }) => security().snooze(change) },
+    '/api/security/unsnooze': { method: 'POST', changes: true, handler: ({ change }) => security().unsnooze(change) },
+    '/api/security/settings': { method: 'POST', changes: true, handler: ({ change }) => security().settings(change) },
     '/api/open': {
       method: 'POST',
       handler: async ({ req }) => {
@@ -749,10 +799,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return {};
       },
     },
-    '/api/events': { method: 'GET', raw: true, handler: ({ req, res }) => openEvents(req, res) },
+    '/api/events': { method: 'GET', raw: true, handler: ({ req, res, params }) => openEvents(req, res, params.has('page')) },
   };
 
-  function openEvents(req: http.IncomingMessage, res: http.ServerResponse): void {
+  function openEvents(req: http.IncomingMessage, res: http.ServerResponse, saysPage: boolean): void {
     if (closing) {
       sendError(res, 503, 'server is shutting down');
       return;
@@ -768,12 +818,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     req.socket.setKeepAlive(true);
     res.write(`retry: 3000\n: connected r${revision}\n\n`);
     clients.add(res);
+    // a page of another site can open this too, but the browser says so
+    const isPage = saysPage && ['same-origin', undefined].includes(req.headers['sec-fetch-site'] as string | undefined);
+    if (isPage) pages.add(res);
     const drop = (): void => {
       clients.delete(res);
+      pages.delete(res);
     };
     req.on('close', drop);
     res.on('close', drop);
     res.on('error', drop);
+    if (isPage) options.security?.pageOpened();
   }
 
   function broadcast(chunk: string): void {
@@ -807,6 +862,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await route.handler(ctx);
       return;
     }
+    if (route.changes) ctx.change = await changeOf(req, checkHost);
     const result = await route.handler(ctx);
     sendJson(res, 200, result, head);
   }
@@ -852,7 +908,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
       }
     }
-    // SPA fallback: unknown non-/api paths serve index.html.
+    // A file that is not there is told, not answered with the page: a page left open over an update asks for the
+    // scripts of the older one. Addresses of the page itself have no file name in their first part.
+    if (/^assets(?:\/|$)|^api(?:\/|$)|^[^/]+\.[a-z0-9]+$/i.test(rel)) return sendError(res, 404, 'not found');
+    // SPA fallback: every other path serves index.html.
     await sendFile(res, indexFile, indexStat, method === 'HEAD', 'no-cache');
   }
 
@@ -904,7 +963,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) await handleApi(req, res, url);
       else await handleStatic(req, res, url);
     } catch (err) {
-      if (err instanceof HttpError) sendError(res, err.status, err.message);
+      if (err instanceof HttpError || err instanceof Refused) sendError(res, err.status, err.message);
       else if (isNotFound(err)) sendError(res, 404, (err as Error).message);
       else {
         const message = err instanceof Error ? err.message : String(err);
@@ -957,6 +1016,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     notifyParts(event: PartsEvent): void {
       broadcast(`event: parts\ndata: ${JSON.stringify(event)}\n\n`);
     },
+    notifySecurity(changed: number): void {
+      broadcast(`event: security\ndata: ${JSON.stringify({ revision: changed } satisfies SecurityEvent)}\n\n`);
+    },
+    pages: () => pages.size,
+    changing: Object.keys(routes).filter((name) => routes[name].changes),
     close(): Promise<void> {
       if (closing) return closing;
       closing = new Promise<void>((resolve) => {
@@ -969,6 +1033,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           }
         }
         clients.clear();
+        pages.clear();
         server.close(() => resolve());
         server.closeAllConnections();
       });

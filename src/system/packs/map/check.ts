@@ -290,7 +290,7 @@ export class MapCheck {
       this.verdict(file, decl.evidence, label, 'fail', message + partialNote(ends));
       return;
     }
-    this.verdict(file, decl.evidence, label, 'pass', `all ${ids.length - 1} step(s) are connected${partialNote(ends)}`);
+    this.verdict(file, decl.evidence, label, 'pass', `${ids.length === 2 ? 'its one step is' : `all ${ids.length - 1} steps are`} connected${partialNote(ends)}`);
   }
 
   /** The routing folder a file sits in, if its package has a file-system router. */

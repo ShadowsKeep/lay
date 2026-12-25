@@ -116,6 +116,13 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
   }
   for (const pack of options.extraPacks ?? []) register({ pack, source: 'local' });
 
+  const known = new Set([...byName.keys(), ...failures.map((f) => f.name)]);
+  const strange = options.only?.find((name) => !known.has(name));
+  if (strange !== undefined) throw new Error(`unknown pack "${strange}" (one of ${[...known].sort(compareStrings).join(', ')})`);
+  // a pack that is installed on another computer is no mistake, so this is only told
+  const gone = (options.config ?? config).disable?.filter((name) => !known.has(name)) ?? [];
+  if (gone.length) progress(`"disable" names ${gone.join(', ')}, and there is no pack with ${gone.length === 1 ? 'that name' : 'these names'} here`);
+
   const only = options.only?.length ? new Set(options.only) : undefined;
   const disabled = new Set([...(config.disable ?? []), ...(installed?.disable.keys() ?? [])]);
   const infos: PackRunInfo[] = [];
@@ -245,7 +252,7 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
   }
   if (dropped.length) {
     dropped.sort(compareStrings);
-    progress(`dropped ${dropped.length} link(s) with a missing end, e.g. ${dropped.slice(0, 3).join(', ')}`);
+    progress(`left out ${dropped.length} ${dropped.length === 1 ? 'link' : 'links'} with a missing end, e.g. ${dropped.slice(0, 3).join(', ')}`);
   }
   for (const issue of store.issues) if (issue.node !== undefined && !store.nodes.has(issue.node)) delete issue.node;
 

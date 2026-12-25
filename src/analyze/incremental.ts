@@ -226,7 +226,9 @@ export class IncrementalAnalyzer {
     for (const i of nested) claim(i, ownFolder(i));
     for (const i of top) claim(i);
     // What is outside every app is nobody's: the inferred program, not whichever app imported it.
-    for (const i of all) if (built[i].spec.kind === 'inferred') claim(i);
+    const inferred = all.filter((i) => built[i].spec.kind === 'inferred');
+    for (const i of inferred) claim(i, listed(i));
+    for (const i of inferred) claim(i);
     for (const i of nested) claim(i);
     return { owned, relOfAbsKey, countByProgram };
   }
@@ -255,10 +257,16 @@ export class IncrementalAnalyzer {
   private prepare(old?: BuiltProgram[]): RunContext {
     const discovery = discoverPrograms(this.rootAbs, this.options.tsconfig, this.excludes, this.scope);
     this.checkFileLimit(discovery);
-    if (!this.model) this.progress(`building ${discovery.specs.length} program(s): ${discovery.specs.map((s) => s.key).join(', ')}`);
+    const { length } = discovery.specs;
+    const quiet = this.model !== undefined || length < 20;
+    const first = discovery.specs.slice(0, 3).map((s) => s.key).join(', ');
+    if (!this.model) this.progress(`building ${length} ${length === 1 ? 'program' : 'programs'}: ${first}${length > 3 ? ` and ${length - 3} more` : ''}`);
     // Apps found in sub folders are type-checked with 'on' only (see typecheckEligible).
     if (this.mode !== 'on') for (const spec of discovery.specs) spec.shareGlobalTypes = spec.nestedDir !== undefined;
-    const built = buildPrograms(discovery.specs, this.cache, old);
+    // A folder with many apps takes minutes here.
+    const built = buildPrograms(discovery.specs, this.cache, old, (count) => {
+      if (!quiet && count % 10 === 0 && count < length) this.progress(`built ${count} of ${length} programs`);
+    });
     const ownership = this.computeOwnership(built);
     const packages = new PackageIndex(this.rootAbs);
     // A scoped scan of a monorepo still knows the names of its other workspace packages.
@@ -307,7 +315,7 @@ export class IncrementalAnalyzer {
       part.typechecked = true;
       n++;
     }
-    if (n) this.progress(`typecheck: ${n} file(s) in ${Date.now() - t0} ms`);
+    if (n) this.progress(`typecheck: ${n} ${n === 1 ? 'file' : 'files'} in ${Date.now() - t0} ms`);
     return n;
   }
 
@@ -317,11 +325,12 @@ export class IncrementalAnalyzer {
     discovery.specs.forEach((spec, i) => {
       const n = ownership.countByProgram[i] ?? 0;
       if (spec.kind === 'tsconfig') {
-        out.push({ level: 'info', message: `tsconfig ${spec.configRel}: ${n} files`, file: spec.configRel });
-        for (const e of spec.errors) out.push({ level: 'warn', message: `tsconfig ${spec.configRel}: ${e}`, file: spec.configRel });
+        const files = `${n} ${n === 1 ? 'file' : 'files'}`;
+        out.push({ level: 'info', message: `TypeScript settings for ${files}`, file: spec.configRel });
+        for (const e of spec.errors) out.push({ level: 'warn', message: e, file: spec.configRel });
       } else {
-        const dir = spec.key.startsWith('(inferred) ') ? ` (${spec.key.slice('(inferred) '.length)})` : '';
-        out.push({ level: 'info', message: `inferred program${dir}: ${n} files` });
+        const where = spec.key.startsWith('(inferred) ') ? ` in ${spec.key.slice('(inferred) '.length)}` : '';
+        out.push({ level: 'info', message: `${n === 1 ? `1 file${where} has` : `${n} files${where} have`} no tsconfig.json: read with the usual settings` });
       }
     });
     if (this.mode === 'auto' && ctx.decision.enabled && discovery.specs.some((s, i) => s.nestedDir !== undefined && ownership.countByProgram[i])) {
@@ -418,6 +427,17 @@ export class IncrementalAnalyzer {
     return out;
   }
 
+  /** Why 'auto' checked no file: it checks only what a tsconfig.json of the project itself lists. */
+  private uncheckedReason(ctx: RunContext): string | undefined {
+    if (this.mode !== 'auto') return undefined;
+    const { specs } = ctx.discovery;
+    const read = specs.filter((_, i) => ctx.ownership.countByProgram[i]);
+    if (!read.length || read.some((s) => s.kind === 'tsconfig' && s.nestedDir === undefined)) return undefined;
+    return read.some((s) => s.nestedDir !== undefined)
+      ? 'the apps are in sub folders; pass --typecheck on to check them'
+      : 'no tsconfig.json; pass --typecheck on to check anyway';
+  }
+
   private assemble(ctx: RunContext): Model {
     const partitions = Array.from(this.partitions.values());
     const files = partitions.filter((p) => p.typechecked).length;
@@ -430,7 +450,7 @@ export class IncrementalAnalyzer {
       packageDirs: ctx.discovery.packageDirs,
       partitions,
       globalDiagnostics: this.globalDiagnostics(ctx),
-      typecheck: typecheckInfo(ctx.decision, files),
+      typecheck: typecheckInfo(ctx.decision, files, this.uncheckedReason(ctx)),
       dependenciesInstalled: ctx.depsInstalled,
       ...(this.options.ignorePackages?.length ? { ignorePackages: this.options.ignorePackages } : {}),
     });
@@ -625,7 +645,7 @@ export class IncrementalAnalyzer {
 
     this.partitions = newPartitions;
     this.model = this.assemble(ctx);
-    this.progress(`update: ${changedSet.size} changed, ${reextracted.length} re-extracted in ${rounds} round(s)`);
+    this.progress(`update: ${changedSet.size} changed, ${reextracted.length} re-extracted in ${rounds} ${rounds === 1 ? 'round' : 'rounds'}`);
     return { model: this.model, changedFiles: Array.from(changedFiles).sort(compareStrings) };
   }
 

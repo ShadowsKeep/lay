@@ -11,9 +11,9 @@ import { IconButton } from '../frame/TitleRow';
 import { useAsync, useDebounced } from '../hooks';
 import { nameOfId } from '../issues';
 import { openMenu, selectEntity, setTable, useStore } from '../state';
-import { ENTITY_KINDS, fmtNum } from '../util';
+import { ENTITY_KINDS, baseName, fmtNum } from '../util';
 import { codeMenu, showOnCodeMap } from './code-menu';
-import { CodeIcon } from './Thing';
+import { CodeIcon, placeOf } from './Thing';
 import { kindWord, kindsWord } from './rows';
 
 const PAGE = 500;
@@ -32,12 +32,13 @@ const COLUMNS: readonly Column[] = [
   { key: 'kind', title: 'Kind', cls: 'c-kind' },
   { key: 'file', title: 'File' },
   { key: 'loc', title: 'Lines', cls: 'num', down: true },
-  { key: 'fanIn', title: 'Used by', cls: 'num', hint: 'How many others use it', down: true },
-  { key: 'fanOut', title: 'Uses', cls: 'num', hint: 'How many others it uses', down: true },
+  { key: 'fanIn', title: 'Used by', cls: 'num c-by', hint: 'How many others use it', down: true },
+  { key: 'fanOut', title: 'Uses', cls: 'num c-uses', hint: 'How many others it uses', down: true },
   { key: 'exported', title: 'Exported', cls: 'c-exported', down: true },
   { key: null, title: 'Tags', cls: 'c-tags' },
 ];
 
+const dirOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')));
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const GROUPS: Record<string, string> = { all: 'Everything', symbol: 'Functions and Types', structure: 'Files and Folders' };
 const kindsTitle = (kind: string) => GROUPS[kind] ?? capital(kindsWord(kind));
@@ -62,11 +63,22 @@ export function TablePage() {
   useEffect(() => {
     body.current?.querySelector('tr.on')?.scrollIntoView({ block: 'nearest' });
   }, [picked, data]);
+  /** Which end of the next page the keys go to, once it is read. */
+  const then = useRef<'first' | 'last' | undefined>(undefined);
+  useEffect(() => {
+    const row = then.current === 'last' ? rows.at(-1) : rows[0];
+    if (!data || !then.current) return;
+    then.current = undefined;
+    if (row) selectEntity(row.entity.id);
+  }, [data]);
 
   const choose = (kind: string): MenuItem => ({ text: kindsTitle(kind), checked: t.kind === kind, on: () => setTable({ kind }) });
   const go = (to: number) => setPage({ of: narrow, offset: to });
   // a function or a variable holds nothing: there is no "inside" to look in
   const inside = picked && (/^(chunk|package|file):/.test(picked) || rows.some((r) => r.entity.id === picked && r.entity.kind === 'class')) ? picked : null;
+  const kinds = t.kind === 'all' ? 'files, functions or types' : t.kind === 'symbol' ? 'functions or types' : t.kind === 'structure' ? 'files or folders' : kindsWord(t.kind);
+  const where = t.scopeId ? ` in ${nameOfId(t.scopeId)}` : '';
+  const nothing = q ? `No ${kinds}${where} have “${q}” in their name or file.` : `There are no ${kinds}${where || ' in this project'}.`;
   return (
     <div class="page-list">
       <header class="page-h">
@@ -115,13 +127,19 @@ export function TablePage() {
           const at = rows.findIndex((r) => r.entity.id === picked);
           const to: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1, PageDown: at + 20, PageUp: at - 20 };
           if (e.target !== e.currentTarget || !rows.length || e.ctrlKey || e.altKey || e.metaKey) return;
-          if (Object.hasOwn(to, e.key)) selectEntity(rows[Math.min(rows.length - 1, Math.max(0, to[e.key]))].entity.id);
+          if ((e.key === 'ArrowDown' || e.key === 'PageDown') && at === rows.length - 1 && offset + PAGE < total) {
+            then.current = 'first';
+            go(offset + PAGE);
+          } else if ((e.key === 'ArrowUp' || e.key === 'PageUp') && at === 0 && offset) {
+            then.current = 'last';
+            go(Math.max(0, offset - PAGE));
+          } else if (Object.hasOwn(to, e.key)) selectEntity(rows[Math.min(rows.length - 1, Math.max(0, to[e.key]))].entity.id);
           else if (e.key === 'Enter' && at >= 0) showOnCodeMap(rows[at].entity.id);
           else return;
           e.preventDefault();
         }}
       >
-        <table>
+        <table class={`sort-${t.sort}`}>
           <thead>
             <tr>
               {COLUMNS.map((c) => (
@@ -148,20 +166,26 @@ export function TablePage() {
                   </span>
                 </td>
                 <td class="c-kind dim">{kindWord(e.kind)}</td>
-                <td title={e.file}>
-                  {e.kind === 'file' ? context : e.file}
-                  {e.line ? `:${e.line}` : ''}
+                <td title={placeOf(e)}>
+                  <span class="file-at">
+                    {e.kind === 'file' || !e.line ? null : (
+                      <span class="file-name">
+                        {baseName(e.file ?? '')}:{e.line}
+                      </span>
+                    )}
+                    <span class={e.kind === 'file' ? 'file-name' : 'dim'}>{e.kind === 'file' ? context : e.line ? dirOf(e.file ?? '') : e.file}</span>
+                  </span>
                 </td>
                 <td class="num">{loc === undefined ? '' : fmtNum(loc)}</td>
                 <td class="num">{fmtNum(fanIn)}</td>
-                <td class="num">{fmtNum(fanOut)}</td>
+                <td class="num c-uses">{fmtNum(fanOut)}</td>
                 <td class="c-exported">{e.exported ? <Icon name="check" /> : null}</td>
                 <td class="c-tags dim">{tags?.join(', ')}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        {error ? <ErrorBox error={error} what="table" /> : !data ? <p class="page-note">Reading the code…</p> : rows.length ? null : <p class="page-note">Nothing has this in its name or file.</p>}
+        {error ? <ErrorBox error={error} what="table" /> : !data ? <p class="page-note">Reading the code…</p> : rows.length ? null : <p class="page-note">{nothing}</p>}
       </div>
     </div>
   );

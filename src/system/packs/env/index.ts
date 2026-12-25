@@ -50,16 +50,23 @@ const configId = (file: string): string => `env:config:${file}`;
 const declares = (file: DeclarationFile, name: string): boolean =>
   file.vars.some((v) => v.name === name || (v.name.endsWith('*') && name.startsWith(v.name.slice(0, -1))));
 
+/** Does the file speak for its whole repository, and is the reader in it? One in a package speaks for that package. */
+function isWide(ctx: PackContext, file: string, reader: string): boolean {
+  const repository = ctx.repositoryFor(file);
+  if (repository !== '' && repository !== ctx.repositoryFor(reader)) return false;
+  const owner = ctx.packageFor(file)?.dir ?? '';
+  return owner === repository || !(repository === '' || owner.startsWith(`${repository}/`));
+}
+
 /** The declaration a read refers to: the closest one above it, else a repo-wide one (never a sibling package's). */
 function declarationFor(ctx: PackContext, files: readonly DeclarationFile[], name: string, reader: string): { file: DeclarationFile; near: boolean } | undefined {
   const scored = files
     .filter((f) => declares(f, name))
     .flatMap((f) => {
-      const owner = ctx.packageFor(f.file)?.dir ?? '';
       // a manifest speaks for its whole package, wherever in it the object is written
-      const dir = f.type === 'app-manifest' ? owner : dirOf(f.file);
+      const dir = f.type === 'app-manifest' ? (ctx.packageFor(f.file)?.dir ?? '') : dirOf(f.file);
       const near = dir === '' || reader.startsWith(`${dir}/`);
-      return near || owner === '' ? [{ file: f, near, depth: near ? dir.length : -1 }] : [];
+      return near || isWide(ctx, f.file, reader) ? [{ file: f, near, depth: near ? dir.length : -1 }] : [];
     });
   scored.sort((a, b) => Number(b.near) - Number(a.near) || b.depth - a.depth || PRIORITY[a.file.type] - PRIORITY[b.file.type] || compareStrings(a.file.file, b.file.file));
   return scored[0];

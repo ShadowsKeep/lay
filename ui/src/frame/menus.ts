@@ -1,7 +1,7 @@
 /** What is in the menus. Nearly all of it is commands. */
-import { GUIDE, THEMES, applies, commandOf, keyFor } from '../commands';
+import { GUIDE, THEMES, applies, commandOf, hasFilter, keyFor } from '../commands';
 import { askDesktop, desktop } from '../desktop';
-import { host, setThemeChoice, store } from '../state';
+import { activePage, host, setThemeChoice, store } from '../state';
 import type { MenuInfo, MenuItem } from './Menu';
 
 export { GUIDE };
@@ -62,6 +62,7 @@ export const VIEW: MenuInfo = {
     item('workbench.view.system', 'System'),
     item('workbench.view.code', 'Code'),
     item('workbench.view.problems', 'Problems Page'),
+    item('lay.view.security', 'Security'),
     item('workbench.view.scm', 'Changes'),
     item('workbench.view.extensions', 'Packs'),
     '-',
@@ -74,9 +75,11 @@ export const VIEW: MenuInfo = {
           item('lay.messages', 'Messages of the Scan'),
           '-',
           item('lay.map.fit'),
+          item('lay.map.zoomIn'),
+          item('lay.map.zoomOut'),
           item('lay.map.whole'),
           item('lay.map.overview'),
-          item('lay.map.unfoldAll'),
+          item(activePage(store.state)?.kind === 'map' ? 'lay.codeMap.unfold' : 'lay.map.unfoldAll'),
           item('lay.map.foldAll'),
         ] as MenuItem[])),
   ],
@@ -89,7 +92,7 @@ export const GO: MenuInfo = {
     item('workbench.action.navigateForward', 'Forward'),
     '-',
     item('workbench.action.quickOpen'),
-    item('actions.find', 'Find on the Map'),
+    item('actions.find', hasFilter() ? 'Find in the List' : 'Find on the Map'),
     '-',
     item('lay.page.function', 'Functions and Routes'),
     item('lay.page.timers', 'Timers'),
@@ -105,7 +108,7 @@ export const GO: MenuInfo = {
 export const HELP: MenuInfo = {
   label: 'Help',
   items: () => [
-    ...(store.state.noFolder ? [item('workbench.action.openWalkthrough')] : []),
+    item('workbench.action.openWalkthrough'),
     item('workbench.action.showCommands'),
     '-',
     item('workbench.action.keybindingsReference'),

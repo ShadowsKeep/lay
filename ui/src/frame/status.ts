@@ -38,7 +38,7 @@ export function agoText(then: number, now: number): string | undefined {
 const KINDS = ['file', 'class', 'interface', 'type', 'enum', 'function', 'component', 'hook', 'method', 'property', 'variable', 'external'];
 const PACKS_SHOWN = 3;
 
-export function statusItems(meta: MetaResponse | null, live: LiveStatus, now: number, metaError?: string | null, inParts?: Found): StatusItem[] {
+export function statusItems(meta: MetaResponse | null, live: LiveStatus, now: number, metaError?: string | null, inParts?: Found, /** A page about the code is open. */ code = false): StatusItem[] {
   const items: StatusItem[] = [];
   const add = (item: StatusItem) => items.push(item);
   const offline = live === 'offline' || live === 'reconnecting';
@@ -48,8 +48,8 @@ export function statusItems(meta: MetaResponse | null, live: LiveStatus, now: nu
     return items;
   }
 
-  const code = normCounts(meta.issueCounts);
-  const found: Found = { error: code.error + (inParts?.error ?? 0), warn: code.warn + (inParts?.warn ?? 0) };
+  const inCode = normCounts(meta.issueCounts);
+  const found: Found = { error: inCode.error + (inParts?.error ?? 0), warn: inCode.warn + (inParts?.warn ?? 0) };
   const words = [found.error ? many(found.error, 'error') : '', found.warn ? many(found.warn, 'warning') : ''].filter(Boolean).join(', ') || 'No problems';
   add({ id: 'problems', text: words, hover: `${words}. Click to open the list.`, found, open: 'problems' });
   const messages = Array.isArray(meta.diagnostics) ? meta.diagnostics : [];
@@ -68,7 +68,8 @@ export function statusItems(meta: MetaResponse | null, live: LiveStatus, now: nu
   const files = many(counts.file ?? 0, 'file');
   const all = KINDS.filter((k) => counts[k]).map((k) => many(counts[k]!, kindWord(k), kindsWord(k)));
   if (counts.relations) all.push(many(counts.relations, 'link in the code', 'links in the code'));
-  add({ id: 'counts', text: parts?.parts ? `${many(parts.parts, 'part')}, ${many(parts.links ?? 0, 'link')}` : files, hover: all.join('\n') });
+  const does = (counts.function ?? 0) + (counts.method ?? 0) + (counts.component ?? 0) + (counts.hook ?? 0);
+  add({ id: 'counts', text: code ? [files, does && many(does, 'function')].filter(Boolean).join(', ') : parts?.parts ? `${many(parts.parts, 'part')}, ${many(parts.links ?? 0, 'link')}` : files, hover: all.join('\n') });
 
   const right = { right: true } as const;
   const again = parts?.state === 'pending' && parts.parts !== undefined;

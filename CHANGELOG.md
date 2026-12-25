@@ -1,5 +1,98 @@
 # Changelog
 
+## Unreleased
+
+- Closing the last tab goes to **Welcome**, with the project still open. Before, the same page opened again, so the x
+  looked broken and there was no way back to the start. Welcome is also under Help, and in a browser.
+- **Security has a page**, in the browser, the desktop app and VS Code (key `4`): the packages with known vulnerabilities,
+  the worst first, with the version that fixes each, a page for every package, and what could not be checked.
+  - It asks before it goes online, as `lay security` does. After your yes, an open page asks again once a day; the
+    question says so, and you can switch it off there or with `lay security --daily off`.
+  - What was not there at the last check is marked **NEW**, and what is not found any more is under **Gone** with the reason.
+  - **Snooze** puts a package aside until a day you choose. It comes back when something new is known about it.
+  - It follows your lockfiles: update a package, and the page changes.
+- **lay remembers which package names stayed on your computer** when you agreed to ask online. If one of them would be sent
+  later, for example because it was taken off `neverSend`, lay names it and asks again. `--online on` in a script does not
+  agree to that: it exits 2 and says what to do.
+- **After this update lay asks once more** before it goes online: lay 0.6 did not write those names down. A script with
+  `--online on` that ran with 0.6 in the same output folder exits 2 until you answer in a terminal, or run `lay security
+  --online off` and then `--online on`. In CI, where the folder is new each time, nothing changes.
+- Two projects that share one `--out` folder keep their own answer to the question. Before, each took away the other's.
+- Fixed: files made to be slow could hold lay up for minutes: a `neverSend` or `exclude` entry with many stars, an `.npmrc` or
+  `yarn.lock` with very long runs of spaces. Stars in `include`, `packInclude` and `exclude` cost nothing now, however many
+  there are. An entry longer than 1,000 characters, or one that is more than 1,000 patterns or 20,000 characters with its
+  braces written out, is left out, and lay says so; as an `--exclude` it is an error.
+- Fixed: text in a project's `lay.config.json` could change what the terminal shows, just before the question of `lay security`.
+- Fixed: when a virus scanner or a backup held one of lay's files for a moment, lay called the file damaged or told you to
+  delete it. Now it waits up to two seconds, and says what is going on.
+- Fixed: two links to lay's guides did nothing in the desktop app.
+- Fixed: Details could not be scrolled.
+- A new icon, in one style with the other tools of Shadows Keep, also in the browser tab and in the VS Code extension.
+- The installer for the Mac is built apart from a release and added to it when it is ready.
+- Every function of the pages, the start page and the commands is now on a list, some 1,700 lines, that is tried in a real
+  browser and a real terminal before a release (`npm run test:page`). Writing it found over 300 faults, large and small.
+  These were repaired:
+
+**The window**
+
+- Small and low windows work: menus, side bars, the panel and the page no longer lie over each other or outside the
+  window, down to 400 x 270.
+- A right click has a menu everywhere, with **Open in Editor** and **Copy Path** in the lists of files. `Shift+F10` opens
+  the same menu.
+- All lists work with the keyboard: arrows, Page Up and Page Down, Home and End, and typing the first letters of a name.
+  Lists and trees tell a screen reader where you are.
+- Escape empties a search field. A search, a filter and what is folded stay when you look at another place, and the panel
+  comes back on the tab you left it at.
+- `Ctrl+P` finds a name by several words, and Enter always opens what is shown for the words you see.
+- In All code the headings no longer run into each other, and a narrow table keeps the name of the file: "Uses" is left
+  out there, unless the table is sorted by it. Headings and the Copy button have room for their words in every font, also in
+  those of Linux.
+- Right after the desktop app was ended by force, its folder can still be in use. Now the app
+  waits and tries again, and says why if no window can be opened.
+
+**The maps**
+
+- A double click opens every part: a service, a store, a timer, a file with settings.
+- The Code map has a menu on each box, works with the keyboard, and keeps your zoom and place when a box is opened.
+- The wheel no longer moves a map out of sight, and Find counts only what can be seen.
+- On Timers, the app of a timer and what it reads and writes are links too.
+
+**Code, Problems and Changes**
+
+- A page that could not be read has a button to try again. When only the problems in the code or only those between the
+  parts could be read, the page says so. Before, it showed the half as if it were all.
+- Files with a byte-order mark and files in UTF-16 are read right.
+- A click on what is gone is answered in Changes, and its name and path can be copied.
+
+**A folder that holds several repositories**
+
+- A call to an address lay does not know is no longer linked to the catch-all route (`/api/[...slug]`) of another
+  repository, which fits every call. A route written out is still found there. When the catch-all is meant, name the
+  variable with the address in `packOptions.http.apiEnv`.
+- A variable is no longer linked to the `.env.example` of another repository.
+- Code that no `tsconfig.json` lists no longer takes its global types from another repository, only those of Node.
+- When two repositories have a package of the same name, a call through it follows the caller's own.
+- The line that says what lay is building is short now, and with 20 programs or more lay says how far it is.
+
+**What lay finds**
+
+- `import './styles.css?url'` and other imports with a question mark for the bundler are found.
+- `# REGION=eu-1   # a remark` in an `.env.example` counts as an optional variable.
+- Problems names the framework when two have the same kind: "Unknown route (Next.js)", "Unknown route (Astro)".
+
+**The terminal**
+
+- One rule for exit codes: 0 done, 1 something was found, 2 lay could not do it. Before, some commands gave 1 for a
+  mistake in the command. **Look at your scripts if they tell the two apart.**
+- `lay check` fails when a rule in `lay.rules.json` could not be read. Before, it said "ok".
+- A `--tsconfig` that does not exist, a misspelled key in `lay.config.json`, an unknown pack or a wrong number is said.
+  Before, lay went on without a word.
+- `lay projects` prints a table, and JSON with `--json`. `lay security`, `lay diff` and `lay check` take `--json` too, and
+  `--help` works for every command.
+- `lay test` says which line of code made a connection pass.
+- Importing an access log with the wrong `--format` no longer keeps the file from being imported right afterwards.
+- The desktop app has what `lay live run` and `lay live env` need. Before, it was missing there.
+
 ## 0.6.1 (2026-12-25)
 
 - Fixed: lay stopped with "Maximum call stack size exceeded" on a project where some 1,500 files or more import each

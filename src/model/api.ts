@@ -51,11 +51,15 @@ export interface MetaResponse {
   dependenciesInstalled: boolean;
   /** True when a lay.rules.json was found and loaded. */
   hasRules: boolean;
+  /** The programs that run this server: Node, and the command line of lay. */
+  own?: { node: string; cli: string };
   /**
    * The System model, without waiting for a scan of it. Without counts: none was read yet. Absent: this server has none.
    * `generatedAt`: when these parts were read. `failed`: why they could not be read again (the older ones stay).
    */
   parts?: { state: SystemState; parts?: number; links?: number; packs?: string[]; generatedAt?: string; failed?: string };
+  /** The security check. `revision` grows with everything that GET /api/security shows; `checked`: a check is saved. Absent: this server has none. */
+  security?: { revision: number; checked: boolean };
 }
 
 /** GET /api/tree?id=<parent id, omit for root> — children for the tree pane. */
@@ -111,13 +115,15 @@ export interface EntityDetail {
   children: EntitySummary[];
   /** Grouped by kind & direction, groups sorted by RELATION_KINDS order then 'out' before 'in'; items sorted by evidenceCount desc then id. */
   relations: RelationGroup[];
-  /** Fan-in / fan-out over calls+references+renders+imports, counting distinct other entities. */
+  /** Fan-in / fan-out over every kind but exports, counting distinct other entities; for a folder the files outside it. */
   fanIn: number;
   fanOut: number;
   /** Issues located inside this entity (file/symbol: all of them; structure: first 200 by severity then position). */
   issues: IssueView[];
   /** Rolled-up counts of issues inside this entity (all severities). */
   issueCounts: IssueCounts;
+  /** It is part of the tests: hidden where tests are hidden. */
+  test?: boolean;
 }
 
 /** GET /api/relation?id= — one relation with full evidence. */
@@ -219,7 +225,7 @@ export interface EdgeDetail {
 export interface FlowNode {
   entity: EntitySummary;
   /** Relation that led here from the parent node (absent on the root). */
-  via?: { relationId: string; kind: RelationKind; evidence: Evidence[] };
+  via?: { relationId: string; kind: RelationKind; evidence: Evidence[]; /** How many places there are, when they are more than came with it. */ total?: number };
   /** True if this entity already appears higher in this branch (cycle) — not expanded further. */
   cycle?: boolean;
   /** True if depth limit reached and there are more children. */
@@ -278,7 +284,7 @@ export interface TableResult {
 export interface Cycle {
   /** Files in the cycle, sorted, as summaries. */
   files: EntitySummary[];
-  /** One concrete loop through the component, as relation ids, for display. */
+  /** The way round through all files and back to the first, as relation ids. Of a very big one: the shortest way round. */
   loop: string[];
 }
 
@@ -355,6 +361,11 @@ export interface ModelEvent {
 export interface PartsEvent {
   state: 'ready' | 'failed';
   changed: boolean;
+}
+
+/** The event "security": what GET /api/security answers has changed. */
+export interface SecurityEvent {
+  revision: number;
 }
 
 /** POST /api/open: a place in a file of the project, for the editor that started lay. Lines and columns count from 1. */

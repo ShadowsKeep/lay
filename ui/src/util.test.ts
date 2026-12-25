@@ -6,9 +6,9 @@ import {
   fmtCompact,
   fmtNum,
   idTouchesFiles,
-  kindsSummary,
   parseRelationId,
   relationLabel,
+  sentence,
   vscodeLink,
 } from './util';
 
@@ -89,7 +89,6 @@ describe('formatting and tables', () => {
   it('picks the dominant kind deterministically', () => {
     expect(dominantKind({ calls: 2, imports: 2, renders: 1 })).toBe('imports');
     expect(dominantKind({})).toBeUndefined();
-    expect(kindsSummary({ calls: 2, imports: 1 })).toBe('imports 1 · calls 2');
   });
   it('scales edge width with log(weight)', () => {
     expect(edgeStrokeWidth(1)).toBe(1);
@@ -97,5 +96,11 @@ describe('formatting and tables', () => {
     expect(edgeStrokeWidth(4)).toBeGreaterThan(edgeStrokeWidth(2));
     expect(edgeStrokeWidth(1e9)).toBe(5.5);
     expect(edgeStrokeWidth(0)).toBe(1);
+  });
+});
+
+describe('a sentence', () => {
+  it('ends in one full stop', () => {
+    expect(['Gone', 'Gone.', 'Gone?'].map(sentence)).toEqual(['Gone.', 'Gone.', 'Gone?']);
   });
 });

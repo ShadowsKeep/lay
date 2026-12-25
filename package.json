@@ -51,6 +51,7 @@
     "build:ui": "vite build --config ui/vite.config.ts && vite build --config ui/vite.config.ts --mode start && node scripts/ui-notices.mjs",
     "dev:ui": "vite --config ui/vite.config.ts",
     "test": "vitest run",
+    "test:page": "node e2e/run.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.library.json && tsc -p ui/tsconfig.json --noEmit && tsc -p vscode/tsconfig.json --noEmit",
     "build:library": "node scripts/build-library.mjs"
   },

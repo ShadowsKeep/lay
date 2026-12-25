@@ -13,27 +13,36 @@ function Copy({ text }: { text: string }) {
 }
 
 export function ConnectAi() {
-  const [setup, setSetup] = useState<{ command: string; json: string } | undefined>(undefined);
+  /** Null while it is asked for, undefined when it could not be made. */
+  const [setup, setSetup] = useState<{ command: string; json: string } | null | undefined>(null);
   const [saved, setSaved] = useState('');
-  useEffect(() => void aiSetup().then(setSetup), []);
+  const ask = () => void aiSetup().then(setSetup);
+  useEffect(ask, []);
+  const lines = (text: 'command' | 'json') =>
+    setup ? (
+      <Copy text={setup[text]} />
+    ) : setup === undefined ? (
+      <p class="tone-warn" role="status">
+        This could not be made.{' '}
+        <button class="text-link" onClick={ask}>
+          Try again
+        </button>
+      </p>
+    ) : null;
   return (
     <div class="text-page">
       <h1>Connect AI</h1>
       <p>An assistant can ask lay how your apps and code connect, instead of guessing. It reads your maps. It cannot change your code.</p>
-      {setup ? (
-        <>
-          <section>
-            <h2>Claude Code</h2>
-            <p>Run this once in a terminal.</p>
-            <Copy text={setup.command} />
-          </section>
-          <section>
-            <h2>Other tools</h2>
-            <p>Add this to the MCP servers of the tool.</p>
-            <Copy text={setup.json} />
-          </section>
-        </>
-      ) : null}
+      <section>
+        <h2>Claude Code</h2>
+        <p>Run this once in a terminal.</p>
+        {lines('command')}
+      </section>
+      <section>
+        <h2>Other tools</h2>
+        <p>Add this to the MCP servers of the tool.</p>
+        {lines('json')}
+      </section>
       <section>
         <h2>Skill</h2>
         <p>

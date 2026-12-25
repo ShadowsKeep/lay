@@ -85,6 +85,9 @@ const NAMES: Record<string, string> = {
   'import-cycle': 'Import cycle',
   'orphan-file': 'Unused file',
   'unused-export': 'Unused export',
+  'next/unknown-route': 'Unknown route (Next.js)',
+  'astro/unknown-route': 'Unknown route (Astro)',
+  'expo-router/unknown-route': 'Unknown route (Expo Router)',
   'env/undeclared': 'Undeclared variable',
   'env/unused': 'Unused variable',
   'map/missing-link': 'Link in your map, not found',
@@ -92,7 +95,9 @@ const NAMES: Record<string, string> = {
   'map/undeclared-link': 'Link not in your map',
   'map/ambiguous-ref': 'More than one part fits',
   'map/broken-flow': 'Flow in your map, not found',
-  'map/unparsable': 'Could not be read',
+  'map/unparsable': 'Your map, not readable',
+  'compose/unparsable': 'Compose file, not readable',
+  'compose/unknown-dependency': 'Service not found',
 };
 
 /** The name of a rule in plain words. A pack may bring rules that lay does not know: then its own name will do. */
@@ -123,8 +128,8 @@ export interface ProblemFilter {
 export interface Narrowed {
   shown: Problem[];
   bySeverity: Record<IssueSeverity, number>;
-  /** Every kind there is, the worst first, with how many are left of it. */
-  byKind: Array<[string, number]>;
+  /** Every kind there is, the worst first, with how many are left of it, and how many are switched off by how bad they are. */
+  byKind: Array<[string, number, number]>;
 }
 
 const EVERY = { error: true, warn: true, info: true };
@@ -137,7 +142,10 @@ export function narrowed(problems: readonly Problem[], f: ProblemFilter): Narrow
   return {
     shown: ofKind.filter(bad),
     bySeverity: countsOf(ofKind),
-    byKind: problemKinds(inside).map(({ kind, items }) => [kind, items.filter(bad).length]),
+    byKind: problemKinds(inside).map(({ kind, items }) => {
+      const left = items.filter(bad).length;
+      return [kind, left, items.length - left];
+    }),
   };
 }
 
@@ -165,6 +173,20 @@ export function notChecked(scan: { typecheck?: { enabled?: boolean; reason?: str
   return [
     ...(scan?.typecheck?.enabled === false ? [`Types were not checked${why ? ` (${why})` : ''}, so unknown names, unknown properties and wrong calls are not in this list.`] : []),
     ...(scan?.dependenciesInstalled === false ? ['The packages are not installed, so what they contain is not known.'] : []),
-    ...rulesErrors.map((e) => `lay.rules.json: ${e}`),
+    ...rulesErrors.map((e) => (e.startsWith('lay.rules.json') ? e : `lay.rules.json: ${e}`).replace(/\brules\[(\d+)\]/, (_, n: string) => `rule ${Number(n) + 1}`)),
   ];
+}
+
+interface Half {
+  read: boolean;
+  error?: string;
+}
+
+/** What to say beside a list that has only one half of the problems, or an old one. */
+export function missingOf(code: Half, parts: Half): string[] {
+  const halves = [
+    ['Problems in the code', code],
+    ['Problems between the parts', parts],
+  ] as const;
+  return halves.flatMap(([what, half]) => (half.error ? [`${what} could not be read: ${half.error}`] : half.read ? [] : [`${what} are not here yet. Still reading...`]));
 }

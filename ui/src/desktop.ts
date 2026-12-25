@@ -57,6 +57,18 @@ export function desktop(): Desktop | undefined {
 /** The last part of its path. */
 export const folderName = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 
+/** The folder that holds it. */
+export const within = (folder: string): string => folder.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
+
+/** The app and lay's server write one folder in two ways: C:\a\b and C:/a/b. Letters count, but not on Windows. */
+export function sameFolder(a: string, b: string): boolean {
+  const one = (folder: string) => {
+    const path = folder.replace(/\\/g, '/').replace(/\/+$/, '');
+    return /^[a-z]:/i.test(path) ? path.toLowerCase() : path;
+  };
+  return one(a) === one(b);
+}
+
 /** `at`: which of the folders opened before. */
 export function askDesktop(action: DesktopAction, at?: number): void {
   location.href = `lay:${action}${at === undefined ? '' : `/${at}`}`;

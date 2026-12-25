@@ -473,6 +473,29 @@ describe('externals are named after the bare import specifier', () => {
   });
 });
 
+describe('imports that end in a question for the bundler', () => {
+  it('mean the file in front of it', async () => {
+    const root = tempProject('lay-query-', {
+      'package.json': JSON.stringify({ name: 'query-app', version: '1.0.0' }, null, 2),
+      'tsconfig.json': JSON.stringify({ compilerOptions: { module: 'esnext', moduleResolution: 'bundler', target: 'es2022', paths: { '@/*': ['./src/*'] } }, include: ['src'] }),
+      'src/styles.css': 'a {}\n',
+      'src/work.ts': 'export const work = 1;\n',
+      'src/main.ts': [
+        "import styles from './styles.css?url';",
+        "import again from '@/styles.css?inline';",
+        "import Work from './work?worker';",
+        "import Same from '@/work.ts?worker&inline';",
+        "import gone from './gone.css?url';",
+        'export const all = [styles, again, Work, Same, gone];',
+        '',
+      ].join('\n'),
+    });
+    const model = await analyze({ root });
+    expect(model.issues.filter((i) => i.severity === 'error').map((i) => `${i.kind} ${i.target}`)).toEqual(['unresolved-import ./gone.css?url']);
+    expect(model.relations.filter((r) => r.kind === 'imports').map((r) => [r.to, r.evidence.map((e) => e.line)])).toEqual([['file:src/work.ts', [3, 4]]]);
+  });
+});
+
 describe('default excludes', () => {
   it('skips agent worktrees, tool caches and generated sites', async () => {
     const root = tempProject('lay-excl-', {

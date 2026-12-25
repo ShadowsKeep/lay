@@ -1,19 +1,25 @@
 /** The panel under the page: details of what is picked, problems, and live calls. */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { Observation } from '../../../src/live/types';
 import type { IssueSeverity } from '../../../src/model/types';
 import { Edge } from '../frame/Edge';
+import { emptiedByEscape } from '../frame/FilterField';
 import { Icon } from '../frame/icons';
 import { CommandButton } from '../frame/TitleRow';
+import { createLiveApi } from '../live/api';
+import { UNMATCHED_TEXT } from '../live/LiveFeed';
 import { LivePanel } from '../live/LivePanel';
 import { LiveToolbar } from '../live/LiveToolbar';
 import { useLive } from '../live/useLive';
 import { PAGES } from '../pages';
-import { activePage, hasDetailsColumn, openPage, store, useStore, type PanelTab } from '../state';
+import { activePage, hasDetailsColumn, openPage, panelShown, setPanelTab, setSetting, useStore, type PanelTab } from '../state';
 import { useSystem } from '../system/data';
+import { errorMessage, fmtNum } from '../util';
 import { NodeDetailPanel } from '../system/Detail';
 import { openCode, showOnMap } from '../system/PartsTree';
 import { screen, useScreen } from '../system/screen';
 import { useProblems, type KnownProblems } from './data';
+import { PanelTabs } from './PanelTabs';
 import { ProblemList, TONE } from './ProblemList';
 import { shownProblems } from './problems';
 import '../system/system.css';
@@ -24,45 +30,29 @@ const TABS: ReadonlyArray<readonly [PanelTab, string]> = [
   ['live', 'Live Calls'],
 ];
 
+/** The filter stays when the panel is closed. */
+const kept: { text: string; show: Record<IssueSeverity, boolean> } = { text: '', show: { error: true, warn: true, info: true } };
+
 export function Panel() {
   const besides = useStore(hasDetailsColumn);
-  const wanted = useStore((s) => s.panelTab);
+  const tab = useStore(panelShown);
   const full = useStore((s) => s.panelFull);
   // the details of code have a column of their own
   const tabs = TABS.filter(([id]) => id !== 'details' || !besides);
-  const tab = tabs.some(([id]) => id === wanted) ? wanted : 'problems';
   const problems = useProblems();
-  const strip = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState('');
-  const [show, setShow] = useState<Record<IssueSeverity, boolean>>({ error: true, warn: true, info: true });
+  const [text, setText] = useState(kept.text);
+  const [show, setShow] = useState(kept.show);
+  kept.text = text;
+  kept.show = show;
   return (
     <section class="panel" aria-label="Panel">
       {full ? null : <Edge which="panel" label="Panel size" />}
       <header class="panel-h">
-        <div
-          class="panel-tabs"
-          role="tablist"
-          ref={strip}
-          onKeyDown={(e) => {
-            const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-            if (!by) return;
-            e.preventDefault();
-            const next = tabs[(tabs.findIndex(([id]) => id === tab) + by + tabs.length) % tabs.length][0];
-            store.set({ panelTab: next });
-            requestAnimationFrame(() => strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
-          }}
-        >
-          {tabs.map(([id, title]) => (
-            <button key={id} role="tab" aria-selected={id === tab} tabIndex={id === tab ? 0 : -1} class={`panel-tab${id === tab ? ' on' : ''}`} onClick={() => store.set({ panelTab: id })}>
-              {title}
-              {id === 'problems' && problems.list.length ? <span class="badge">{problems.list.length}</span> : null}
-            </button>
-          ))}
-        </div>
+        <PanelTabs tabs={tabs} on={tab} choose={setPanelTab} more={(id) => (id === 'problems' && problems.list.length ? <span class="badge">{problems.list.length}</span> : null)} />
         <span class="grow" />
         {tab === 'problems' ? (
           <>
-            <input class="panel-filter" type="text" value={text} placeholder="Filter (e.g. text, !text)" aria-label="Filter the problems" spellcheck={false} autocomplete="off" onInput={(e) => setText(e.currentTarget.value)} />
+            <input class="panel-filter" type="text" value={text} placeholder="Filter (e.g. text, !text)" aria-label="Filter the problems" spellcheck={false} autocomplete="off" onInput={(e) => setText(e.currentTarget.value)} onKeyDown={emptiedByEscape(text, setText)} />
             {(['error', 'warn', 'info'] as const).map((s) => (
               <button key={s} class={`icon-button tone-${s}`} aria-pressed={show[s]} aria-label={SHOW[s]} title={SHOW[s]} onClick={() => setShow({ ...show, [s]: !show[s] })}>
                 <Icon name={TONE[s]} />
@@ -116,7 +106,7 @@ function PartDetails({ id }: { id: string }) {
 
 // ------------------------------------------------------------------ problems
 
-function Problems({ list, loading, error, more, text, show, clear }: KnownProblems & { text: string; show: Record<IssueSeverity, boolean>; clear: () => void }) {
+function Problems({ list, loading, error, missing, more, text, show, clear }: KnownProblems & { text: string; show: Record<IssueSeverity, boolean>; clear: () => void }) {
   const shown = useMemo(() => shownProblems(list, text, show), [list, text, show]);
   if (loading && !list.length) return <p class="panel-note">Reading the problems…</p>;
   if (!shown.length)
@@ -137,13 +127,45 @@ function Problems({ list, loading, error, more, text, show, clear }: KnownProble
       </p>
     );
   return (
-    <ProblemList label="Problems" list={shown} by="file">
-      {more ? <p class="panel-note">{more} more are not listed.</p> : null}
-    </ProblemList>
+    <>
+      {missing.map((m) => (
+        <p key={m} class="panel-note" role="status">
+          {m}
+        </p>
+      ))}
+      <ProblemList label="Problems" list={shown} by="file">
+        {more ? <p class="panel-note">{fmtNum(more)} more are not listed.</p> : null}
+      </ProblemList>
+    </>
   );
 }
 
 // ------------------------------------------------------------------ live calls
+
+/** A part or a link on the System map, which opens for it. */
+function toPlace(id: string): void {
+  const now = screen.get();
+  if (now?.active && now.view) {
+    if (now.view.nodes.some((n) => n.id === id) || !id.includes('|')) now.act.goNode(id);
+    else now.act.goLink(id);
+  } else openPage({ kind: 'system' }, false, { system: id });
+}
+
+const calls = createLiveApi();
+let latest: AbortController | undefined;
+/** Goes to where a call belongs, or says why it has no place. */
+async function onTheMap(call: Observation): Promise<string> {
+  latest?.abort();
+  const mine = (latest = new AbortController());
+  try {
+    const { id, reason } = await calls.where(call, mine.signal);
+    if (mine.signal.aborted) return '';
+    if (id) toPlace(id);
+    return id ? '' : `Not on the map: ${(reason && UNMATCHED_TEXT[reason]) || 'lay does not know where it belongs'}.`;
+  } catch (e) {
+    return mine.signal.aborted ? '' : errorMessage(e);
+  }
+}
 
 function LiveCalls() {
   const liveOn = useStore((s) => s.liveOn);
@@ -152,22 +174,15 @@ function LiveCalls() {
     return (
       <p class="panel-note">
         Live traffic is off.{' '}
-        <button class="text-link" onClick={() => store.set({ liveOn: true })}>
+        <button class="text-link" onClick={() => setSetting('live.enabled', true)}>
           Turn it on
         </button>
       </p>
     );
   return (
     <div class="panel-live system-view">
-      <LiveToolbar live={live} overlayOn={liveOn} onOverlayOn={(on) => store.set({ liveOn: on })} />
-      <LivePanel
-        live={live}
-        onPickLink={(id) => {
-          const now = screen.get();
-          if (now?.active && now.view) now.act.goLink(id);
-          else openPage({ kind: 'system' }, false, { system: id });
-        }}
-      />
+      <LiveToolbar live={live} overlayOn={liveOn} onOverlayOn={(on) => setSetting('live.enabled', on)} />
+      <LivePanel live={live} onPickLink={toPlace} onPickCall={onTheMap} />
     </div>
   );
 }

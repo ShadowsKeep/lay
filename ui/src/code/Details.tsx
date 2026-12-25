@@ -4,7 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { EntityDetail, IssueView, RelationGroup } from '../../../src/model/api';
 import type { RelationKind } from '../../../src/model/types';
 import { api } from '../api';
-import { copyText } from '../components/CopyButton';
+import { copy } from '../copy';
 import { ErrorBox } from '../components/common';
 import { openInEditor } from '../editor';
 import { Icon } from '../frame/icons';
@@ -12,12 +12,12 @@ import { MenuButton } from '../frame/Menu';
 import { Pane } from '../frame/Pane';
 import { IconButton } from '../frame/TitleRow';
 import { useAsync } from '../hooks';
-import { cleanIssues, compareIssueViews, isSeverity, issueRelated, normCounts, totalCounts } from '../issues';
+import { cleanIssues, compareIssueViews, isSeverity, issueRelated, nameOfId, normCounts, totalCounts } from '../issues';
 import { TONE } from '../panel/ProblemList';
 import { openBroken, select, setSelAncestors, useStore } from '../state';
 import { Excerpt } from '../system/bits';
-import { RELATION_KINDS, fmtNum } from '../util';
-import { codeMenu, showAbout, showCalls, showOnCodeMap } from './code-menu';
+import { RELATION_KINDS, fmtNum, pathScopeOfId } from '../util';
+import { codeMenu, hasBox, showAbout, showCalls, showOnCodeMap } from './code-menu';
 import { Sites, type Lines } from './Sites';
 import { CodeIcon, Some, Thing, placeOf } from './Thing';
 import { kindWord, linkTitle, linksText, many } from './rows';
@@ -70,7 +70,7 @@ function ThingDetails({ id }: { id: string }) {
   if (error)
     return status === 404 ? (
       <p class="side-note">
-        <code>{id}</code> {refreshing ? 'is not known yet: the files are being read again.' : 'is no longer in the scan.'}
+        <code>{pathScopeOfId(id)?.file ?? nameOfId(id)}</code> {refreshing ? 'is not known yet: the files are being read again.' : 'is no longer in the scan.'}
       </p>
     ) : (
       <ErrorBox error={error} what="details" />
@@ -79,6 +79,7 @@ function ThingDetails({ id }: { id: string }) {
   const e = d.entity;
   const line = e.range?.start?.line ?? 1;
   const inFile = !!e.file && !['project', 'package', 'chunk', 'external'].includes(e.kind);
+  const isFolder = ['project', 'package', 'chunk'].includes(e.kind);
   const links = d.relations ?? [];
   const total = (direction: 'in' | 'out') => links.filter((g) => g.direction === direction).reduce((n, g) => n + g.total, 0);
   const setMode = (mode: Lines) => {
@@ -95,7 +96,7 @@ function ThingDetails({ id }: { id: string }) {
           </span>
           <MenuButton
             cls="icon-button"
-            menu={{ label: 'More Actions...', face: <Icon name="more" />, items: () => [...codeMenu({ id, name: e.name, file: e.file, line: inFile ? line : undefined }), { text: 'Copy Id', on: () => void copyText(id) }] }}
+            menu={{ label: 'More Actions...', face: <Icon name="more" />, items: () => [...codeMenu({ id, name: e.name, file: e.file, line: inFile ? line : undefined }), { text: 'Copy Id', on: () => void copy(id) }] }}
           />
         </h3>
         <dl>
@@ -114,10 +115,10 @@ function ThingDetails({ id }: { id: string }) {
             <Fact name="Folder">{e.file}</Fact>
           ) : null}
           {e.loc === undefined ? null : <Fact name="Lines">{fmtNum(e.loc)}</Fact>}
-          <Fact name="Used by" title="How many others import, call, render or name it">
+          <Fact name="Used by" title={isFolder ? 'How many files outside it use something in it' : 'How many others import, call, render, name or build on it'}>
             {fmtNum(d.fanIn)}
           </Fact>
-          <Fact name="Uses" title="How many others it imports, calls, renders or names">
+          <Fact name="Uses" title={isFolder ? 'How many files and packages outside it are used by what is in it' : 'How many others it imports, calls, renders, names or builds on'}>
             {fmtNum(d.fanOut)}
           </Fact>
           {e.route ? <Fact name="Route">{e.route}</Fact> : null}
@@ -131,7 +132,7 @@ function ThingDetails({ id }: { id: string }) {
         {e.signature ? <pre class="signature">{e.signature}</pre> : null}
         {e.doc ? <p class="doc-text">{e.doc}</p> : null}
         <div class="button-row">
-          {e.kind === 'external' ? null : (
+          {!hasBox(id) ? null : (
             <button class="btn" onClick={() => showOnCodeMap(id)}>
               Show on the Code Map
             </button>
@@ -154,15 +155,46 @@ function ThingDetails({ id }: { id: string }) {
           </div>
         </Pane>
       ) : null}
+      {isFolder ? <FolderLinks id={id} /> : (
       <div class="links-h">
         <h4>Links</h4>
         <span class="dim">{links.length ? `${fmtNum(total('in'))} to it, ${fmtNum(total('out'))} from it` : 'none'}</span>
         <span class="grow" />
         <MenuButton cls="icon-button" menu={{ label: 'Code Lines under Links', face: <Icon name="more" />, items: () => LINES.map(([mode, text]) => ({ text, checked: mode === lines, on: () => setMode(mode) })) }} />
       </div>
+      )}
       {links.map((g) => (
         <LinksOf key={`${g.kind} ${g.direction}`} group={g} lines={lines} />
       ))}
+    </>
+  );
+}
+
+/** What the files of a folder have to do with the others: they are drawn between folders on the code map too. */
+function FolderLinks({ id }: { id: string }) {
+  const rev = useStore((s) => s.dataRev);
+  const { data, error } = useAsync(() => api.summary(id), id, rev);
+  if (error) return <ErrorBox error={error} what="links" />;
+  if (!data) return <p class="side-note">Reading the links…</p>;
+  const sides = [['in', 'Used by', data.dependedOnBy ?? []], ['out', 'Uses', data.dependsOn ?? []]] as const;
+  const [to, from] = sides.map(([, , items]) => items.reduce((n, x) => n + x.weight, 0));
+  return (
+    <>
+      <div class="links-h">
+        <h4>Links</h4>
+        <span class="dim">{to || from ? `${fmtNum(to)} to it, ${fmtNum(from)} from it` : 'none'}</span>
+      </div>
+      {sides.map(([side, title, items]) =>
+        items.length ? (
+          <Pane key={side} id={`folder ${side}`} title={title} count={items.length}>
+            <div class="rows">
+              <Some of={items} first={30}>
+                {(x) => <Thing key={x.entity.id} e={x.entity} about={linksText(x.kinds ?? {})} count={x.weight} />}
+              </Some>
+            </div>
+          </Pane>
+        ) : null,
+      )}
     </>
   );
 }
@@ -240,8 +272,9 @@ function LinkDetails({ from, to }: { from: string; to: string }) {
   // the same parts as on the map that drew the line, so that the numbers are the same too
   const expanded = useStore((s) => s.expanded);
   const root = useStore((s) => s.mapRoot);
-  const key = JSON.stringify([from, to, kinds, externals, hideTests, maxNodes, expanded, root]);
-  const { data: d, error, status } = useAsync(() => api.edge(from, to, { kinds, externals, hideTests, maxNodes, expanded, root: root ?? undefined }), key, rev);
+  // another setting of the map is read again, and what is shown stays until then
+  const shown = JSON.stringify([rev, kinds, externals, hideTests, maxNodes, expanded, root]);
+  const { data: d, error, status } = useAsync(() => api.edge(from, to, { kinds, externals, hideTests, maxNodes, expanded, root: root ?? undefined }), `${from} ${to}`, shown);
   if (error) return status === 404 ? <p class="side-note">This line is not on the map with what is shown now.</p> : <ErrorBox error={error} what="details" />;
   if (!d) return <p class="side-note">Reading the code…</p>;
   const links = d.relations ?? [];

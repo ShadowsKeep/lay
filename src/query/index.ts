@@ -54,7 +54,7 @@ export const PROJECT_ID = 'project:.';
 /** Aggregate default kinds: everything except `exports`. */
 export const DEFAULT_AGGREGATE_KINDS: readonly RelationKind[] = ['imports', 'calls', 'renders', 'references', 'extends', 'implements'];
 /** Fan-in / fan-out kinds (EntityDetail definition). */
-export const FAN_KINDS: readonly RelationKind[] = ['calls', 'references', 'renders', 'imports'];
+export const FAN_KINDS: readonly RelationKind[] = ['calls', 'references', 'renders', 'imports', 'extends', 'implements'];
 /** Flow default kinds (call/render tree). */
 export const DEFAULT_FLOW_KINDS: readonly RelationKind[] = ['calls', 'renders'];
 
@@ -95,6 +95,8 @@ const MAX_GROUP_ITEMS = 200;
 const MAX_EVIDENCE_PREVIEW = 5;
 const MAX_FLOW_EVIDENCE = 20;
 const MAX_FLOW_NODES = 2000;
+/** Files in a cycle of which the way round goes through every one. */
+const MAX_CYCLE_TOUR = 60;
 const MAX_EDGE_RELATIONS = 500;
 /** EntityDetail.issues cap for structure entities. */
 const MAX_DETAIL_ISSUES = 200;
@@ -646,14 +648,29 @@ export class ModelIndex {
     const fanKinds = new Set<RelationKind>(FAN_KINDS);
     const ins = new Map<EntityId, Set<EntityId>>();
     const outs = new Map<EntityId, Set<EntityId>>();
+    const put = (map: Map<EntityId, Set<EntityId>>, at: EntityId, other: EntityId): void => {
+      const known = map.get(at);
+      if (known) known.add(other);
+      else map.set(at, new Set([other]));
+    };
+    const foldersOf = new Map<EntityId, EntityId[]>();
+    const folders = (id: EntityId): EntityId[] => {
+      let list = foldersOf.get(id);
+      if (!list) foldersOf.set(id, (list = this.has(id) ? this.ancestors(id).flatMap((a) => (a.kind === 'chunk' || a.kind === 'package' ? [a.id] : [])) : []));
+      return list;
+    };
+    const fileOf = (id: EntityId): EntityId => {
+      const e = this.get(id);
+      return (e && this.fileEntityOf(e)?.id) ?? id;
+    };
     for (const r of this.relationList) {
       if (!fanKinds.has(r.kind) || r.from === r.to) continue;
-      let o = outs.get(r.from);
-      if (!o) outs.set(r.from, (o = new Set()));
-      o.add(r.to);
-      let i = ins.get(r.to);
-      if (!i) ins.set(r.to, (i = new Set()));
-      i.add(r.from);
+      put(outs, r.from, r.to);
+      put(ins, r.to, r.from);
+      // a folder is used by the files outside it, and uses those
+      const [from, to] = [folders(r.from), folders(r.to)];
+      for (const f of to) if (!from.includes(f)) put(ins, f, fileOf(r.from));
+      for (const f of from) if (!to.includes(f)) put(outs, f, fileOf(r.to));
     }
     this.fanInCache = new Map([...ins].map(([k, v]) => [k, v.size]));
     this.fanOutCache = new Map([...outs].map(([k, v]) => [k, v.size]));
@@ -689,7 +706,7 @@ export function toSummary(e: Entity): EntitySummary {
 }
 
 function externalsGroupSummary(): EntitySummary {
-  return { id: EXTERNALS_GROUP_ID, kind: 'external', name: 'externals' };
+  return { id: EXTERNALS_GROUP_ID, kind: 'external', name: 'Outside packages' };
 }
 
 /** Summary for an id that should exist; falls back to a stub derived from the id prefix. */
@@ -752,8 +769,8 @@ function byEvidenceCountDesc(a: Relation, b: Relation): number {
   return b.evidence.length - a.evidence.length || compareStrings(a.id, b.id);
 }
 
-function viaOf(r: Relation, maxEvidence: number): { relationId: string; kind: RelationKind; evidence: Evidence[] } {
-  return { relationId: r.id, kind: r.kind, evidence: r.evidence.slice(0, maxEvidence) };
+function viaOf(r: Relation, maxEvidence: number): { relationId: string; kind: RelationKind; evidence: Evidence[]; total?: number } {
+  return { relationId: r.id, kind: r.kind, evidence: r.evidence.slice(0, maxEvidence), ...(r.evidence.length > maxEvidence ? { total: r.evidence.length } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -911,12 +928,15 @@ export function search(ix: ModelIndex, q: string, opts?: { kinds?: EntityKind[];
   const query = (q ?? '').trim();
   if (!query) return [];
   const ql = query.toLowerCase();
+  const words = query.split(/\s+/);
   const kinds = opts?.kinds && opts.kinds.length ? new Set(opts.kinds) : undefined;
   const limit = clampInt(opts?.limit, 50, 1, 1000);
   const hits: Array<{ e: Entity; score: number }> = [];
   for (const entry of ix.searchEntries()) {
     if (kinds && !kinds.has(entry.e.kind)) continue;
-    const score = scoreEntry(entry, query, ql);
+    // of more than one word, each must be found, in any order
+    let score = scoreEntry(entry, query, ql);
+    if (!score && words.length > 1) for (const w of words) if (!(score = Math.min(score || Infinity, scoreEntry(entry, w, w.toLowerCase())))) break;
     if (score > 0) hits.push({ e: entry.e, score });
   }
   hits.sort(
@@ -969,6 +989,7 @@ export function entityDetail(ix: ModelIndex, id: EntityId): EntityDetail {
     fanOut: ix.fanOut(id),
     issues: (isStructureKind(e.kind) ? under.slice(0, MAX_DETAIL_ISSUES) : under).map((i) => issueView(ix, i)),
     issueCounts: ix.issueCounts(id),
+    ...(ix.isTest(id) ? { test: true } : {}),
   };
 }
 
@@ -980,7 +1001,7 @@ function externalsGroupDetail(ix: ModelIndex): EntityDetail {
   for (const x of exts) for (const r of ix.inRaw(x.id)) if (FAN_KINDS.includes(r.kind) && r.from !== r.to) users.add(r.from);
   fanIn = users.size;
   return {
-    entity: { id: EXTERNALS_GROUP_ID, kind: 'external', name: 'externals' },
+    entity: { id: EXTERNALS_GROUP_ID, kind: 'external', name: 'Outside packages' },
     ancestors: [],
     children: exts.map(toSummary),
     relations: [],
@@ -1138,7 +1159,7 @@ function buildFrontier(ix: ModelIndex, req: { root?: EntityId; expanded?: Entity
 
 export function aggregate(ix: ModelIndex, req: AggregateRequest): AggregateGraph {
   const { rootId, nodes, visible, liftEnd, dropped, max } = buildFrontier(ix, req);
-  const kinds = new Set<RelationKind>(req?.kinds && req.kinds.length ? req.kinds : DEFAULT_AGGREGATE_KINDS);
+  const kinds = new Set<RelationKind>(req?.kinds ?? DEFAULT_AGGREGATE_KINDS);
 
   interface Acc {
     from: EntityId;
@@ -1184,7 +1205,7 @@ export function aggregate(ix: ModelIndex, req: AggregateRequest): AggregateGraph
     const group: AggregateNode = {
       id: EXTERNALS_GROUP_ID,
       kind: 'external',
-      name: 'externals',
+      name: 'Outside packages',
       expanded: true,
       expandable: false,
       files: 0,
@@ -1619,7 +1640,7 @@ export function table(
   const primary = (a: (typeof rows)[number], b: (typeof rows)[number]): number => {
     switch (sort) {
       case 'name':
-        return compareStrings(a.e.name, b.e.name);
+        return compareStrings(a.e.name.toLowerCase(), b.e.name.toLowerCase()) || compareStrings(a.e.name, b.e.name);
       case 'kind':
         return kindIdx(a.e.kind) - kindIdx(b.e.kind);
       case 'file':
@@ -1728,37 +1749,43 @@ function computeCycles(ix: ModelIndex): Cycle[] {
       continue;
     }
     const members = new Set(comp);
-    // Shortest loop start -> ... -> start inside the component (BFS, sorted adjacency).
-    const parent = new Map<EntityId, Relation>();
-    const queue: EntityId[] = [start];
-    const seen = new Set<EntityId>([start]);
-    let closing: Relation | undefined;
-    for (let qi = 0; qi < queue.length && !closing; qi++) {
-      const u = queue[qi];
-      for (const r of adj.get(u) ?? []) {
-        if (!members.has(r.to)) continue;
-        if (r.to === start) {
-          closing = r;
-          break;
-        }
-        if (!seen.has(r.to)) {
-          seen.add(r.to);
-          parent.set(r.to, r);
-          queue.push(r.to);
+    /** The shortest way from a file to one that is looked for (BFS, sorted adjacency). */
+    const way = (from: EntityId, wanted: (id: EntityId) => boolean): Relation[] => {
+      const parent = new Map<EntityId, Relation>();
+      const queue: EntityId[] = [from];
+      const seen = new Set<EntityId>([from]);
+      for (let qi = 0; qi < queue.length; qi++) {
+        const u = queue[qi];
+        for (const r of adj.get(u) ?? []) {
+          if (!members.has(r.to)) continue;
+          if (wanted(r.to)) {
+            const back: Relation[] = [r];
+            for (let cur = r.from; cur !== from; cur = back[back.length - 1].from) back.push(parent.get(cur)!);
+            return back.reverse();
+          }
+          if (!seen.has(r.to)) {
+            seen.add(r.to);
+            parent.set(r.to, r);
+            queue.push(r.to);
+          }
         }
       }
-    }
+      return [];
+    };
+    // Round through all of them and back to the first. Of a very big one only the shortest way round is told.
     const loop: string[] = [];
-    if (closing) {
-      const rev: Relation[] = [closing];
-      let cur = closing.from;
-      while (cur !== start) {
-        const r = parent.get(cur)!;
-        rev.push(r);
-        cur = r.from;
+    let at = start;
+    if (comp.length <= MAX_CYCLE_TOUR) {
+      const left = new Set(comp.slice(1));
+      while (left.size) {
+        const steps = way(at, (id) => left.has(id));
+        if (!steps.length) break;
+        for (const r of steps) loop.push(r.id);
+        at = steps[steps.length - 1].to;
+        left.delete(at);
       }
-      for (let i = rev.length - 1; i >= 0; i--) loop.push(rev[i].id);
     }
+    for (const r of way(at, (id) => id === start)) loop.push(r.id);
     out.push({ files: comp.map((id) => summaryOrStub(ix, id)), loop });
   }
   out.sort((a, b) => compareStrings(a.files[0].id, b.files[0].id));

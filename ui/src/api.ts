@@ -24,6 +24,8 @@ import type {
   TreeNode,
 } from '../../src/model/api';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../../src/model/types';
+import type { SecurityAnswer } from '../../src/security/types';
+import { NO_ANSWER } from './util';
 
 export const API_BASE = '/api';
 
@@ -68,8 +70,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { Accept: 'application/json', ...(init?.headers ?? {}) },
     });
-  } catch (e) {
-    throw new ApiRequestError(0, `network error: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    throw new ApiRequestError(0, NO_ANSWER);
   }
   const text = await res.text();
   let body: unknown;
@@ -156,6 +158,10 @@ export const api = {
   meta(): Promise<MetaResponse> {
     return request('/meta');
   },
+  /** What the Security page shows, or, with the path of a button, what is true after it. */
+  security(button = '', body?: object): Promise<SecurityAnswer> {
+    return request(`/security${button}`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  },
   tree(id?: EntityId): Promise<TreeNode[]> {
     return request(`/tree${qs({ id })}`);
   },
@@ -213,10 +219,10 @@ export const api = {
   source(file: string, line: number, context = 6): Promise<SourceExcerpt> {
     return request(`/source${qs({ file, line, context })}`);
   },
-  /** null when the server has no baseline (404). */
+  /** null when the server has no baseline (an older server answers 404). */
   async diff(): Promise<ModelDiff | null> {
     try {
-      return await request<ModelDiff>('/diff');
+      return await request<ModelDiff | null>('/diff?none=1');
     } catch (e) {
       if (e instanceof ApiRequestError && e.status === 404) return null;
       throw e;
@@ -224,5 +230,5 @@ export const api = {
   },
 };
 
-/** The SSE endpoint (EventSource needs a URL, not a fetch). */
-export const EVENTS_URL = `${API_BASE}/events`;
+/** The SSE endpoint (EventSource needs a URL, not a fetch). `page`: somebody looks, unlike a program that listens. */
+export const EVENTS_URL = `${API_BASE}/events?page`;

@@ -3,9 +3,9 @@ import type { EntitySummary, IssueView, ModelDiff } from '../../../src/model/api
 import type { IssueSeverity } from '../../../src/model/types';
 import { sitesOf, type Site } from '../code/rows';
 import { cleanIssues, compareIssueViews } from '../issues';
-import { fmtNum, relationLabel } from '../util';
+import { fmtNum, many, relationLabel } from '../util';
 
-export type SectionId = 'broken' | 'fixed' | 'folders' | 'files' | 'code' | 'links';
+export type SectionId = 'broken' | 'notes' | 'fixed' | 'folders' | 'files' | 'code' | 'links';
 
 export interface ChangeRow {
   key: string;
@@ -25,6 +25,8 @@ export interface ChangeRow {
   entity?: string;
   /** Only in the older version. */
   gone?: true;
+  /** Of what is gone: its place then, to copy. */
+  path?: string;
   /** Where it was then. */
   was?: Array<{ at: string; text: string }>;
   /** Where in the code it is now. */
@@ -45,7 +47,6 @@ export interface ChangeSection {
 const FIELD = { signature: 'signature', exported: 'export', kind: 'kind', hash: 'code' } as const;
 const STRUCTURE = new Set(['project', 'package', 'chunk', 'file']);
 
-const many = (n: number, one: string): string => `${fmtNum(n)} ${one}${n === 1 ? '' : 's'}`;
 const place = (e: EntitySummary): string => (e.file ? `${e.file}${e.line ? `:${e.line}` : ''}` : '');
 const list = (words: readonly string[]): string => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''));
 
@@ -68,7 +69,7 @@ const entity = (e: EntitySummary, mark: 'A' | 'M' | 'D', more: Partial<ChangeRow
   text: e.name,
   about: STRUCTURE.has(e.kind) ? (e.file ?? '').slice(0, Math.max(0, (e.file ?? '').lastIndexOf('/'))) : place(e),
   title: `${e.name}\n${place(e)}`,
-  ...(mark === 'D' ? { gone: true as const } : { entity: e.id, ...(e.file && e.kind !== 'chunk' && e.kind !== 'package' && e.kind !== 'project' ? { sites: [{ file: e.file, line: e.line ?? 1 }] } : {}) }),
+  ...(mark === 'D' ? { gone: true as const, ...(place(e) ? { path: place(e), was: [{ at: place(e), text: '' }] } : {}) } : { entity: e.id, ...(e.file && e.kind !== 'chunk' && e.kind !== 'package' && e.kind !== 'project' ? { sites: [{ file: e.file, line: e.line ?? 1 }] } : {}) }),
   ...more,
 });
 
@@ -102,7 +103,10 @@ export function changeSections(d: ModelDiff): ChangeSection[] {
   // a scan of an older lay did not look for problems: then nothing is said about them
   if (d.issues && typeof d.issues === 'object') {
     const sorted = (x: unknown) => cleanIssues(x).sort(compareIssueViews);
-    sections.push(section('broken', 'Newly Broken', sorted(d.issues.added).map((i) => problem(i, false, still))));
+    const now = sorted(d.issues.added).map((i) => problem(i, false, still));
+    const notes = now.filter((r) => r.tone === 'info');
+    sections.push(section('broken', 'Newly Broken', now.filter((r) => r.tone !== 'info')));
+    if (notes.length) sections.push(section('notes', 'New Notes', notes));
     sections.push(section('fixed', 'Fixed', sorted(d.issues.removed).map((i) => problem(i, true, still))));
   }
   sections.push(
@@ -123,8 +127,16 @@ export function changeSections(d: ModelDiff): ChangeSection[] {
 }
 
 export function countText(s: ChangeSection): string {
+  if (s.id === 'notes') return many(s.rows.length, 'note');
   if (s.id === 'broken' || s.id === 'fixed') return s.rows.length ? many(s.rows.length, 'problem') : 'none';
   return [s.added && `${fmtNum(s.added)} added`, s.removed && `${fmtNum(s.removed)} removed`, s.changed && `${fmtNum(s.changed)} changed`].filter(Boolean).join(', ') || 'none';
+}
+
+/** What a version is called: "git:HEAD" is a name for lay itself. */
+export function versionName(source: string | undefined): string {
+  if (!source || source === 'working tree') return 'your files now';
+  const ref = source.replace(/^git:/, '');
+  return ref === 'HEAD' ? 'The last commit' : ref;
 }
 
 export type ListRow = { section: ChangeSection; open: boolean } | { row: ChangeRow; section: ChangeSection };

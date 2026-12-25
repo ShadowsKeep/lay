@@ -1,6 +1,6 @@
 /**
  * The tools. All but `scan` only read what an earlier scan or the live collector saved; `scan` writes to
- * lay's own output folder. No tool takes a folder to read: see projects.ts.
+ * lay's own output folder, and `security` notes there which names have to stay on this computer. No tool takes a folder to read: see projects.ts.
  */
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -8,10 +8,10 @@ import type { Entity, EntityKind, IssueSeverity } from '../model/types.js';
 import { STRUCTURE_KINDS, SYMBOL_KINDS, compareStrings } from '../model/types.js';
 import { type ModelIndex, SEARCH_SCORES, search } from '../query/index.js';
 import { lockfilesIn } from '../security/installed/index.js';
-import { buildReport } from '../security/report.js';
-import { readCheck } from '../security/saved.js';
+import { readCheckOf } from '../security/saved.js';
+import { isKeptAnew, readProject, readToShow, remember, reportOf } from '../security/state.js';
 import type { GroupId } from '../security/types.js';
-import { defaultOutDir, holdsHome, isSameFolder, segmentsBelow } from '../store/outdir.js';
+import { defaultOutDir, holdsHome, isSameFolder, projectKey, segmentsBelow } from '../store/outdir.js';
 import { MAP_PACK, mapTestReport } from '../system/packs/map/report.js';
 import { STRUCTURAL_KINDS, SystemGraph } from '../system/packs/map/resolve.js';
 import { SYSTEM_FILE } from '../system/persist.js';
@@ -19,8 +19,8 @@ import { collectTouches, detected } from '../system/touches.js';
 import type { SystemLink, SystemModel, SystemNode } from '../system/types.js';
 import type { LiveOverlay } from '../live/types.js';
 import { changedSince } from './changed.js';
-import { codeRow, entityRow, findingRow, linkRow, nodeRow } from './rows.js';
-import { NOTICE, type ProjectRef, Projects, ToolError, ageSeconds, head, readHeader } from './projects.js';
+import { codeRow, entityRow, findingRow, goneRow, linkRow, nodeRow, snoozedRow } from './rows.js';
+import { NOTICE, type ProjectRef, Projects, ToolError, ageSeconds, head, isDirectory, readHeader } from './projects.js';
 import type { CallContext, ToolHost } from './protocol.js';
 import { runScan } from './scan.js';
 import { type Page, type Row, clean, field, fit } from './shape.js';
@@ -583,22 +583,22 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
     const view = (args.view as string | undefined) ?? 'summary';
     const limit = (args.limit as number | undefined) ?? 20;
     const dir = path.join(ref.outDir, 'live');
+    const now = new Date().toISOString();
+    let window;
+    try {
+      window = (await import('../live/store.js')).resolveWindow(args.window as string | undefined, now);
+    } catch (err) {
+      throw new ToolError((err as Error).message);
+    }
     if (!existsSync(dir)) {
       return { payload: { ...start, live: false, note: 'no live data: record traffic with lay live <dir> or lay ingest' } };
     }
-    const [{ openLiveStore, resolveWindow }, { loadLiveConfigDetailed }, { matchOverlay }, { liveReportFromStore }] = await Promise.all([
+    const [{ openLiveStore }, { loadLiveConfigDetailed }, { matchOverlay }, { liveReportFromStore }] = await Promise.all([
       import('../live/store.js'),
       import('../live/config.js'),
       import('../live/match.js'),
       import('../live/test.js'),
     ]);
-    const now = new Date().toISOString();
-    let window;
-    try {
-      window = resolveWindow(args.window as string | undefined, now);
-    } catch (err) {
-      throw new ToolError((err as Error).message);
-    }
     const { config } = loadLiveConfigDetailed(ref.root, ref.isCurrent ? projects.launch.config : undefined);
     const store = await openLiveStore({ dir, ...(config.retentionDays ? { retentionDays: config.retentionDays } : {}) });
     try {
@@ -737,18 +737,32 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
 
   const security = async (args: Args): Promise<Result> => {
     const ref = await projects.open(args.project as string | undefined);
-    const check = readCheck(ref.outDir);
+    const check = readCheckOf(ref.outDir, projectKey(ref.root));
     if (check === undefined || check === 'damaged') {
       const why = check === undefined ? 'no answer about vulnerabilities is saved for this project' : 'the last check cannot be read';
       return { payload: { project: ref.key, hint: `${why}. It takes a question to servers, which only the user can agree to: ask them to run "lay security" in a terminal` } };
     }
-    const report = buildReport({ check, now: new Date() });
+    const now = new Date();
+    const place = { root: ref.root, outDir: ref.outDir, ...check.scope };
+    const state = readToShow(place, () => {
+      if (!isDirectory(ref.root)) throw new Error(`${ref.root} is not a directory`);
+      return readProject(place);
+    });
+    // a name that has to stay here is asked about on the day it would be sent, whoever saw it first
+    const unwritten = isKeptAnew(state) ? await remember(state).then(() => undefined, (err: Error) => err.message) : undefined;
+    const report = reportOf(state, now);
     const rows = report.groups.flatMap((g) => g.rows.map((r) => ({ group: g.id, r })));
     const matched = rows.filter(({ group }) => args.group === undefined || group === args.group);
     const limit = (args.limit as number | undefined) ?? 20;
     const offset = (args.offset as number | undefined) ?? 0;
     // also those that were added since: the check knows nothing about them
     const changed = stale(ref, check.at, [...new Set([...lockfilesIn(ref.root), ...check.installed.lockfiles.map((l) => l.file)])]);
+    const { snoozed, gone, wants } = report;
+    const hint = unwritten !== undefined
+      ? `${unwritten}. Tell the user: a later check may send them`
+      : changed.changedSinceScan
+      ? 'lockfiles changed after this check, so it may miss packages: ask the user to run "lay security" again in a terminal'
+      : wants && `ask the user to run "lay security${wants === 'on' ? ' --online on' : ''}" in a terminal: only they can agree to asking online`;
     const missing = new Map<string, string[]>();
     for (const { reason, what } of report.notChecked) missing.set(reason, [...(missing.get(reason) ?? []), what]);
     return {
@@ -758,10 +772,12 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
         ageSeconds: ageSeconds(check.at),
         notice: NOTICE,
         ...changed,
-        ...(changed.changedSinceScan && { hint: 'lockfiles changed after this check, so it may miss packages: ask the user to run "lay security" again in a terminal' }),
+        ...(hint && { hint }),
         about: report.first,
         counts: { malware: 0, exploited: 0, used: 0, dev: 0, ...countBy(rows, ({ group }) => group) },
         findings: matched.slice(offset, offset + limit).map(({ group, r }) => findingRow(group, r)),
+        ...(snoozed.rows.length > 0 && { snoozed: { count: snoozed.rows.length, rows: snoozed.rows.slice(0, MAX_UNCHECKED).map(snoozedRow) } }),
+        ...(gone.rows.length > 0 && { gone: { count: gone.rows.length, rows: gone.rows.slice(0, MAX_UNCHECKED).map(goneRow) } }),
         notChecked: [...missing].map(([reason, names]) => ({ reason, count: names.length, names: names.slice(0, MAX_UNCHECKED) })),
       },
       page: { key: 'findings', offset, total: matched.length },
@@ -830,7 +846,7 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
       run: issuesTool,
     },
     security: {
-      description: 'Installed packages with known vulnerabilities, fixes, and what was not checked. Rows: group severity package version. Asks no server: the user does that with "lay security".',
+      description: 'Installed packages with known vulnerabilities, fixes, what is snoozed or gone, and what was not checked. Rows: group severity package version (NEW: first seen in the last 7 days). Asks no server: the user does that with "lay security".',
       props: {
         project: PROJECT,
         group: oneOf(FINDING_GROUPS, 'used: in your code, or lay cannot tell; dev: development only. Default all.'),

@@ -3,7 +3,7 @@
  * labelled. Everything taken from the scanned code goes through `field`.
  */
 import type { Entity } from '../model/types.js';
-import type { ReportRow } from '../security/types.js';
+import type { GoneRow, Report, ReportRow } from '../security/types.js';
 import type { TouchedCode } from '../system/touches.js';
 import type { SystemLink, SystemNode } from '../system/types.js';
 import { type Row, field, row } from './shape.js';
@@ -65,6 +65,7 @@ export function findingRow(group: string, r: ReportRow): Row {
     field(r.severity),
     field(r.package),
     field(r.version),
+    r.badge ?? false,
     `fix=${r.fix ? field(r.fix.version) : 'none'}`,
     r.fix?.major && 'major',
     `ids=${field(r.numbers.slice(0, NUMBERS).join(','))}`,
@@ -75,6 +76,10 @@ export function findingRow(group: string, r: ReportRow): Row {
     r.sites.length > SITES && `sites=${r.sites.length}`,
   );
 }
+
+export const snoozedRow = ({ row: r, text }: Report['snoozed']['rows'][number]): Row => row(field(r.severity), field(r.package), field(r.version), field(text, 200));
+
+export const goneRow = (g: GoneRow): Row => row(field(g.package), field(g.versions.slice(0, NUMBERS).join(',')), field(g.text, 200), `ids=${field(g.numbers.slice(0, NUMBERS).join(','))}`);
 
 export function linkRow(link: SystemLink, ...lead: string[]): Row {
   return row(

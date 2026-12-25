@@ -8,9 +8,11 @@ import { partOn, useSystem } from './data';
 import { FunctionsPage } from './FunctionsPage';
 import { ObjectTablePage } from './ObjectTablePage';
 import { PartsState } from './PartsState';
+import { showOnMap } from './PartsTree';
 import './system.css';
 
 const openFunction = (id: string | undefined) => openPage(id ? { kind: 'function', id } : { kind: 'function' });
+const openFields = (id: string) => openPage({ kind: 'fields', id });
 
 export function PartPages({ page }: { page: PageRef }) {
   const parts = useSystem();
@@ -31,11 +33,11 @@ export function PartPages({ page }: { page: PageRef }) {
           </button>
         </div>
       ) : page.kind === 'timers' ? (
-        <CronPage model={model} onOpenFunction={openFunction} />
+        <CronPage model={model} onOpenFunction={openFunction} onOpenObject={openFields} onMap={showOnMap} />
       ) : page.kind === 'fields' && page.id ? (
         <ObjectTablePage model={model} objectId={page.id} onBack={onBack} onAll={() => openFunction(undefined)} onOpenFunction={openFunction} />
       ) : (
-        <FunctionsPage model={model} selected={page.id} onSelect={openFunction} onBack={onBack} onOpenObject={(id) => openPage({ kind: 'fields', id })} />
+        <FunctionsPage model={model} selected={page.id} onSelect={openFunction} onBack={onBack} onOpenObject={openFields} />
       )}
     </div>
   );

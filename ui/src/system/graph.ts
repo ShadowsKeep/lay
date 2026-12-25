@@ -386,17 +386,34 @@ export function attrText(v: AttrValue | undefined): string {
   return String(v);
 }
 
-/** Case-insensitive substring match over name, id, kind, file and attr values. */
+/** What is written in one field of a value that a pack stored as data: "op: create · fields: trackingNumber". */
+function dataText(v: unknown): string {
+  if (Array.isArray(v)) return v.map(dataText).join(', ');
+  if (v && typeof v === 'object')
+    return Object.entries(v)
+      .map(([k, x]) => `${k}: ${dataText(x)}`)
+      .join(' · ');
+  return String(v);
+}
+
+/** An attribute as lines to read. A list of data has one line for each. */
+export function attrLines(v: AttrValue | undefined): string[] {
+  const plain = (x: unknown): string => {
+    if (typeof x !== 'string' || !/^\s*[{[]/.test(x)) return String(x);
+    try {
+      return dataText(JSON.parse(x));
+    } catch {
+      return x;
+    }
+  };
+  if (Array.isArray(v) && v.some((x) => typeof x === 'string' && /^\s*\{/.test(x))) return v.map(plain);
+  return [Array.isArray(v) ? v.map(plain).join(', ') : v === undefined || v === null ? '' : plain(v)];
+}
+
+/** Is the text in what the part is called? What is found has the words on it, as in every Find. */
 export function matchesText(n: SystemNode, q: string): boolean {
   const t = q.trim().toLowerCase();
-  if (!t) return false;
-  if (n.name?.toLowerCase().includes(t)) return true;
-  if (n.id.toLowerCase().includes(t)) return true;
-  if (n.kind?.toLowerCase().includes(t)) return true;
-  if (n.file?.toLowerCase().includes(t)) return true;
-  for (const v of Object.values(n.attrs ?? {})) if (attrText(v).toLowerCase().includes(t)) return true;
-  for (const tag of n.tags ?? []) if (tag.toLowerCase().includes(t)) return true;
-  return false;
+  return !!t && (n.name || n.id).toLowerCase().includes(t);
 }
 
 export function linkPassesFilters(l: SystemLink, f: SysFilters): boolean {
@@ -632,7 +649,11 @@ export function revealIn(index: SysIndex, collapsed: ReadonlySet<string>, id: st
 const ATTR_PRIORITY = ['route', 'host', 'url', 'eventName', 'event', 'topic', 'queue', 'table', 'object', 'port'];
 
 /** Attrs never used as the fallback subtitle (identifiers / bookkeeping). */
-const ATTR_HIDDEN: ReadonlySet<string> = new Set(['intended', 'status', 'universalIdentifier', 'servedPath', 'id', 'uuid']);
+const ATTR_HIDDEN: ReadonlySet<string> = new Set([
+  'intended', 'status', 'universalIdentifier', 'servedPath', 'id', 'uuid',
+  // other names of the same part, and what only the details explain
+  'displayName', 'nameSingular', 'namePlural', 'labelSingular', 'labelPlural', 'label', 'files', 'standard', 'results',
+]);
 
 /** Small attr line under a node name: "POST /x", "cron 0 * * * *", "postgres:17", "/settings/[id]". */
 export function attrLine(n: SystemNode): string {

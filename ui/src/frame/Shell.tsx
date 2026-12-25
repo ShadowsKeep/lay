@@ -3,10 +3,10 @@ import type { ComponentChildren } from 'preact';
 import { host, store, useStore } from '../state';
 import { HostRow } from './HostRow';
 import { IconBar } from './IconBar';
-import { clampSize, gridOf, type Width } from './sizes';
+import { gridOf, panelHeight, type Width } from './sizes';
 import { StatusBar } from './StatusBar';
 import { TitleRow } from './TitleRow';
-import { useKeys } from './use';
+import { useKeys, useMenuKey, useNoBrowserMenu } from './use';
 import './frame.css';
 
 export interface ShellParts {
@@ -23,6 +23,8 @@ export interface ShellParts {
 
 export function Shell({ width, side, main, panel, second, children }: ShellParts) {
   useKeys();
+  useNoBrowserMenu();
+  useMenuKey();
   const sizes = useStore((s) => s.sizes);
   const sideOver = useStore((s) => s.sideOver);
   const full = useStore((s) => s.panelFull) && sizes.panelOpen;
@@ -46,7 +48,7 @@ export function Shell({ width, side, main, panel, second, children }: ShellParts
         <div class="middle">
           <main class={`main${full ? ' hidden' : ''}`}>{main}</main>
           {sizes.panelOpen ? (
-            <div class="panel-place" style={full ? { flex: '1 1 0' } : { flex: `0 0 ${clampSize('panel', sizes.panel, window.innerHeight)}px` }}>
+            <div class="panel-place" style={full ? { flex: '1 1 0' } : { flex: `0 0 ${panelHeight(sizes)}` }}>
               {panel}
             </div>
           ) : null}

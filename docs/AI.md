@@ -93,7 +93,7 @@ trusting a kit lets its code run on your computer. The skill says so too.
 | `connections` | how two parts connect, or everything in and out of one | `from`, `to`, `limit`, `offset` |
 | `touches` | what a file or symbol uses and what uses it | `target`, `direction`, `depth`, `limit` |
 | `issues` | broken links and failed `lay.ts` expectations | `severity`, `kind`, `under`, `source`, `limit`, `offset` |
-| `security` | installed packages with known vulnerabilities, fixes, and what was not checked | `group`, `limit`, `offset` |
+| `security` | installed packages with known vulnerabilities, fixes, what is snoozed or gone, and what was not checked | `group`, `limit`, `offset` |
 | `live` | what recorded traffic shows ([LIVE.md](LIVE.md)) | `window`, `view`, `limit` |
 | `scan` | scans again after code changes | `typecheck` |
 
@@ -123,14 +123,15 @@ Options of `mcp`:
 
 ## What it does and does not do
 
-- It reads what lay saved. Only `scan` writes, and only into lay's own output folder. It repeats the excludes
-  and `tsconfig` of the last scan. See [SAFETY.md](SAFETY.md).
+- It reads what lay saved. `scan` writes, only into lay's own output folder, and repeats the excludes and `tsconfig` of
+  the last scan. `security` notes there which package names have to stay on this computer, when it sees new ones. Nothing
+  else writes. See [SAFETY.md](SAFETY.md).
 - `search`, `connections` and `touches` also read the modification time, never the content, of the files a
   result names, and list in `changedSinceScan` those written after the scan, or since removed. It lists 20 at
   most: when there are more, `changedSinceScanTotal` says how many, and a file not listed may have changed.
 - It never runs your project's code: there is no way to turn on `--local-packs` through it.
-- `security` reads the answer of the last `lay security`. You run that in a terminal, because it sends package names to
-  servers after your yes. An assistant should not give that yes for you. When a lockfile was changed or added after that
+- `security` reads the answer of the last check, and the lockfiles as they are now. You start a check on the page Security or with
+  `lay security` in a terminal, because it sends package names to servers after your yes. Snoozing is for you too: only the page can. An assistant should not give that yes for you. When a lockfile was changed or added after that
   check, the answer names it under `changedSinceScan` and asks for a new check.
 - The server itself opens no network connection. A `scan` runs the kit code you trusted, which can do anything,
   and reads a network path if the project's config names one.

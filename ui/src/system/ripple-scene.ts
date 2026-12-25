@@ -10,6 +10,7 @@
 import { compareStrings } from '../../../src/model/types';
 import type { How, Ripple, Site, Use } from '../../../src/system/ripple';
 import type { SystemModel, SystemNode } from '../../../src/system/types';
+import { many } from '../util';
 import type { Box, Line, Scene } from './focus';
 import { nodeStyleOf } from './graph';
 import { wakeText } from './ripple-text';
@@ -50,8 +51,6 @@ export function shortName(node: SystemNode, max = TITLE): string {
   const method = name.slice(0, gap);
   return `${method} …${name.slice(name.length - (max - method.length - 2))}`;
 }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What a box calls the kind of thing it is. */
 const kindName = (model: SystemModel, node: SystemNode) => (node.kind === 'endpoint' ? 'route' : nodeStyleOf(model.styles, node.kind).label);
@@ -99,7 +98,7 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
       {
         id,
         node: synthetic(id, 'more', 'more'),
-        title: opened ? 'show fewer' : `+ ${hidden.length} more`,
+        title: opened ? 'Show fewer' : `+ ${hidden.length} more`,
         sub: opened ? `hide the extra ${noun}` : `click to show the ${noun}`,
         col,
         group: key,
@@ -396,7 +395,7 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
     const may = s.uses.filter((u) => u.how.includes('may wake')).length;
     const sub = [writers ? `${writers} write` : '', readers ? `${readers} read` : '', may ? `${may} may wake` : ''].filter(Boolean).join(' · ');
     const id = add(
-      { id: `same:${s.objectId}`, node: nodeOf(s.objectId, 'object'), title: `${plural(s.uses.length, 'other')} use${s.uses.length === 1 ? 's' : ''} it`, sub, col: 3, group: 'users', members: s.uses.map((u) => u.fn) },
+      { id: `same:${s.objectId}`, node: nodeOf(s.objectId, 'object'), title: `${many(s.uses.length, 'other')} use${s.uses.length === 1 ? 's' : ''} it`, sub, col: 3, group: 'users', members: s.uses.map((u) => u.fn) },
       { type: 'same', objectId: s.objectId },
     );
     const kind = weakKind(s.uses);
@@ -425,7 +424,7 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
     3,
     'records',
     ([objectId, a]) => {
-      const id = add({ id: `after:${objectId}`, node: nodeOf(objectId, 'object'), title: a.object, sub: `changed by ${a.by.length === 1 ? nodeOf(a.by[0]).name : plural(a.by.length, 'function')}`, col: afterCol(a.by), group: 'after', members: [objectId] }, { type: 'record', objectId, side: 'after' });
+      const id = add({ id: `after:${objectId}`, node: nodeOf(objectId, 'object'), title: a.object, sub: `changed by ${a.by.length === 1 ? nodeOf(a.by[0]).name : many(a.by.length, 'function')}`, col: afterCol(a.by), group: 'after', members: [objectId] }, { type: 'record', objectId, side: 'after' });
       for (const fn of a.by) line(offBox.get(fn)!, id, 'writes');
       return id;
     },

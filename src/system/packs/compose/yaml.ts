@@ -21,16 +21,20 @@ export interface YamlFile {
   text(value: Located | undefined): string | undefined;
 }
 
-export function readComposeYaml(file: string, source: string): YamlFile | { error: string } {
+export function readComposeYaml(file: string, source: string): YamlFile | { error: string; line: number; col: number } {
   const lines = new LineCounter();
   let doc: ReturnType<typeof parseDocument>;
   try {
     doc = parseDocument(source, { merge: true, lineCounter: lines, uniqueKeys: false });
   } catch (err) {
-    return { error: (err as Error).message.split('\n')[0] };
+    return { error: (err as Error).message.split('\n')[0], line: 1, col: 1 };
   }
   const fatal = doc.errors.find((e) => e.code !== 'MULTIPLE_DOCS');
-  if (fatal) return { error: fatal.message.split('\n')[0] };
+  if (fatal) {
+    // something left open is only noticed at the end of the file: say the last line that holds text
+    const { line, col } = lines.linePos(Math.min(fatal.pos[0], source.trimEnd().length));
+    return { error: fatal.message.split('\n')[0], line, col };
+  }
 
   const resolve = (node: unknown): unknown => {
     let n = node;
