@@ -219,6 +219,7 @@ export default function ({ group, check }) {
           await p.size(2300, 500);
           await p.click(`.code-table th > button :: ${title}`);
           await p.until((title) => document.querySelector('.code-table th[aria-sort]').innerText.trim() === title, { args: [title] });
+          await p.see('.code-table tbody tr'); // empty until lay has answered
           for (const w of [2300, 1400, 1100, 900, 620, 400]) {
             await p.size(w, 500);
             const bad = await p.js(() => {
@@ -238,7 +239,7 @@ export default function ({ group, check }) {
                 if (cells[i].matches('.num')) {
                   const [[c, d], [m, n]] = [room(cells[i]), words(cells[i])];
                   if (m < c - 1 || n > d + 1) out.push(`the number under ${name} is cut off`);
-                  if (Math.abs(d - b) > 1) out.push(`the number under ${name} does not end where its heading ends`);
+                  if (Math.abs(n - r) > 1) out.push(`the number under ${name} does not end where its heading ends`);
                 }
                 if (name === 'File' && b - a < 30) out.push(`the file has ${Math.round(b - a)} px`);
               });
