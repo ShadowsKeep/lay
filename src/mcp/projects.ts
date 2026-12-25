@@ -92,7 +92,7 @@ function stamp(files: string[]): string {
     .join('|');
 }
 
-const isDirectory = (dir: string): boolean => statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+export const isDirectory = (dir: string): boolean => statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
 
 export class Projects {
   private readonly codeCache = new Map<string, { stamp: string; value: Code }>();

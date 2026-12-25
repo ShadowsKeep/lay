@@ -1,6 +1,7 @@
 /** A whole check against made-up services: what is asked, what is kept when one fails. */
 import { describe, expect, it } from 'vitest';
 import { runCheck } from '../src/security/check.js';
+import { type History, goneBy, mergeHistory } from '../src/security/history.js';
 import { matchInstalled } from '../src/security/match.js';
 import type { Fetch } from '../src/security/net.js';
 import type { InstalledPackage, SavedCheck, ServiceId } from '../src/security/types.js';
@@ -9,8 +10,8 @@ import { osvRecord, packagistEntry, services, world, type World } from './helper
 
 const FIRST = '2026-12-20T09:00:00.000Z';
 const SECOND = '2026-12-24T14:05:00.000Z';
-const run = (packages: InstalledPackage[], fetch: Fetch, change: { before?: SavedCheck; at?: string } = {}): Promise<SavedCheck> =>
-  runCheck({ installed: installedOf(packages), fetch, now: () => new Date(change.at ?? FIRST), retryMs: 0, ...(change.before && { before: change.before }) });
+const run = (packages: InstalledPackage[], fetch: Fetch, change: { before?: SavedCheck; at?: string; seen?: History['seen'] } = {}): Promise<SavedCheck> =>
+  runCheck({ installed: installedOf(packages), fetch, now: () => new Date(change.at ?? FIRST), retryMs: 0, ...(change.before && { before: change.before }), ...(change.seen && { seen: change.seen }) });
 const fixes = (check: SavedCheck): string[] => matchInstalled(check).rows.map((r) => `${r.name}@${r.version} ${r.fix.kind === 'found' ? r.fix.version : r.fix.kind}`);
 
 const made = (change?: Partial<World>) =>
@@ -133,5 +134,46 @@ describe('a second check', () => {
     const check = await run([pkg('npm/axios@1.0.0')], breaks);
     expect(check.failed).toEqual({});
     expect(fixes(check)).toEqual(['axios@1.0.0 none-checked']);
+  });
+});
+
+describe('an advisory that OSV stops naming', () => {
+  const axios = pkg('npm/axios@1.0.0');
+  const read = (seen: Array<{ url: string }>): string[] => seen.filter((s) => s.url.includes('/vulns/')).map((s) => s.url.split('/').pop()!).sort();
+  /** Two checks: the first with everything, the second with `change`. */
+  const twice = async (change: Partial<World>, packages = [axios]) => {
+    const before = await run([axios], services(made()).fetch);
+    const history = mergeHistory(undefined, before);
+    const { fetch, seen } = services(made(change));
+    const check = await run(packages, fetch, { before, at: SECOND, seen: history.seen });
+    return { check, asked: read(seen), history: mergeHistory(history, check) };
+  };
+  const why = (h: History): string[] => goneBy(h, new Date(SECOND)).map((g) => `${g.id} ${g.why}`);
+
+  it('is read once more, to tell why it is gone', async () => {
+    const taken = await twice({ affected: {}, records: { 'A-1': osvRecord('A-1', 'axios', { withdrawn: '2026-12-23T00:00:00Z' }) } });
+    expect([taken.asked, why(taken.history)]).toEqual([['A-1'], ['A-1 withdrawn']]);
+    const other = await twice({ affected: {}, records: { 'A-1': osvRecord('A-1', 'axios', { fixed: ['0.9.0'] }) } });
+    expect([other.asked, why(other.history)]).toEqual([['A-1'], ['A-1 not-covered']]);
+    const deleted = await twice({ affected: {}, records: {} });
+    expect([deleted.asked, why(deleted.history)]).toEqual([['A-1'], ['A-1 withdrawn']]);
+  });
+
+  it('is not read when its package has another version now, or none', async () => {
+    expect((await twice({ affected: {} }, [pkg('npm/axios@2.0.0')])).asked).toEqual([]);
+    expect((await twice({ affected: {} }, [pkg('npm/fine@1.0.0')])).asked).toEqual([]);
+  });
+
+  it('stays when its record cannot be read, and is asked for again the next time', async () => {
+    const down = await twice({ affected: {}, down: new Set(['records']) });
+    expect([down.check.failed, why(down.history), down.history.seen.map((s) => s.id)]).toEqual([{}, [], ['A-1']]);
+    const { fetch, seen } = services(made({ affected: {}, records: { 'A-1': osvRecord('A-1', 'axios', { withdrawn: '2026-12-23T00:00:00Z' }) } }));
+    const third = await run([axios], fetch, { before: down.check, at: '2026-12-25T00:00:00.000Z', seen: down.history.seen });
+    expect([read(seen), goneBy(mergeHistory(down.history, third), new Date(third.at)).map((g) => g.why)]).toEqual([['A-1'], ['withdrawn']]);
+  });
+
+  it('never counts as found', async () => {
+    const { check } = await twice({ affected: {} });
+    expect(matchInstalled(check).rows).toEqual([]);
   });
 });

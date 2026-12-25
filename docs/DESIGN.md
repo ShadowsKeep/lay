@@ -199,7 +199,11 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 | GET `/api/source?file=&line=&context=` | `SourceExcerpt` (403 outside the root or for a secrets file) |
 | GET `/api/diff` | `ModelDiff`, or 404 without one (`?none=1`: `null`) |
 | GET `/api/system`, GET `/api/system/node?id=` | the system model, or one node; 404 without one. `/api/system?wait=0` gives the last model at once, also the one saved last time |
-| GET `/api/events` | SSE stream: event `model`, data `ModelEvent`, after a new scan of the code; event `parts`, data `PartsEvent`, after a scan of the parts ended; a comment ping every 25 s |
+| GET `/api/events` | SSE stream: event `model`, data `ModelEvent`, after a new scan of the code; event `parts`, data `PartsEvent`, after a scan of the parts ended; event `security`, data `{ revision }`, when what Security shows has changed; a comment ping every 25 s. `?page` counts the listener as an open page: only then lay looks at the lockfiles and makes the daily check |
+| GET `/api/security` | `SecurityAnswer`: the `Report` that `lay security` prints, with what the buttons may do. It asks no service. `security.revision` of `/api/meta` grows with every change of it |
+| POST `/api/security/check` | body `{ yes: mark }` answers the question with that mark, `{}` asks again under an earlier yes. Answers at once with `busy` |
+| POST `/api/security/snooze`, `/api/security/unsnooze` | body `{ row, mark, until, reason }`, or `{ row }` |
+| POST `/api/security/settings` | body `{ online?: false, daily?: boolean }`. Asking online goes on only through the question |
 | POST `/api/open` | `OpenRequest`: asks the editor that started lay to open a file; 404 when none did, 403 for a file outside the root or a page that is not lay's own |
 | `/api/live/*`, `/v1/*` | live traffic (see [LIVE.md](LIVE.md)) |
 | GET `/*` | static files of the workbench. An unknown path gets `index.html`, but a file that is not there (`/assets/*`, or a name with an ending) gets 404 |
@@ -296,10 +300,43 @@ before and after. [SAFETY.md](SAFETY.md) is the user's version of these rules.
    empty, or that has entries lay cannot read, counts as a failure. Versions that may
    fix something are asked about too, in at most three rounds, so that a fix is never a guess.
 5. `match.ts` joins advisories that describe one vulnerability, and finds the lowest version that has none of them.
-6. `report.ts` makes finished sentences. The terminal, JSON, Markdown and the AI tool all print the same `Report`.
+6. `history.ts` compares two checks: what is new and why, what is gone and why, and which snoozes still hold. Only a check
+   changes it. Something is gone only when nothing is unknown about it: a service that is silent or a lockfile that cannot be read
+   keeps it, and so does a project that lost its lockfile or is not in the one above it any more (`members`, `unheld`). A
+   snooze holds for the findings it was made for, each with its severity, so anything new brings the row back. It is made
+   for one version and hides others with the same findings; one that is shown again is put on its list `not`.
+7. `report.ts` makes finished sentences. The terminal, JSON, Markdown, the AI tool and the page all show the same `Report`:
+   none of them sorts, counts or words anything itself.
+
+`service.ts` is the same thing for a page that stays open: it reads the lockfiles again when one changes, answers the four
+buttons, and makes the daily check. A button carries the `mark` of what the person saw (the question, or the row), and is
+refused with 409 when that is not true any more. All buttons are refused with 403 while lay listens on the network, and
+for a page that is not lay's own, as `/api/open` is.
+
+`saved.ts` keeps three files in the output folder: the last check, the history and the settings. One rule stands above all of
+it: **a name that ever stayed here goes out only after a yes that named it, or after `--online off`.** So:
+
+- The yes in the settings has the names that stayed (`kept`), also those of the person's own packages in folders (`own`). Every
+  reader adds to them: the command, the page, also on the network, and the AI tool. Before the first request `state.ts` writes
+  them down or does not ask. What the page saw and could not write yet counts from its memory (`Seen`, `withSeen`): for its
+  question, its buttons and a check that is running. `openIn` is the only place that says what a new yes is needed for.
+- `afterYes` is the only place that releases a name. It takes the question that was shown, not what is true by then, and
+  refuses (`Outdated`) when the yes in the file is another one. A name that was released is kept again only by a look with the
+  same `--config` and `--exclude` as the one that released it (`view`, whatever way they are written); otherwise two of them
+  would ask in turns.
+- Settings that cannot be read, and a yes without `kept` (lay 0.6), are `unsure`: never "nothing agreed", and no script can
+  say yes to them. The same goes for settings that are gone although a check asked somebody. The yes is saved as `yes`, a "no" as
+  `online`: lay 0.6 looks only at `online`, and would send the names in a yes that it does not know about.
+- Settings and history of other projects in the same `--out` folder stay in the file, under `others`.
+
+Each file is changed under a lock that holds the number of its owner, from what is in it then, and the owner looks again right
+before the new file takes its place. `FileBusy` (another program holds it) is not `'damaged'`: the first is tried again for two
+seconds, never in a way that stops the server, and left alone; only the second goes to the end of `.bad` with the next write.
+`test/security-consent.test.ts` plays random sequences against the rule, with its own list of names.
 
 Text from an advisory is cleaned when the report is built. Links are made from the number of an advisory, never
-copied from an answer. `test/helpers/security-services.ts` plays the services: no test contacts a server.
+copied from an answer. `test/helpers/security-services.ts` plays the services, and `e2e/lib/made-up-services.mjs` does it
+for the page: no test contacts a server.
 
 ## Analyzer rules
 

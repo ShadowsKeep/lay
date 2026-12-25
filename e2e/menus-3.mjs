@@ -38,6 +38,7 @@ export const COMMANDS = [
   { id: 'workbench.view.system', name: 'View: Show System', keys: ['Ctrl+Shift+E', '1'], from: pageTab('ai'), is: shown, want: 'System map' },
   { id: 'workbench.view.code', name: 'View: Show Code', keys: ['2'], from: pageTab('ai'), is: shown, want: 'Code map' },
   { id: 'workbench.view.problems', name: 'View: Show Problems Page', keys: ['3'], from: pageTab('ai'), is: shown, want: 'Problems' },
+  { id: 'lay.view.security', name: 'View: Show Security', keys: ['4'], from: pageTab('ai'), is: shown, want: 'Security' },
   { id: 'workbench.view.scm', name: 'View: Show Changes', keys: ['Ctrl+Shift+G', '5'], from: pageTab('ai'), is: shown, want: 'Changes', code: '/api/diff' },
   { id: 'workbench.view.extensions', name: 'View: Show Packs', keys: ['Ctrl+Shift+X'], from: pageTab('ai'), is: shown, want: 'Packs' },
   { id: 'lay.page.function', name: 'Go to Functions and Routes', is: shown, want: 'Functions and routes' },
@@ -105,6 +106,8 @@ export const COMMANDS = [
 ];
 /** Only without a folder: they are on the start page. */
 const WITHOUT = ['workbench.action.output.toggleOutput', 'lay.kit.import', 'lay.kit.export'];
+/** Only once a person has agreed to it: it is tried in security.mjs. */
+const AGREED = ['lay.security.check'];
 
 /** The first ones are tried out here, the others in menus-6.mjs. */
 export const HALF = COMMANDS.findIndex((c) => c.id === 'workbench.action.openSettings');
@@ -143,7 +146,10 @@ export default function ({ group, check }) {
       await p.press('Ctrl+K Ctrl+S');
       const rows = await p.js(() => Object.fromEntries([...document.querySelectorAll('.keys-list tbody tr')].map((r) => [r.title, [...r.querySelectorAll('.caps')].map((c) => c.getAttribute('aria-label'))])));
       assert.deepEqual(rows['lay.escape'], ['Escape']);
-      for (const id of [...WITHOUT, 'lay.escape']) delete rows[id];
+      for (const id of [...WITHOUT, ...AGREED, 'lay.escape']) {
+        assert.ok(id in rows, id);
+        delete rows[id];
+      }
       assert.deepEqual(rows, Object.fromEntries(COMMANDS.map((c) => [c.id, c.keys ?? []])));
     });
     for (const c of COMMANDS.slice(0, HALF)) tryOut(check, c);

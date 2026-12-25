@@ -138,9 +138,21 @@ describe('hash encode/decode', () => {
     expect(decodeHash('#tab=map&pack=x').page).toEqual({ kind: 'map' });
   });
 
+  it('names the package of a Security page', () => {
+    for (const id of ['npm/axios@1.13.0', 'npm/@acme/x@1.0.0', 'php/a&b=c#d%/e@1,2']) {
+      const h = encodeHash(base({ page: { kind: 'security', id } }));
+      expect(h).not.toContain('#');
+      expect(decodeHash(`#${h}`).page).toEqual({ kind: 'security', id });
+    }
+    expect(encodeHash(base({ page: { kind: 'security', id: 'npm/@acme/x@1.0.0' } }))).toBe('tab=security&row=npm/@acme/x@1.0.0');
+    expect(encodeHash(base({ page: { kind: 'security' } }))).toBe('tab=security');
+    expect(decodeHash('#tab=security').page).toEqual({ kind: 'security' });
+    expect(decodeHash('#tab=security&row=').page).toEqual({ kind: 'security' });
+    expect(decodeHash('#tab=map&row=x').page).toEqual({ kind: 'map' });
+  });
+
   it('gives a page that comes later the nearest one there is', () => {
     expect(decodeHash('#tab=source&sel=file:a%20b.ts&line=12')).toEqual({ page: { kind: 'map' }, selection: { type: 'entity', id: 'file:a b.ts' } });
-    expect(decodeHash('#tab=security&row=x').page).toBeUndefined();
   });
 
   it('knows the page of an address that names none', () => {

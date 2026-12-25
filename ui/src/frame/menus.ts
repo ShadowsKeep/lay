@@ -62,6 +62,7 @@ export const VIEW: MenuInfo = {
     item('workbench.view.system', 'System'),
     item('workbench.view.code', 'Code'),
     item('workbench.view.problems', 'Problems Page'),
+    item('lay.view.security', 'Security'),
     item('workbench.view.scm', 'Changes'),
     item('workbench.view.extensions', 'Packs'),
     '-',

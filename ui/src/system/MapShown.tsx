@@ -157,13 +157,14 @@ export function MapShown() {
   );
 }
 
-export function CheckBox({ id, checked, some, on }: { id?: string; checked: boolean; some?: boolean; on: (checked: boolean) => void }) {
+export function CheckBox({ id, checked, some, off, on }: { id?: string; checked: boolean; some?: boolean; /** It cannot be changed now. */ off?: boolean; on: (checked: boolean) => void }) {
   return (
     <span class="check">
       <input
         id={id}
         type="checkbox"
         checked={checked}
+        disabled={off}
         ref={(el) => {
           if (el) el.indeterminate = !!some;
         }}

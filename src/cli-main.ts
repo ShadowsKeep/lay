@@ -70,6 +70,7 @@ import {
   summarize,
   table,
 } from './query/index.js';
+import { openSecurity } from './security/service.js';
 import { type RunningServer, DEFAULT_HOST, DEFAULT_PORT, isLoopbackBind, startServer } from './server/index.js';
 import { defaultOutDir, loadModel, loadRules, modelPath, saveModel } from './store/index.js';
 import { assertOutDir, prepareOutDir, resolveOutDir } from './store/outdir.js';
@@ -929,6 +930,8 @@ export interface ServeOptions {
   debounceMs?: number;
   /** Asks the editor that started lay to open a file. */
   openFile?: (at: OpenRequest) => void;
+  /** How the security check reaches a server. Default: the global fetch. */
+  fetch?: typeof globalThis.fetch;
   /** Test hook: analyzer module override (structurally what src/analyze/index.ts exports). */
   analyzer?: AnalyzerLike;
   /** Test hook: what runs the System scans (default: a thread of their own, or this one where there is none). */
@@ -1083,8 +1086,18 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
   /** Why the background read failed; the page says so next to the saved scan it keeps showing. */
   let refreshFailed: string | undefined;
 
-  const server = await startServer({
+  const security = openSecurity({
+    place: { root: o.root, outDir: o.outDir, ...(o.configPath !== undefined && { config: o.configPath }), ...(o.exclude?.length && { exclude: o.exclude }) },
+    canChange: isLoopbackBind(o.host ?? DEFAULT_HOST),
+    fetch: (url, init) => (o.fetch ?? globalThis.fetch)(url, init),
+    pages: () => server.pages(),
+    changed: () => server.notifySecurity(security.brief().revision),
+    log,
+  });
+
+  const server: RunningServer = await startServer({
     ...(live ? { live } : {}),
+    security,
     refreshing: () => refreshing,
     refreshFailed: () => refreshFailed,
     getSystem: () => system.get(),
@@ -1099,6 +1112,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
     ...(o.openFile ? { openFile: o.openFile } : {}),
     log,
   }).catch(async (err: unknown) => {
+    await security.close();
     await ownLive?.handler.close();
     await ownLive?.store.close();
     throw err;
@@ -1197,6 +1211,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
         }
         void system.refresh(undefined, files);
       },
+      onInstalled: () => security.filesChanged(),
     });
   }
 
@@ -1243,6 +1258,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       await watcher?.idle();
       await rulesReload;
       await system.idle();
+      await security.idle();
     },
     stop(): Promise<void> {
       if (stopping) return stopping;
@@ -1252,6 +1268,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
         rulesWatcher?.close();
         inputs?.close();
         await watcher?.close();
+        await security.close();
         await ownLive?.handler.close();
         await server.close();
         await ownLive?.store.close().catch((err: unknown) => log(`could not save live traffic: ${errorMessage(err)}`));
@@ -1449,11 +1466,12 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
   if (tsconfig) serveOpts.tsconfig = tsconfig;
   if (values.exclude?.length) serveOpts.exclude = values.exclude;
   if (typecheck) serveOpts.typecheck = typecheck;
+  if (io.fetch) serveOpts.fetch = io.fetch;
   if (!existsSync(path.join(serveOpts.uiDir, 'index.html'))) io.stderr(`note: UI not built (${serveOpts.uiDir}); run npm run build\n`);
   // said before anything is served, so it can still be stopped
   if (!isLoopbackBind(host)) {
     io.stderr(
-      `lay: warning: --host ${host || '""'} is not a loopback address: anyone who can reach this computer over the network can read the project's source here, with no password\n`,
+      `lay: warning: --host ${host || '""'} is not a loopback address: anyone who can reach this computer over the network can read the project's source and its list of known vulnerabilities here, with no password\n`,
     );
   }
 

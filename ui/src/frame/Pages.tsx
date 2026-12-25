@@ -12,6 +12,8 @@ import { ErrorBox } from '../components/common';
 import { MapView } from '../map/MapView';
 import { PAGES, type PageRef } from '../pages';
 import { ProblemsPage } from '../panel/ProblemsPage';
+import { PackagePage } from '../security/PackagePage';
+import { SecurityHome } from '../security/SecurityHome';
 import { activePage, everyTabClosed, openPage, setSystemSelection, useStore } from '../state';
 import { PartPages } from '../system/PartPages';
 import { SystemView } from '../system/SystemView';
@@ -57,6 +59,8 @@ function Other({ page }: { page: PageRef }) {
       return <AboutPage />;
     case 'cycles':
       return <CyclesPage />;
+    case 'security':
+      return page.id ? <PackagePage key={page.id} id={page.id} /> : <SecurityHome />;
     case 'diff':
       return <ChangesPage />;
     case 'function':

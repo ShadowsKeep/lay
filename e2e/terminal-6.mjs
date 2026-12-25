@@ -98,7 +98,7 @@ export default function ({ group, check }) {
       t.small('host', { 'a.ts': 'export const a = 1;\n' });
       const r = await fails(t, ['host', '--port', '0', '--host', '192.0.2.1']);
       assert.notEqual(r.code, 0);
-      assert.match(r.err, /warning: --host 192\.0\.2\.1 is not a loopback address: anyone who can reach this computer over the network can read the project's source here, with no password/);
+      assert.match(r.err, /warning: --host 192\.0\.2\.1 is not a loopback address: anyone who can reach this computer over the network can read the project's source and its list of known vulnerabilities here, with no password/);
       assert.match(r.err, /192\.0\.2\.1:?\d*$/m);
     });
     check('wrong ports and too many folders are named', async (_, t) => {

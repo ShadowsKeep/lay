@@ -4,18 +4,45 @@
  * into a file that has another name somewhere else.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync, promises as fsp, type Dirent, type Stats } from 'node:fs';
+import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, promises as fsp, type Dirent, type Stats } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+/** What Windows says for a moment while another program has a file open, any system when it may not be read, and one that has too much to do. */
+const BUSY = ['EPERM', 'EACCES', 'EBUSY', 'EMFILE', 'ENFILE', 'EAGAIN', 'EIO'];
+
+/** A file that cannot be opened or replaced in this moment: that says nothing about what is in it. */
+export class FileBusy extends Error {
+  override name = 'FileBusy';
+}
+
+/** The same error, or one that says that another program may hold the file. */
+export function asBusy(file: string, err: unknown): unknown {
+  const code = (err as NodeJS.ErrnoException).code ?? '';
+  return BUSY.includes(code) ? new FileBusy(`${file} cannot be opened (${code}): another program may be using it, or you may not read it`) : err;
+}
+
+/** Does all of it again as long as another program holds a file, for two seconds. Whoever reads and writes has to wait here: lay serve answers others meanwhile. */
+export async function patiently<T>(work: () => T | Promise<T>): Promise<T> {
+  const start = performance.now();
+  for (;;) {
+    try {
+      return await work();
+    } catch (err) {
+      if (!(err instanceof FileBusy) || performance.now() - start > 2000) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
 
 /** Marks a folder as lay's own output. Retention deletes nothing in a folder without it. */
 export const MARKER_FILE = '.lay-output';
 const MARKER_TEXT = 'lay writes its output into this folder.\n';
 
 /** The names lay writes: in the output folder, and in its live/ folder. */
-const MODEL_NAMES = ['model.ndjson', 'system.json', 'security.json', 'security-settings.json', '.gitignore', MARKER_FILE];
+const MODEL_NAMES = ['model.ndjson', 'system.json', 'security.json', 'security-settings.json', 'security-history.json', 'security-history.json.bad', '.gitignore', MARKER_FILE];
 const LIVE_NAME = /^(\d{4}-\d{2}-\d{2}\.ndjson|recent\.ndjson|state\.json)$/;
-const TEMP_NAME = /^(?:\.(?:model\.ndjson|system\.json)|security(?:-settings)?\.json)\.[\w.]+\.tmp$/;
+const TEMP_NAME = /^(?:(?:\.(?:model\.ndjson|system\.json)|security(?:-settings|-history)?\.json)\.[\w.]+\.tmp|security-(?:settings|history)\.json\.lock)$/;
 const LIVE_TEMP_NAME = /^(\d{4}-\d{2}-\d{2}\.ndjson|recent\.ndjson|state\.json)\.[\w.]+\.tmp$/;
 /** Files a file manager drops into any folder. */
 const NOISE = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
@@ -188,6 +215,12 @@ export function projectKey(root: string): string {
   return `${path.basename(real) || 'root'}-${hash}`;
 }
 
+/** Whether two keys are of one project: on Windows a folder is the same one when its name is written in other letters. */
+export const isSameProject = (a: string, b: string): boolean => fold(a) === fold(b);
+
+/** One name for a file, in whatever way its path is written. */
+export const fileKey = (file: string): string => fold(realPath(file));
+
 /** `<LAY_HOME>/projects/<folder name>-<12 hex of the root's real path>`: one folder per project, outside it. */
 export function defaultOutDir(root: string): string {
   return path.join(layHome(), 'projects', projectKey(root));
@@ -203,30 +236,37 @@ export function gitRepoAround(dir: string): string | undefined {
 }
 
 const HEAD_BYTES = 4096;
+const MAX_BLANK_BYTES = 256 * 1024 * 1024;
 
-/** The start of a file, or undefined when it cannot be read. */
-function head(file: string): string | undefined {
-  let fd: number | undefined;
+function startOf(file: string): string {
+  const fd = openSync(file, 'r');
   try {
-    fd = openSync(file, 'r');
     const buffer = Buffer.alloc(HEAD_BYTES);
     return buffer.toString('utf8', 0, readSync(fd, buffer, 0, buffer.length, 0));
-  } catch {
-    return undefined;
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    closeSync(fd);
   }
 }
 
-/** True when the file starts the way lay's own file of that name does. */
-function looksLikeLay(name: string, file: string): boolean {
+/** The start of a file, or undefined when it cannot be read. */
+function head(file: string): string | undefined {
+  try {
+    return startOf(file);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when a file that starts like this is lay's own of that name. */
+function looksLikeLay(name: string, start = ''): boolean {
   // a live file that was emptied and appended to again starts with a blank line
-  const text = (head(file) ?? '').trimStart();
+  const text = start.trimStart();
   if (name === 'model.ndjson') return text.startsWith('{"format":"lay-ndjson-1"');
   if (name === 'model.json') return /"tool"\s*:\s*\{\s*"name"\s*:\s*"lay"/.test(text);
   if (name === 'system.json') return /^\{\s*"version"\s*:\s*\d+\s*,\s*"generatedAt"\s*:\s*"[^"]*"\s*,\s*"root"\s*:/.test(text);
   if (name === 'security.json') return text.startsWith('{"v":1,"security":"check"');
   if (name === 'security-settings.json') return text.startsWith('{"v":1,"security":"settings"');
+  if (name === 'security-history.json') return text.startsWith('{"v":1,"security":"history"');
   if (name === 'state.json') return text.startsWith('{"v":1,"state":');
   if (name === 'recent.ndjson') return text.startsWith('{"w":"');
   return /^\{"t":"(bucket|claim)","w":"/.test(text);
@@ -247,10 +287,10 @@ export function isLayOutputFolder(dir: string): boolean {
       for (const inner of listDir(file)) {
         if (NOISE.has(inner.name) || LIVE_TEMP_NAME.test(inner.name)) continue;
         if (!inner.isFile() || !LIVE_NAME.test(inner.name)) return false;
-        proven ||= looksLikeLay(inner.name, path.join(file, inner.name));
+        proven ||= looksLikeLay(inner.name, head(path.join(file, inner.name)));
       }
     } else if (entry.isFile() && (MODEL_NAMES.includes(entry.name) || entry.name === 'model.json')) {
-      proven ||= entry.name !== '.gitignore' && looksLikeLay(entry.name, file);
+      proven ||= entry.name !== '.gitignore' && looksLikeLay(entry.name, head(file));
     } else return false;
   }
   return proven;
@@ -264,12 +304,25 @@ export function assertPlainFile(file: string): void {
   if (stat.isFile() && stat.nlink > 1) refuse(`${file} has more than one hard link, so writing it would change another file`);
 }
 
-/** A file lay is about to replace or append to has to be one it wrote (or an empty one), marker or not. */
+/** A file with nothing in it, or nothing but zeros: what a power loss can leave of one lay was writing. */
+function isBlank(file: string, size: number, start: string): boolean {
+  if (start.replace(/\0/g, '').trim() !== '') return false;
+  return size <= HEAD_BYTES || (size <= MAX_BLANK_BYTES && readFileSync(file).every((byte) => byte === 0));
+}
+
+function isOwnFile(file: string, size: number): boolean {
+  try {
+    const start = startOf(file);
+    return looksLikeLay(fold(path.basename(file)), start) || isBlank(file, size, start);
+  } catch (err) {
+    throw asBusy(file, err);
+  }
+}
+
+/** A file lay is about to replace or append to has to be one it wrote (or an empty one), marker or not. Throws `FileBusy` when nobody can say. */
 export function assertOwnFile(file: string): void {
-  const name = fold(path.basename(file));
   const stat = lstatOf(file);
-  if (!stat?.isFile() || looksLikeLay(name, file)) return;
-  if (stat.size <= HEAD_BYTES && head(file)?.trim() === '') return;
+  if (!stat?.isFile() || isOwnFile(file, stat.size)) return;
   refuse(`${file} was not written by lay, so lay does not replace it. If it is a damaged file of lay, delete it; if not, choose another folder`);
 }
 
@@ -279,7 +332,15 @@ export function assertOwnFile(file: string): void {
  */
 export function assertPlainOutput(dir: string): void {
   for (const name of MODEL_NAMES) assertPlainFile(path.join(dir, name));
-  for (const name of ['model.ndjson', 'system.json', 'security.json', 'security-settings.json']) assertOwnFile(path.join(dir, name));
+  for (const name of ['model.ndjson', 'system.json']) assertOwnFile(path.join(dir, name));
+  for (const name of ['security.json', 'security-settings.json', 'security-history.json']) {
+    try {
+      assertOwnFile(path.join(dir, name));
+    } catch (err) {
+      // only the security check writes these, and it looks again right before
+      if (!(err instanceof FileBusy)) throw err;
+    }
+  }
   const live = path.join(dir, 'live');
   if (lstatOf(live)?.isSymbolicLink()) refuse(`${live} is a link, and lay does not write through links`);
   const written = new Set(['recent.ndjson', 'state.json', `${new Date().toISOString().slice(0, 10)}.ndjson`]);

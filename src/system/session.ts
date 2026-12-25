@@ -6,6 +6,7 @@ import { type FSWatcher, realpathSync, watch as fsWatch } from 'node:fs';
 import * as path from 'node:path';
 import type { PartsEvent, SystemState } from '../model/api.js';
 import type { Model } from '../model/types.js';
+import { isCounting } from '../security/installed/index.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
 import { type ProjectOptions, loadProject } from './project.js';
 import { CONFIG_FILE } from './runtime/config.js';
@@ -170,6 +171,8 @@ export interface InputWatcherOptions {
   /** True when the code analyzer already reacts to this file. */
   handledByAnalyzer: (abs: string) => boolean;
   onChange: (files: string[]) => void;
+  /** A lockfile, or a file that decides what the security check may send, was written or removed. */
+  onInstalled?: () => void;
 }
 
 export interface InputWatcher {
@@ -186,6 +189,11 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
   const own = [SYSTEM_FILE, 'model.ndjson', '.gitignore'].map((f) => path.join(path.resolve(options.outDir), f).toLowerCase());
   const pending = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
+  let installed: NodeJS.Timeout | undefined;
+  const addInstalled = (): void => {
+    clearTimeout(installed);
+    installed = setTimeout(() => options.onInstalled?.(), options.debounceMs ?? 250);
+  };
   const add = (label: string): void => {
     pending.add(label);
     if (timer) clearTimeout(timer);
@@ -214,6 +222,8 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
   start(root, true, (filename) => {
     const abs = path.resolve(root, filename);
     const rel = path.relative(root, abs).replace(/\\/g, '/');
+    // before the rules of the scan, which leave lockfiles out
+    if ((isCounting(rel) || abs === options.configPath) && !/(^|\/)(node_modules|vendor|\.git)\//.test(rel)) addInstalled();
     if (!rel || rel.startsWith('..') || ignore.file(rel) || own.includes(abs.toLowerCase())) return;
     const outRel = path.relative(path.resolve(options.outDir), abs);
     if (path.resolve(options.outDir) !== root && outRel && !outRel.startsWith('..') && !path.isAbsolute(outRel)) return;
@@ -227,7 +237,9 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     const rel = path.relative(root, file);
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
       start(path.dirname(file), false, (filename) => {
-        if (filename === path.basename(file)) add(filename);
+        if (filename !== path.basename(file)) return;
+        add(filename);
+        addInstalled();
       });
     }
   }
@@ -236,6 +248,7 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     close(): void {
       if (timer) clearTimeout(timer);
       timer = undefined;
+      clearTimeout(installed);
       for (const w of watchers) w.close();
       watchers.length = 0;
     },

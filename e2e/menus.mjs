@@ -71,7 +71,7 @@ export async function runCommand(p, name) {
 }
 
 const PREFERENCES = ['Settings (Ctrl+,)', 'Packs (Ctrl+Shift+X)', 'Keyboard Shortcuts (Ctrl+K Ctrl+S)', 'Theme >'];
-const PLACES = ['System (Ctrl+Shift+E)', 'Code (2)', 'Problems Page (3)', 'Changes (Ctrl+Shift+G)', 'Packs (Ctrl+Shift+X)'];
+const PLACES = ['System (Ctrl+Shift+E)', 'Code (2)', 'Problems Page (3)', 'Security (4)', 'Changes (Ctrl+Shift+G)', 'Packs (Ctrl+Shift+X)'];
 const LISTS = ['Details', 'Problems (Ctrl+Shift+M)', 'Live Calls', 'Messages of the Scan'];
 const LONG = Array.from({ length: 30 }, (_, i) => `C:\\work\\customers\\a long folder name that goes on\\and another one in it\\project number ${i}`);
 
@@ -165,7 +165,7 @@ export default function ({ group, check }) {
     check('View: each place', async (p) => {
       p.expects('/api/diff');
       await open(p, 'ai');
-      for (const [name, tab] of [['System', 'System map'], ['Code', 'Code map'], ['Problems Page', 'Problems'], ['Changes', 'Changes'], ['Packs', 'Packs']]) {
+      for (const [name, tab] of [['System', 'System map'], ['Code', 'Code map'], ['Problems Page', 'Problems'], ['Security', 'Security'], ['Changes', 'Changes'], ['Packs', 'Packs']]) {
         await menu(p, 'View', name);
         assert.equal(await shown(p), tab);
       }

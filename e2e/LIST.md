@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1689 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1732 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -471,7 +471,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## Every command, from the command list and with each of its keys: places, bars and tabs
 
-`menus-3.mjs`, 33 lines
+`menus-3.mjs`, 34 lines
 
 
 ### Commands
@@ -484,6 +484,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - View: Show System (Ctrl+Shift+E, 1)
 - View: Show Code (2)
 - View: Show Problems Page (3)
+- View: Show Security (4)
 - View: Show Changes (Ctrl+Shift+G, 5)
 - View: Show Packs (Ctrl+Shift+X)
 - Go to Functions and Routes
@@ -1008,6 +1009,75 @@ do not change it by hand. How it works is in [README.md](README.md).
 - on Your map the panel says where details come from, or has no such tab
 - on Packs the panel says where details come from, or has no such tab
 - on Connect AI the panel says where details come from, or has no such tab
+
+## Security: known problems of installed packages
+
+`security.mjs`, 40 lines
+
+
+### The place
+
+- its icon opens the overview; before a check it has no number, and nothing was sent
+- the key 4 and View, Security open it too
+- the number on the icon is that of the packages, on every page of lay, and goes down with a snooze
+
+### The question
+
+- says who gets what, and nothing is sent before its button
+- its button sends names and versions only, shows that it is checking, and then what was found
+- Ask online leads to it when it is off: the box stays empty until the yes
+- that changed after it was read sends nothing, says so and shows the new one
+- that changes while it is read is shown at once, and the first press is still the answer to the old one
+- that changes after a press that did not work, or after a refusal, has to be read again before a press counts
+- is answered once by a double click: the second click is no answer to what came after the first
+- after a yes of lay 0.6 it asks for the check once a day alone, and No is remembered
+
+### What was found
+
+- the side bar, the overview, a terminal and the AI tool have the same packages, in the same order, with the same words
+- a click opens a package in the tab that is taken over, a double click keeps it, and Overview and the path lead back
+- a package has its problems with a rating in words, a link for each, the other numbers and the version that fixes all
+- the place in the lockfile opens under the page, and closes
+- what is not checked is there with its reason, and a long list opens
+- with nothing found it says "None known" with the date, and the word safe is nowhere
+- an address leads to a package, and one that lay does not know says so and leads back
+
+### What changes
+
+- a new problem has NEW on it after Check Now, in both lists, on its page and in the first lines
+- a package that is updated goes to Gone by itself, with the reason, and its page says so
+- a lockfile that changes is noticed on an open page also without --watch
+- a service that does not answer is named, what it said before stays, and nothing says that there is nothing
+- a check made in a terminal shows on the open page
+
+### Snooze
+
+- with a day and a reason puts a package aside; End Snooze brings it back; the focus stays on the button
+- needs a reason and a day from tomorrow to a year ahead; Escape and Cancel close it and keep nothing
+- is refused when something new is known about the package since it was read, and says so
+- puts aside only what was known when its form was opened, and a refusal stays with its package
+- that did not work is no answer to what came after it
+- is not there for a package with malicious code
+
+### The switches
+
+- Check once a day is remembered
+- Ask online off keeps the rows, says that asking is off, and nothing can be sent until the next yes
+- Security: Check Now is in the list of commands, once there is a yes
+- Security: Check Now from the list of commands goes to the overview, which says why nothing was sent
+
+### What stands in the way
+
+- a mistake in the settings is named, nothing can be sent, and the last answers stay
+- while lay listens on the network every button is off, and the page says why
+- without a lockfile it says that nothing was checked, and asks nothing
+- an answer that does not come shows why, and Try Again asks again
+
+### How it looks
+
+- no button is without a name, and no text is cut off that has no other way to be read, wide and narrow
+- the arrow keys, Home and End go from package to package, in the side bar and in the overview, also past a title
+- everything is reached with the Tab key, and Enter opens a package
 
 ## lay's own window: packs, kits, Connect AI and notices
 
@@ -2136,7 +2206,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The window: sizes, colours, every page, a narrow window
 
-`window-2.mjs`, 60 lines
+`window-2.mjs`, 61 lines
 
 
 ### Sizes
@@ -2192,6 +2262,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - Functions and routes can be read and used in 1100, 620 and 400 px, and 270 px high
 - Timers can be read and used in 1100, 620 and 400 px, and 270 px high
 - Your map can be read and used in 1100, 620 and 400 px, and 270 px high
+- Security can be read and used in 1100, 620 and 400 px, and 270 px high
 - Changes can be read and used in 1100, 620 and 400 px, and 270 px high
 - Packs can be read and used in 1100, 620 and 400 px, and 270 px high
 - Connect AI can be read and used in 1100, 620 and 400 px, and 270 px high
@@ -2353,7 +2424,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The window: tabs, back and forward, icon bar, side bar
 
-`window.mjs`, 58 lines
+`window.mjs`, 59 lines
 
 
 ### Tabs
@@ -2419,6 +2490,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - the filter of the parts stays when another place is shown
 - "Collapse All" folds the groups of parts
 - the search of the packs narrows them and says when there is none
+- the arrow keys, Home and End go from pack to pack
 - Escape empties the search of the packs, as it does the other filters
 - the search of the packs stays when another place is shown, as the filter of the parts does
 - the filter of the problems and its boxes change the list, and "Clear All Filters" takes it back

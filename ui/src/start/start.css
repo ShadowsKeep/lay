@@ -1,37 +1,5 @@
 /* lay's own window without a folder. Sizes measured in VS Code's Welcome page, side bar and empty window. */
 
-.primary,
-.second {
-  height: 26px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: var(--corner);
-  background: var(--c-button);
-  color: var(--c-on-button);
-  font-size: var(--fs-small) !important;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--c-button) 88%, var(--c-strong));
-}
-.second {
-  border-color: var(--c-field-edge);
-  background: transparent;
-  color: var(--c-text);
-}
-.second:hover:not(:disabled) {
-  background: var(--c-hover);
-}
-.primary:disabled,
-.second:disabled,
-.text-link:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .small {
   height: 22px;
   padding: 0 8px;

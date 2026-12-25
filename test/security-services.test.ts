@@ -98,7 +98,7 @@ describe('fetching records', () => {
     const { fetch, seen } = services(it);
     const ask = { fetch, retryMs: 0 };
     const first = await fetchRecords([at('A-1'), at('A-2'), at('A-3')], new Map(), ask);
-    expect(first.get('A-3')).toEqual({ modified: '2026-12-01T00:00:00Z', advisories: [], unreadable: true });
+    expect(first.get('A-3')).toEqual({ modified: '2026-12-01T00:00:00Z', advisories: [], unreadable: true, missing: true });
     seen.length = 0;
     it.records['A-3'] = osvRecord('A-3', 'c');
     const second = await fetchRecords([at('A-1'), at('A-2', 'later'), at('A-3')], first, ask);

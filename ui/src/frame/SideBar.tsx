@@ -5,6 +5,7 @@ import { Tree, foldFiles } from '../components/Tree';
 import { ChangesSide } from '../changes/ChangesSide';
 import { ProblemsSide } from '../panel/ProblemsSide';
 import { PAGES, PLACES, type PageKind, type PlaceId } from '../pages';
+import { SecuritySide } from '../security/SecuritySide';
 import { activePage, keepPage, openPage, placeShown, useStore } from '../state';
 import { MapShown } from '../system/MapShown';
 import { PacksSide } from '../system/PacksSide';
@@ -66,6 +67,7 @@ export function SideBar({ over }: { over: boolean }) {
       {place === 'system' ? <SystemPanes /> : null}
       {place === 'packs' ? <PacksSide /> : null}
       {place === 'problems' ? <ProblemsSide /> : null}
+      {place === 'security' ? <SecuritySide /> : null}
       {place === 'changes' ? <ChangesSide /> : null}
       {files.current ? (
         <div class={withFiles ? 'side-files' : 'hidden'}>

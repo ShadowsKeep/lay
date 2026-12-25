@@ -5,6 +5,8 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { patternProblem } from '../../analyze/glob.js';
+import { clean } from '../../mcp/shape.js';
 import type { DeclarativePack, LayConfig } from '../types.js';
 import { absPosix, isRecord, parseJsonLenient, readTextFile } from './util.js';
 
@@ -42,8 +44,9 @@ export interface LoadedConfig {
   /** Human-readable problems (a missing default config file is not a problem). */
   warnings: string[];
   /**
-   * Set when lay cannot know what "security" in this file says. `lay security` then sends nothing: the names
-   * that must not go out may be the ones it cannot read.
+   * Set when lay cannot know what "security" in this file says, or leaves out one of its patterns. `lay security`
+   * then sends nothing: the names that must not go out may be the ones it cannot read, or stand in a folder that the
+   * pattern keeps out. Everything else goes on with the warning.
    */
   broken?: string;
 }
@@ -63,7 +66,10 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
   const file = explicit ? path.resolve(configPath) : path.join(root, CONFIG_FILE);
   const label = explicit ? path.basename(file) : CONFIG_FILE;
   const warnings: string[] = [];
-  const fail = (message: string): LoadedConfig => {
+  /** The file is the project's: what it holds must not be able to steer a terminal, or to hide what lay says next. */
+  const plain = (message: string): string => clean(message, 1000);
+  const fail = (given: string): LoadedConfig => {
+    const message = plain(given);
     if (explicit) throw new Error(message);
     return { config: {}, warnings: [message], broken: message };
   };
@@ -82,6 +88,7 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
   if (!isRecord(raw)) return fail(`${label}: expected an object`);
 
   const config: LayConfig = {};
+  let broken: string | undefined;
   const base = path.dirname(file);
   // "Security" and "neverSend" have words of their own below
   for (const key of Object.keys(raw)) if (key !== '$schema' && !KNOWN.includes(key) && !MISPLACED.test(key)) warnings.push(`${label}: ${unknownSetting(key)}`);
@@ -92,7 +99,15 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
       warnings.push(`${label}: ignoring "${key}" (expected an array of strings)`);
       continue;
     }
-    config[key] = key === 'packs' ? list.map((p) => absPosix(path.resolve(base, p))) : list;
+    const isPattern = key === 'include' || key === 'packInclude' || key === 'exclude';
+    const used = list.filter((entry) => {
+      const problem = isPattern ? patternProblem(entry) : undefined;
+      if (problem === undefined) return true;
+      broken = `${label}: ignoring ${JSON.stringify(clean(entry, 60))} in "${key}": ${problem}`;
+      warnings.push(broken);
+      return false;
+    });
+    config[key] = key === 'packs' ? used.map((p) => absPosix(path.resolve(base, p))) : used;
   }
   if (raw.maxFiles !== undefined) {
     if (typeof raw.maxFiles === 'number' && Number.isInteger(raw.maxFiles) && raw.maxFiles >= 0) config.maxFiles = raw.maxFiles;
@@ -113,7 +128,6 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
       config.packOptions = po;
     } else warnings.push(`${label}: ignoring "packOptions" (expected an object)`);
   }
-  let broken: string | undefined;
   const misplaced = Object.keys(raw).find((key) => key !== 'security' && MISPLACED.test(key));
   if (misplaced !== undefined) {
     broken = /^s/i.test(misplaced) ? `${label}: write "${misplaced}" as "security"` : `${label}: "neverSend" belongs inside "security"`;
@@ -134,7 +148,15 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
       } else config.security = { neverSend: neverSend as string[] };
     }
   }
-  return { config, file: absPosix(file), warnings, ...(broken !== undefined && { broken }) };
+  return { config, file: absPosix(file), warnings: warnings.map(plain), ...(broken !== undefined && { broken: plain(broken) }) };
+}
+
+/** Throws for a pattern of the command line that lay cannot use: going on without it would read, and maybe send, what was to be left out. */
+export function checkExclude(patterns: readonly string[] = []): void {
+  for (const entry of patterns) {
+    const problem = patternProblem(entry);
+    if (problem !== undefined) throw new Error(`--exclude ${JSON.stringify(clean(entry, 60))} cannot be used: ${problem}`);
+  }
 }
 
 /** The config of a scan root (or of an explicit config file). See loadConfigDetailed. */

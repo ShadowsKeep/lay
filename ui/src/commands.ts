@@ -12,6 +12,7 @@ import {
   activePage, back, bumpData, canGoBack, canGoForward, clearSelection, closePage, closePages, closeSearch, forward, goPlace, hasDetailsColumn, host, keepPage, openBox, openPage, openPick, openSearch,
   requestFit, requestZoom, resetSizes, setSetting, setSizes, showPanel, sideShown, stepTab, store, togglePanel, toggleSide, type ThemeChoice, setExpanded,
 } from './state';
+import { securityData } from './security/data';
 import { systemData } from './system/data';
 import { screen } from './system/screen';
 import { pageKey } from './tabs';
@@ -67,6 +68,15 @@ export function reload(): void {
   void loadMeta();
   bumpData();
   systemData.refresh();
+  securityData.refresh();
+}
+
+/** Asks the services again: only where a person has agreed to it already. */
+const canCheck = () => hasFolder() && !!securityData.get().answer?.canCheck && !securityData.get().answer?.busy;
+function checkNow(): void {
+  // the overview says why nothing was done, the page of a package does not
+  openPage({ kind: 'security' });
+  void securityData.press('check', {});
 }
 
 /** Closes what is open over the page, one thing at a time, and then takes the choice back where it is shown. */
@@ -121,6 +131,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'workbench.view.system', category: 'View', title: 'Show System', keys: ['Ctrl+Shift+E', '1'], run: () => goPlace('system') },
   { id: 'workbench.view.code', category: 'View', title: 'Show Code', keys: ['2'], run: () => goPlace('code') },
   { id: 'workbench.view.problems', category: 'View', title: 'Show Problems Page', keys: ['3'], run: () => goPlace('problems') },
+  { id: 'lay.view.security', category: 'View', title: 'Show Security', keys: ['4'], run: () => goPlace('security') },
   { id: 'workbench.view.scm', category: 'View', title: 'Show Changes', keys: ['Ctrl+Shift+G', '5'], run: () => goPlace('changes') },
   { id: 'workbench.view.extensions', category: 'View', title: 'Show Packs', keys: ['Ctrl+Shift+X'], run: () => goPlace('packs') },
   page('function', 'Functions and Routes'),
@@ -179,6 +190,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'lay.map.hideWorkedOut', category: 'Map', title: 'Hide Worked Out Links', when: wholeMap, checked: () => !!screen.get()?.filters.hideInferred, run: () => act().setFilters({ ...screen.get()!.filters, hideInferred: !screen.get()!.filters.hideInferred }) },
   { id: 'lay.map.reset', category: 'Map', title: 'Clear All Filters', when: () => wholeMap() && !!screen.get()?.filtered, run: () => act().resetFilters() },
   { id: 'lay.live.toggle', category: 'Live', title: 'Toggle Live Traffic', when: hasFolder, checked: () => now().liveOn, run: () => setSetting('live.enabled', !now().liveOn) },
+  { id: 'lay.security.check', category: 'Security', title: 'Check Now', when: canCheck, run: checkNow },
   { id: 'lay.reload', category: 'lay', title: 'Reload', when: hasFolder, run: reload },
 
   { id: 'lay.kit.import', category: 'Packs', title: 'Import a Kit...', when: () => !hasFolder(), run: () => openKits('kitImport') },

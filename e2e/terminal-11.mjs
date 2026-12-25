@@ -45,7 +45,7 @@ export default function ({ group, check }) {
     check('without a terminal it sends nothing, says how to agree, and ends with 2', async (_, t) => {
       const r = ends(await shop(t, 'asks')(), 2);
       assert.equal(r.out, '');
-      assert.equal(r.err, 'lay: nothing was sent: lay asks first, and there is no terminal here. To agree for this project, run: lay security --online on\n');
+      assert.equal(r.err, 'lay: nothing was sent: lay asks first, and there is no terminal here. To agree for this project, run: lay security asks --online on\n');
       assert.deepEqual(r.asked, []);
     });
     check('--online on says what goes to whom, sends names and versions only, and shows the finding with its fix', async (_, t) => {
@@ -68,12 +68,12 @@ export default function ({ group, check }) {
       const next = await safe();
       assert.deepEqual([off.asked, next.asked], [[], []]);
       assert.match(next.out, /left-pad 1\.0\.0/);
-      assert.match(next.err, /Asking online is off for this project\. To turn it on: lay security --online on/);
+      assert.match(next.out, /Asking online is off for this project\.\n(?:.*\n)*To ask online again, run: lay security takes-back --online on\n/);
     });
     check('after --online off without an answer it does not send you to a command that does not ask', async (_, t) => {
       const safe = shop(t, 'never-asked');
       ends(await safe('--online', 'off'), 2);
-      assert.doesNotMatch((await safe()).out, /Run "lay security" to ask/);
+      assert.doesNotMatch((await safe()).out, /To ask, run/);
     });
     check('--format json and md print the same finding, for a program and for a page', async (_, t) => {
       const safe = shop(t, 'formats');

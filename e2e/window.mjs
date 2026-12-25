@@ -322,7 +322,7 @@ export default function ({ group, check }) {
       // without a saved starting point there is nothing to compare with, and the server says so with a 404
       p.expects('/api/diff');
       await p.goto('#tab=ai');
-      for (const [icon, tab, side] of [['Code', 'Code map', 'Code'], ['Problems, 1 error', 'Problems', 'Problems'], ['Changes', 'Changes', 'Changes'], ['Packs', 'Packs', 'Packs'], ['System', 'System map', 'System']]) {
+      for (const [icon, tab, side] of [['Code', 'Code map', 'Code'], ['Problems, 1 error', 'Problems', 'Problems'], ['Security', 'Security', 'Security'], ['Changes', 'Changes', 'Changes'], ['Packs', 'Packs', 'Packs'], ['System', 'System map', 'System']]) {
         await p.see(`.icon-item[aria-label="${icon}"]`);
         await p.click(`.icon-item[aria-label="${icon}"]`);
         assert.deepEqual([await shown(p), await place(p), await p.attr('.icon-item.on', 'aria-label')], [tab, side, icon]);
@@ -331,7 +331,7 @@ export default function ({ group, check }) {
     check('the tips name the place and its key', async (p) => {
       await p.goto('#tab=system');
       await p.see('.icon-bar .count');
-      assert.deepEqual(await p.js(() => [...document.querySelectorAll('.icon-bar button')].map((b) => b.title)), ['System (Ctrl+Shift+E)', 'Code (2)', 'Problems, 1 error (3)', 'Changes (Ctrl+Shift+G)', 'Packs (Ctrl+Shift+X)', 'Connect AI', 'Manage']);
+      assert.deepEqual(await p.js(() => [...document.querySelectorAll('.icon-bar button')].map((b) => b.title)), ['System (Ctrl+Shift+E)', 'Code (2)', 'Problems, 1 error (3)', 'Security (4)', 'Changes (Ctrl+Shift+G)', 'Packs (Ctrl+Shift+X)', 'Connect AI', 'Manage']);
     });
     check('the badge counts the errors', async (p) => {
       await p.goto('#tab=system');
@@ -490,6 +490,19 @@ export default function ({ group, check }) {
       await p.see('.side-note :: No packs found.');
       await p.click('.side-filter [aria-label=Clear]');
       assert.ok((await p.count('.pack-row')) > 5);
+    });
+    check('the arrow keys, Home and End go from pack to pack', async (p) => {
+      await p.goto('#tab=packs');
+      await p.see('.pack-row');
+      const names = await p.texts('.pack-name');
+      await p.js(() => document.querySelector('.pack-row').focus());
+      const at = () => p.js(() => [...document.querySelectorAll('.pack-row')].indexOf(document.activeElement));
+      const seen = [];
+      for (const key of ['ArrowDown', 'ArrowDown', 'ArrowUp', 'End', 'ArrowDown', 'Home']) {
+        await p.press(key);
+        seen.push(await at());
+      }
+      assert.deepEqual(seen, [1, 2, 1, names.length - 1, names.length - 1, 0]);
     });
     check('Escape empties the search of the packs, as it does the other filters', async (p) => {
       await p.goto('#tab=packs');

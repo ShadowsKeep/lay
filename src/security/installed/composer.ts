@@ -49,5 +49,5 @@ export const readComposerLock: LockReader = ({ file, text: source, manifests }) 
   }
   for (const p of found) p.parents = [...(parents.get(p.name) ?? [])].filter((name) => name !== p.name).sort(compareStrings).slice(0, MAX_PARENTS);
   found.sort((a, b) => compareStrings(a.name, b.name) || compareStrings(a.version, b.version));
-  return { format: 'composer', packages: found, covers, holds: (_folder, name) => held.has(name.toLowerCase()) };
+  return { format: 'composer', packages: found, own: [], covers, holds: (_folder, name) => held.has(name.toLowerCase()) };
 };

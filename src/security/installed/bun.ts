@@ -1,7 +1,7 @@
 /** bun.lock, versions 0 to 3. */
 import { isRecord } from '../../system/runtime/util.js';
 import { isExactNpm } from '../versions/npm.js';
-import { type LockReader, type Node, type Start, LockError, isArchive, isGit, originOf, otherRegistry, pairs, readJson, splitAt, text, toPackages, unreadable, webAddress } from './graph.js';
+import { type LockReader, type Node, type Start, LockError, isArchive, isGit, originOf, otherRegistry, ownNames, pairs, readJson, splitAt, text, toPackages, unreadable, webAddress } from './graph.js';
 import { hostOf, isPublicHost } from './registries.js';
 
 /** "a/@s/b/c" -> a, @s/b, c: a package below others has a version of its own. */
@@ -74,5 +74,5 @@ export const readBunLock: LockReader = ({ file, text: source }) => {
       }
     }
   }
-  return { format: `bun ${version}`, packages: toPackages(file, nodes.values(), starts), covers: new Set(covers.keys()), holds: (folder, name) => covers.get(folder)?.has(name) === true };
+  return { format: `bun ${version}`, packages: toPackages(file, nodes.values(), starts), own: ownNames(nodes.values()), covers: new Set(covers.keys()), holds: (folder, name) => covers.get(folder)?.has(name) === true };
 };

@@ -38,6 +38,16 @@ export function useFocusBack(box: RefObject<HTMLElement | null>, shown = true): 
   }, [shown]);
 }
 
+/** The arrow keys, Home and End in lists of buttons that stand below each other: for the element around them. */
+export function onListKey(e: KeyboardEvent): void {
+  const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.pack-row, .rows .row')];
+  const at = rows.indexOf(document.activeElement as HTMLElement);
+  const to: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 };
+  if (at < 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !Object.hasOwn(to, e.key)) return;
+  e.preventDefault();
+  rows[Math.min(rows.length - 1, Math.max(0, to[e.key]!))]!.focus();
+}
+
 function isTyping(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   if (t instanceof HTMLInputElement) return !['checkbox', 'radio', 'button', 'range'].includes(t.type);

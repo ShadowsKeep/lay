@@ -2,10 +2,12 @@
  * Live updates: meta loading + EventSource('/api/events').
  * "model": the code was read again. Remember the revision, flash the changed files, bump dataRev so every pane refetches.
  * "parts": a scan of the parts has ended. Only when it found something else are they asked for again.
+ * "security": what the Security page shows has changed.
  * The connection is only there while the browser tab is in view: see view.ts.
  */
 import type { MetaResponse, ModelEvent, PartsEvent } from '../../src/model/api';
 import { EVENTS_URL, api } from './api';
+import { securityData } from './security/data';
 import { bumpData, flashFiles, metaArrived, store } from './state';
 import { systemData } from './system/data';
 import { errorMessage } from './util';
@@ -57,6 +59,7 @@ async function catchUp(): Promise<void> {
   if (!now || now === before) return;
   if (!before || codeOf(before) !== codeOf(now)) bumpData();
   if (!before || partsOf(before) !== partsOf(now)) systemData.refresh();
+  if (before?.security?.revision !== now.security?.revision) securityData.refresh();
 }
 
 /** Everything again: the server was gone, and nobody knows what it did meanwhile. */
@@ -64,6 +67,7 @@ function askAll(): void {
   void loadMeta();
   bumpData();
   systemData.refresh();
+  securityData.refresh();
 }
 
 function parseEvent(data: string): ModelEvent | null {
@@ -114,6 +118,12 @@ function connection(again: boolean, opened: () => void): () => void {
     }
   };
 
+  // the meta says whether there is an answer to count now
+  const onSecurity = () => {
+    void loadMeta();
+    securityData.refresh();
+  };
+
   const connect = () => {
     if (stopped) return;
     if (typeof EventSource === 'undefined') {
@@ -133,6 +143,7 @@ function connection(again: boolean, opened: () => void): () => void {
     es = source;
     source.addEventListener('model', onModel as EventListener);
     source.addEventListener('parts', onParts as EventListener);
+    source.addEventListener('security', onSecurity);
     source.onopen = () => {
       retryMs = 1000;
       store.set({ live: 'live' });

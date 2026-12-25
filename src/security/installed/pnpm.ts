@@ -1,7 +1,7 @@
 /** pnpm-lock.yaml, formats 6 and 9. */
 import { isRecord } from '../../system/runtime/util.js';
 import { isExactNpm } from '../versions/npm.js';
-import { type LockReader, type Node, type Start, LockError, isArchive, isGit, originOf, otherRegistry, pairs, readYaml, splitAt, text, toPackages, unreadable, webAddress } from './graph.js';
+import { type LockReader, type Node, type Start, LockError, isArchive, isGit, originOf, otherRegistry, ownNames, pairs, readYaml, splitAt, text, toPackages, unreadable, webAddress } from './graph.js';
 
 type Json = Record<string, unknown>;
 
@@ -35,6 +35,7 @@ export const readPnpmLock: LockReader = ({ file, text: source }) => {
   const documents = readYaml(source);
   if (documents.length === 0) throw unreadable();
   const nodes = new Map<string, Node>();
+  const linked: string[] = [];
   const starts: Start[] = [];
   /** Folder -> what its package.json gets from here. */
   const covers = new Map<string, Set<string>>();
@@ -68,7 +69,10 @@ export const readPnpmLock: LockReader = ({ file, text: source }) => {
     const find = (name: string, ref: unknown): Array<Node | undefined> => {
       const to = typeof ref === 'string' ? ref : isRecord(ref) ? text(ref.version) : undefined;
       if (to === undefined) return [undefined];
-      if (/^link:/i.test(to)) return [];
+      if (/^link:/i.test(to)) {
+        linked.push(name);
+        return [];
+      }
       return [own.get(`${name}@${to}`) ?? own.get(to) ?? own.get(`/${name}@${to}`) ?? own.get(`/${to}`)];
     };
     for (const [node, lists] of asks) node.needs = lists.flatMap((list) => pairs(list).flatMap(([name, ref]) => find(name, ref)));
@@ -90,5 +94,5 @@ export const readPnpmLock: LockReader = ({ file, text: source }) => {
     }
     for (const [key, node] of own) nodes.set(`${nodes.size} ${key}`, node);
   }
-  return { format, packages: toPackages(file, new Set(nodes.values()), starts), covers: new Set(covers.keys()), holds: (folder, name) => covers.get(folder)?.has(name) === true };
+  return { format, packages: toPackages(file, new Set(nodes.values()), starts), own: [...ownNames(nodes.values()), ...linked], covers: new Set(covers.keys()), holds: (folder, name) => covers.get(folder)?.has(name) === true };
 };

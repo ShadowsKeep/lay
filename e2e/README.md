@@ -28,4 +28,6 @@ Each file here is a list: `title`, `project` (what `serve` in `lib/start.mjs` ge
 - `p.app({ recent })` shows the page as it is in the desktop app; what it asks of the window is in `p.asked`.
 - `p.cutOff()` finds text that is cut off, and `p.nameless()` buttons without a name.
 - An error in the console, an exception or a request that fails makes the line fail. `p.expects('404')` allows one.
+- A list can start what it needs itself: `start()` gives `{ url, stop }` in place of `project`. `security.mjs` does it to have the
+  online services played by `lib/made-up-services.mjs`. No line contacts a server.
 - Check what the person sees or gets, never how the code does it. Demo projects only.

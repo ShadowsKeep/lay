@@ -203,6 +203,72 @@ describe('the list of commands', () => {
   });
 });
 
+describe('the security check', () => {
+  const checkNow = () => all.C.findCommands('Security: Check Now', []).some((f) => f.command.id === 'lay.security.check');
+  /** `refusal`: what every button gets. */
+  const answered = async (answer: object, refusal?: string): Promise<string[]> => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
+      asked.push(`${init?.method ?? 'GET'} ${url} ${init?.body ?? ''}`.trim());
+      return refusal && init?.method === 'POST' ? new Response(JSON.stringify({ error: refusal }), { status: 409 }) : new Response(JSON.stringify(answer));
+    });
+    const { securityData } = await import('./security/data');
+    securityData.need();
+    await new Promise((r) => setTimeout(r));
+    return asked;
+  };
+
+  it('has a place of its own, with the key 4 in a page inside VS Code', async () => {
+    const show = all.C.commandOf('lay.view.security');
+    expect([all.C.nameOf(show), show.keys]).toEqual(['View: Show Security', ['4']]);
+    all.C.run('lay.view.security');
+    expect(all.S.activePage(all.S.store.state)).toEqual({ kind: 'security' });
+    // a page about packages: what is picked in the code has no column there
+    expect(all.S.hasDetailsColumn(all.S.store.state)).toBe(false);
+  });
+
+  it('can be started from the list of commands only when nothing has to be answered first', async () => {
+    expect(checkNow()).toBe(false);
+    await answered({ canCheck: false, first: [] });
+    expect(checkNow()).toBe(false);
+    await load();
+    const asked = await answered({ canCheck: true, first: [] });
+    expect(checkNow()).toBe(true);
+    all.C.run('lay.security.check');
+    await new Promise((r) => setTimeout(r));
+    expect(asked).toEqual(['GET /api/security', 'POST /api/security/check {}']);
+    expect(all.S.activePage(all.S.store.state)).toEqual({ kind: 'security' });
+  });
+
+  it.each([['done', undefined], ['refused', 'nothing was sent: lay needs your answer to its question first']])('started from the list of commands and %s, ends on the overview, whatever page of Security was the last', async (_what, refusal) => {
+    const asked = await answered({ canCheck: true, first: [] }, refusal);
+    const { S, C } = all;
+    const { securityData } = await import('./security/data');
+    // from another place, from the page of a package, and from the overview itself
+    for (const from of [{ kind: 'map' }, { kind: 'security', id: 'npm/@acme/ui@1.0.0' }, { kind: 'security' }] as const) {
+      S.openPage({ kind: 'security', id: 'npm/@acme/ui@1.0.0' }, true);
+      S.openPage(from, true);
+      asked.length = 0;
+      C.run('lay.security.check');
+      await new Promise((r) => setTimeout(r));
+      expect(asked[0]).toBe('POST /api/security/check {}');
+      expect(S.activePage(S.store.state)).toEqual({ kind: 'security' });
+      // a message about no package in particular, so the overview shows it
+      expect(securityData.get().refused).toEqual(refusal && expect.objectContaining({ button: 'check', why: refusal }));
+      expect(securityData.get().refused?.row).toBeUndefined();
+      // the page of the package keeps its tab
+      expect(S.store.state.main.tabs.map((t) => t.page.id)).toContain('npm/@acme/ui@1.0.0');
+    }
+  });
+
+  it('is asked for again by Reload', async () => {
+    const asked = await answered({ canCheck: true, first: [] });
+    all.C.run('lay.reload');
+    await new Promise((r) => setTimeout(r));
+    expect(asked.filter((a) => a === 'GET /api/security')).toHaveLength(2);
+  });
+});
+
 describe('without a folder', () => {
   it('there is nothing about a project, and all about folders and packs', async () => {
     await load('', true);

@@ -1,7 +1,7 @@
 /** Where the open page is: the project, then the folders and the file, or the app and the part. */
 import { useEffect } from 'preact/hooks';
 import { api, ApiRequestError } from '../api';
-import { PAGES } from '../pages';
+import { PAGES, packageTitle } from '../pages';
 import { activePage, goPlace, hasDetailsColumn, openPage, selectEntity, setSelAncestors, setSystemSelection, store, useStore, type AppState } from '../state';
 import { useSystem } from '../system/data';
 import { placeTitle } from '../system/focus';
@@ -50,6 +50,8 @@ export function PathBar() {
     ? (picked ? codePath(picked, around?.ancestors) : []).map((s) => ({ ...s, on: () => selectEntity(s.id) }))
     : page.kind === 'packs' && page.id
     ? [{ id: 'packs', text: PAGES.packs.title, on: () => openPage({ kind: 'packs' }) }, { id: page.id, text: page.id, on: () => {} }]
+    : page.kind === 'security' && page.id
+    ? [{ id: 'security', text: PAGES.security.title, on: () => openPage({ kind: 'security' }) }, { id: page.id, text: packageTitle(page.id), on: () => {} }]
     : (page.id || onMap ? partPath((page.id ?? onMap)!, index) : []).map((s) => ({
         ...s,
         on: () => showOnMap(s.id),

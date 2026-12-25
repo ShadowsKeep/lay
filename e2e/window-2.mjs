@@ -93,7 +93,7 @@ export const pagesHigh = async (p) => (await box(p, '.pages')).h;
 
 export const PAGES = {
   system: 'System map', map: 'Code map', broken: 'Problems', table: 'All code', flow: 'Calls', summary: 'About this project', cycles: 'Import cycles', function: 'Functions and routes',
-  timers: 'Timers', checks: 'Your map', diff: 'Changes', packs: 'Packs', ai: 'Connect AI', settings: 'Settings', welcome: 'Welcome',
+  timers: 'Timers', checks: 'Your map', security: 'Security', diff: 'Changes', packs: 'Packs', ai: 'Connect AI', settings: 'Settings', welcome: 'Welcome',
 };
 
 export default function ({ group, check }) {

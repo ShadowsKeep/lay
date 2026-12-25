@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import type { PackRunInfo } from '../../../src/system/types';
 import { Icon } from '../frame/icons';
 import { FilterField } from '../frame/FilterField';
+import { onListKey } from '../frame/use';
 import { activePage, keepPage, openPage, useStore } from '../state';
 import { pageKey } from '../tabs';
 import { useSystem } from './data';
@@ -44,7 +45,7 @@ export function PacksSide() {
         <FilterField label="Search packs" hint="Search packs" value={q} on={setQ} />
       </div>
       {!model ? <p class="side-note">{error ? 'The packs could not be read.' : 'Reading the packs…'}</p> : null}
-      <div class="side-scroll">
+      <div class="side-scroll" onKeyDown={onListKey}>
         {packGroups(packs).map(([title, list]) => {
           const shown = !shut.has(title);
           return (

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { compareStrings } from '../model/types.js';
+import { type Glob, createGlob } from './glob.js';
 
 export const IS_WIN = process.platform === 'win32';
 
@@ -127,53 +128,7 @@ export function dirname(rel: string): string {
 }
 
 /** Glob (`*`, `**`, `?`, `{a,b}`, `[abc]`) matched against a whole relative path. */
-export function scopeGlob(pattern: string): RegExp {
-  let re = '';
-  let i = 0;
-  let depth = 0;
-  while (i < pattern.length) {
-    const c = pattern[i];
-    if (c === '*') {
-      if (pattern[i + 1] === '*') {
-        let j = i + 2;
-        while (pattern[j] === '*') j++;
-        const prevSlash = i === 0 || pattern[i - 1] === '/';
-        if (prevSlash && pattern[j] === '/') {
-          re += '(?:[^/]*/)*';
-          i = j + 1;
-          continue;
-        }
-        re += prevSlash && j === pattern.length ? '.*' : '[^/]*';
-        i = j;
-        continue;
-      }
-      re += '[^/]*';
-    } else if (c === '?') re += '[^/]';
-    else if (c === '{') {
-      depth++;
-      re += '(?:';
-    } else if (c === '}' && depth > 0) {
-      depth--;
-      re += ')';
-    } else if (c === ',' && depth > 0) re += '|';
-    else if (c === '[') {
-      const j = pattern.indexOf(']', i + 1);
-      if (j < 0) re += '\\[';
-      else {
-        let cls = pattern.slice(i + 1, j);
-        if (cls.startsWith('!')) cls = '^' + cls.slice(1);
-        re += `[${cls.replace(/\\/g, '\\\\')}]`;
-        i = j;
-      }
-    } else re += /[.+^$()|\\{}\]]/.test(c) ? `\\${c}` : c;
-    i++;
-  }
-  try {
-    return new RegExp(`^${re}$`, IS_WIN ? 'i' : '');
-  } catch {
-    return /^(?!)/;
-  }
-}
+export const scopeGlob = (pattern: string): Glob => createGlob(pattern, IS_WIN);
 
 /**
  * Normalize user supplied exclude patterns: dir names ("fixtures"), path prefixes ("src/legacy", "./tmp/")
@@ -224,11 +179,10 @@ export function isIgnoredRel(rel: string, excludes: string[], rootAbs?: string):
 /** Whether the user's (normalized) exclude patterns alone rule out a file; default ignores aside. */
 export function isExcluded(rel: string, excludes: string[]): boolean {
   if (!excludes.length) return false;
-  const segs = rel.split('/');
   const relKey = IS_WIN ? rel.toLowerCase() : rel;
   for (const ex of excludes) {
     if (hasGlob(ex)) {
-      if (globExcludes(ex, segs)) return true;
+      if (excludeGlob(ex).covers(rel)) return true;
       continue;
     }
     const exKey = IS_WIN ? ex.toLowerCase() : ex;
@@ -253,8 +207,7 @@ export function isIgnoredDirRel(relDir: string, excludes: string[], rootAbs?: st
 export function isExcludedDir(relDir: string, excludes: string[]): boolean {
   if (relDir === '') return false;
   if (isExcluded(relDir + '/x', excludes.filter((e) => !hasGlob(e)))) return true;
-  const segs = relDir.split('/');
-  return excludes.some((e) => hasGlob(e) && globExcludes(e, segs));
+  return excludes.some((e) => hasGlob(e) && excludeGlob(e).coversAllIn(relDir));
 }
 
 function hasGlob(s: string): boolean {
@@ -262,15 +215,13 @@ function hasGlob(s: string): boolean {
   return /[*?{]/.test(s);
 }
 
-const excludeGlobs = new Map<string, RegExp>();
+const excludeGlobs = new Map<string, Glob>();
 
 /** A slash-free glob matches any segment; one with a slash matches the path or a parent dir of it. */
-function globExcludes(pattern: string, segs: string[]): boolean {
-  let re = excludeGlobs.get(pattern);
-  if (!re) excludeGlobs.set(pattern, (re = scopeGlob(pattern)));
-  if (!pattern.includes('/')) return segs.some((s) => re.test(s));
-  for (let i = segs.length; i > 0; i--) if (re.test(segs.slice(0, i).join('/'))) return true;
-  return false;
+function excludeGlob(pattern: string): Glob {
+  let glob = excludeGlobs.get(pattern);
+  if (!glob) excludeGlobs.set(pattern, (glob = createGlob(pattern, IS_WIN, !pattern.includes('/'))));
+  return glob;
 }
 
 /** Test-file heuristic on the root-relative path. */

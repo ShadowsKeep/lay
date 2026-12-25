@@ -197,3 +197,28 @@ describe('the version that fixes it', () => {
     expect(rows([pkg('php/a/b@1.0.0')], { osv, packagist: fine, malware: { 'a/b': '1.5.0' } })).toEqual(['php/a/b@1.0.0: PKSA-1 high -> none-checked']);
   });
 });
+
+describe('for the history', () => {
+  it('a finding says which service names it, and by which number', () => {
+    const said = {
+      osv: { 'php/a/b@1.0.0': ['GHSA-aaaa-bbbb-cccc'] },
+      records: { 'GHSA-aaaa-bbbb-cccc': osvRecord('GHSA-aaaa-bbbb-cccc', 'a/b', { ecosystem: 'Packagist' }) },
+      packagist: { 'a/b': [packagistEntry('PKSA-1', '<2.0', { ghsa: 'GHSA-aaaa-bbbb-cccc' }), packagistEntry('PKSA-2', '<2.0')] },
+    };
+    expect(run([pkg('php/a/b@1.0.0')], said).rows[0].advisories.map((j) => j.said)).toEqual([
+      [{ service: 'osv', id: 'GHSA-aaaa-bbbb-cccc' }, { service: 'packagist', id: 'PKSA-1' }],
+      [{ service: 'packagist', id: 'PKSA-2' }],
+    ]);
+  });
+
+  it('what a service could not say about a version is kept with the version', () => {
+    const packages = [pkg('npm/a@1.0.0'), pkg('npm/b@1.0.0'), pkg('php/a/b@1.0.0'), pkg('php/own/c@1.0.0', { notSent: { reason: 'never-send' } }), pkg('php/a/d@1.0.0')];
+    const { open } = run(packages, { unasked: ['npm/b@1.0.0', 'php/own/c@1.0.0'], packagist: { 'a/b': [packagistEntry('PKSA-1', 'nonsense here', { cve: 'CVE-2026-1' }), 'no entry'] }, malware: false });
+    expect(Object.fromEntries(open)).toEqual({
+      'npm/b@1.0.0': { silent: ['osv'], rules: [], unnamed: false },
+      'php/a/b@1.0.0': { silent: ['packagist-malware'], rules: [['PKSA-1', 'CVE-2026-1']], unnamed: true },
+      'php/own/c@1.0.0': { silent: ['osv', 'packagist', 'packagist-malware'], rules: [], unnamed: false },
+      'php/a/d@1.0.0': { silent: ['packagist-malware'], rules: [], unnamed: false },
+    });
+  });
+});

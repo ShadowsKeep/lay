@@ -46,7 +46,7 @@ export default function ({ group, check }) {
         await p.click(`.welcome .text-link :: ${row}`);
         assert.equal(p.asked.at(-1), action, row);
       }
-      for (const [row, tab] of [['Show the System Map', 'System map'], ['Show the Code Map', 'Code map'], ['Show Problems', 'Problems']]) {
+      for (const [row, tab] of [['Show the System Map', 'System map'], ['Show the Code Map', 'Code map'], ['Show Problems', 'Problems'], ['Show Known Problems of Packages', 'Security']]) {
         await p.goto('#tab=welcome');
         await p.click(`.welcome .text-link :: ${row}`);
         assert.equal(await p.text('[role=tab][aria-selected=true]'), tab);
@@ -54,7 +54,7 @@ export default function ({ group, check }) {
     });
     check('in a browser has no rows that need the app', async (p) => {
       await p.goto('#tab=welcome');
-      assert.deepEqual(await p.texts('.wel-start .text-link'), ['Show the System Map', 'Show the Code Map', 'Show Problems']);
+      assert.deepEqual(await p.texts('.wel-start .text-link'), ['Show the System Map', 'Show the Code Map', 'Show Problems', 'Show Known Problems of Packages']);
       assert.equal(await p.count('.wel-again'), 0);
     });
   });

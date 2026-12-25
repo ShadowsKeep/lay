@@ -444,7 +444,13 @@ Without `http.apiEnv` any variable may be yours. `expo` links a page through a v
 variable is listed or another part of the project binds it.
 
 `include`, `packInclude` and `exclude` are relative to the scan root, even when the file lives
-elsewhere (`loadConfig(root, configPath)`).
+elsewhere (`loadConfig(root, configPath)`). In a pattern `*` and `?` stay within one name, `**` is any
+number of folders, and `{a,b}` is a choice, also with a `/` in it: `{**/legacy,apps/*/old}`. `[abc]` is one
+of these letters, but in `exclude` only beside `*`, `?` or `{`: `app/[id]` alone is the folder with that name.
+
+An entry can have 1,000 characters. Written out without its braces it can be 1,000 patterns, with 20,000
+characters together. lay leaves out an entry over a limit, and says so. `lay security` then sends nothing
+until that is repaired: the packages of a folder you meant to exclude would be sent too.
 
 ### Packages that are never marked as broken
 

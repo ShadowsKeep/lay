@@ -63,14 +63,14 @@ export default function ({ group, check }) {
     check('letters, digits and signs are text in a field, and no command', async (p) => {
       await open(p);
       await p.click('.side-filter input');
-      for (const key of ['1', '2', '3', '5', 'f', '/', '[', ']']) await p.press(key);
-      assert.deepEqual([await p.attr('.side-filter input', '.value'), await tabs(p), await p.count('.pal')], ['1235f/[]', ['System map'], 0]);
+      for (const key of ['1', '2', '3', '4', '5', 'f', '/', '[', ']']) await p.press(key);
+      assert.deepEqual([await p.attr('.side-filter input', '.value'), await tabs(p), await p.count('.pal')], ['12345f/[]', ['System map'], 0]);
     });
     check('letters, digits and signs do nothing over an open box', async (p) => {
       await open(p);
       await p.press('Ctrl+,');
       await p.js(() => document.querySelector('.box .set-tabs').parentElement.querySelector('.set-toc button').focus());
-      for (const key of ['1', '2', '3', 'f', '/', '[']) await p.press(key);
+      for (const key of ['1', '2', '3', '4', 'f', '/', '[']) await p.press(key);
       assert.deepEqual([await tabs(p), await p.count('.pal'), await p.count('.box')], [['System map'], 0, 1]);
     });
     check('Shift or Caps Lock does not change a letter, and Alt does', async (p) => {
@@ -419,7 +419,7 @@ export default function ({ group, check }) {
       await inVsCode(p);
       await p.click('.host-row .menu-button');
       const top = await rows(p);
-      assert.deepEqual(top.map((r) => r.replace('✓ ', '')), ['System (1)', 'Code (2)', 'Problems (3)', 'Changes (5)', 'Packs', '-', 'Command Palette...', 'Settings', 'Reload', '-', 'View >', 'Go >', 'Help >']);
+      assert.deepEqual(top.map((r) => r.replace('✓ ', '')), ['System (1)', 'Code (2)', 'Problems (3)', 'Security (4)', 'Changes (5)', 'Packs', '-', 'Command Palette...', 'Settings', 'Reload', '-', 'View >', 'Go >', 'Help >']);
       for (const name of ['View', 'Go', 'Help']) {
         await p.click(`.menu-text :: ${name}`);
         await inside(p);
@@ -430,7 +430,7 @@ export default function ({ group, check }) {
       p.expects('/api/diff');
       await inVsCode(p);
       const pick = async (...n) => (await p.click('.host-row .menu-button'), into(p, ...n));
-      for (const [name, tab] of [['Code', 'Code map'], ['Problems', 'Problems'], ['Changes', 'Changes'], ['Packs', 'Packs'], ['System', 'System map']]) {
+      for (const [name, tab] of [['Code', 'Code map'], ['Problems', 'Problems'], ['Security', 'Security'], ['Changes', 'Changes'], ['Packs', 'Packs'], ['System', 'System map']]) {
         await pick(name);
         assert.equal(await shown(p), tab);
       }

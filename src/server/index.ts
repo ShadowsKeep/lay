@@ -3,8 +3,10 @@
  *
  * - JSON API over the current ModelIndex (`getIndex()` is called per request, so swapping the
  *   served index in watch mode takes effect immediately).
- * - SSE on /api/events: event "model" with a ModelEvent payload, "parts" with a PartsEvent, comment pings every 25 s.
+ * - SSE on /api/events: event "model" with a ModelEvent payload, "parts" with a PartsEvent, "security" with a SecurityEvent, comment pings every 25 s.
  * - System layer (src/system/types.ts): GET /api/system and /api/system/node?id=.
+ * - /api/security and its buttons (src/security/service.ts). A route with `changes` answers only to lay's own page on
+ *   this computer.
  * - POST /api/open, when an editor started lay: its own browser does not follow vscode: links, so the page asks here.
  * - Live traffic (src/live/http.ts), when a handler is given: /api/live/* and /v1/*, answered before
  *   the Host check below because that handler applies its own (the Android emulator alias and
@@ -26,8 +28,9 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS } from '../model/types.js';
-import type { SystemState, AggregateRequest, MetaResponse, ModelDiff, ModelEvent, OpenRequest, PartsEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
+import type { SystemState, AggregateRequest, MetaResponse, ModelDiff, ModelEvent, OpenRequest, PartsEvent, SecurityEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
 import type { LiveHandler } from '../live/types.js';
+import { ON_THE_NETWORK, Refused, type SecurityService } from '../security/service.js';
 import { isSecretName } from '../system/runtime/secrets.js';
 import { textOf } from '../text.js';
 import {
@@ -69,6 +72,8 @@ export interface ServerOptions {
   peekSystem?: () => { model?: SystemModel; state: SystemState; failed?: string };
   /** The live traffic routes. The caller owns the handler and closes it. */
   live?: LiveHandler<http.IncomingMessage, http.ServerResponse>;
+  /** The security check. The caller owns it and closes it. Absent => /api/security is 404. */
+  security?: SecurityService;
   watching?: boolean;
   /** True while a scan saved earlier is served and the files are being read again behind it. */
   refreshing?: () => boolean;
@@ -88,6 +93,12 @@ export interface RunningServer {
   notify(event: ModelEvent): void;
   /** A scan of the System model has ended. The revision, which counts code models, stays. */
   notifyParts(event: PartsEvent): void;
+  /** What the Security page shows has changed. */
+  notifySecurity(revision: number): void;
+  /** How many pages of lay are open and in view. */
+  pages(): number;
+  /** The routes that change something. */
+  changing: readonly string[];
   close(): Promise<void>;
 }
 
@@ -102,6 +113,8 @@ const OWN_CLI = fileURLToPath(new URL('../cli.js', import.meta.url));
 const PORT_FALLBACKS = 10;
 const DEFAULT_PING_MS = 25_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+/** A button of the page says little. */
+const MAX_CHANGE_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_SOURCE_CONTEXT = 6;
 const MAX_SOURCE_CONTEXT = 500;
@@ -489,8 +502,8 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
   });
 }
 
-async function readJson(req: http.IncomingMessage): Promise<unknown> {
-  const text = await readBody(req, MAX_BODY_BYTES);
+async function readJson(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
+  const text = await readBody(req, limit);
   if (text.trim() === '') return {};
   try {
     return JSON.parse(text);
@@ -506,6 +519,17 @@ function fromOwnPage(req: http.IncomingMessage): boolean {
   } catch {
     return false;
   }
+}
+
+/** The body of a request that changes something, when it comes from lay's own page on this computer. */
+async function changeOf(req: http.IncomingMessage, isLocal: boolean): Promise<unknown> {
+  if (!isLocal) throw new HttpError(403, ON_THE_NETWORK);
+  if (!fromOwnPage(req)) throw new HttpError(403, 'forbidden: only lay’s own page may ask this');
+  // a form of another site cannot send this type
+  if (!/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'the body must be application/json');
+  return readJson(req, MAX_CHANGE_BYTES).catch((err: unknown) => {
+    throw err instanceof HttpError ? badRequest(err.message) : err;
+  });
 }
 
 function parseOpenRequest(body: unknown): OpenRequest {
@@ -524,6 +548,8 @@ interface RouteContext {
   params: Params;
   req: http.IncomingMessage;
   res: http.ServerResponse;
+  /** Of a route with `changes`. */
+  change?: unknown;
 }
 
 type RouteHandler = (ctx: RouteContext) => unknown | Promise<unknown>;
@@ -533,6 +559,8 @@ interface Route {
   handler: RouteHandler;
   /** The handler writes the response itself (SSE). */
   raw?: boolean;
+  /** It changes something: every request goes through `changeOf` first. */
+  changes?: true;
 }
 
 function listenOnce(server: http.Server, port: number, host: string): Promise<void> {
@@ -578,6 +606,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let revision = 0;
   let closing: Promise<void> | undefined;
   const clients = new Set<http.ServerResponse>();
+  /** Those of them that are a page of lay. */
+  const pages = new Set<http.ServerResponse>();
+
+  const security = (): SecurityService => {
+    if (!options.security) throw new HttpError(404, 'this server has no security check');
+    return options.security;
+  };
 
   const currentSystem = async (): Promise<SystemModel> => {
     const system = await options.getSystem?.();
@@ -594,6 +629,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ ix }) => ({
         ...meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
         ...(options.peekSystem ? { parts: partsOf(options.peekSystem()) } : {}),
+        ...(options.security ? { security: options.security.brief() } : {}),
         ...(existsSync(OWN_CLI) ? { own: { node: process.execPath, cli: OWN_CLI } } : {}),
       }),
     },
@@ -748,6 +784,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return detail;
       },
     },
+    '/api/security': { method: 'GET', handler: () => security().answer() },
+    '/api/security/check': { method: 'POST', changes: true, handler: ({ change }) => security().check(change) },
+    '/api/security/snooze': { method: 'POST', changes: true, handler: ({ change }) => security().snooze(change) },
+    '/api/security/unsnooze': { method: 'POST', changes: true, handler: ({ change }) => security().unsnooze(change) },
+    '/api/security/settings': { method: 'POST', changes: true, handler: ({ change }) => security().settings(change) },
     '/api/open': {
       method: 'POST',
       handler: async ({ req }) => {
@@ -758,10 +799,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return {};
       },
     },
-    '/api/events': { method: 'GET', raw: true, handler: ({ req, res }) => openEvents(req, res) },
+    '/api/events': { method: 'GET', raw: true, handler: ({ req, res, params }) => openEvents(req, res, params.has('page')) },
   };
 
-  function openEvents(req: http.IncomingMessage, res: http.ServerResponse): void {
+  function openEvents(req: http.IncomingMessage, res: http.ServerResponse, saysPage: boolean): void {
     if (closing) {
       sendError(res, 503, 'server is shutting down');
       return;
@@ -777,12 +818,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     req.socket.setKeepAlive(true);
     res.write(`retry: 3000\n: connected r${revision}\n\n`);
     clients.add(res);
+    // a page of another site can open this too, but the browser says so
+    const isPage = saysPage && ['same-origin', undefined].includes(req.headers['sec-fetch-site'] as string | undefined);
+    if (isPage) pages.add(res);
     const drop = (): void => {
       clients.delete(res);
+      pages.delete(res);
     };
     req.on('close', drop);
     res.on('close', drop);
     res.on('error', drop);
+    if (isPage) options.security?.pageOpened();
   }
 
   function broadcast(chunk: string): void {
@@ -816,6 +862,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await route.handler(ctx);
       return;
     }
+    if (route.changes) ctx.change = await changeOf(req, checkHost);
     const result = await route.handler(ctx);
     sendJson(res, 200, result, head);
   }
@@ -916,7 +963,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) await handleApi(req, res, url);
       else await handleStatic(req, res, url);
     } catch (err) {
-      if (err instanceof HttpError) sendError(res, err.status, err.message);
+      if (err instanceof HttpError || err instanceof Refused) sendError(res, err.status, err.message);
       else if (isNotFound(err)) sendError(res, 404, (err as Error).message);
       else {
         const message = err instanceof Error ? err.message : String(err);
@@ -969,6 +1016,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     notifyParts(event: PartsEvent): void {
       broadcast(`event: parts\ndata: ${JSON.stringify(event)}\n\n`);
     },
+    notifySecurity(changed: number): void {
+      broadcast(`event: security\ndata: ${JSON.stringify({ revision: changed } satisfies SecurityEvent)}\n\n`);
+    },
+    pages: () => pages.size,
+    changing: Object.keys(routes).filter((name) => routes[name].changes),
     close(): Promise<void> {
       if (closing) return closing;
       closing = new Promise<void>((resolve) => {
@@ -981,6 +1033,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           }
         }
         clients.clear();
+        pages.clear();
         server.close(() => resolve());
         server.closeAllConnections();
       });

@@ -82,6 +82,9 @@ function aliasesOf(own: string, ids: unknown[]): string[] {
 
 /** Where OSV shows a record. */
 export const OSV_PAGE = 'https://osv.dev/vulnerability/';
+/** Where Packagist shows one, and a package. The desktop app lets these addresses out of its window: RECORDS in desktop/src-tauri/src/main.rs. */
+export const PACKAGIST_RECORD = 'https://packagist.org/security-advisories/';
+export const PACKAGIST_PAGE = 'https://packagist.org/packages/';
 
 /** Made from the number, never taken from the answer: a service cannot put a link on lay's page. */
 export function urlOf(id: string, aliases: string[], elsewhere: string): string {
@@ -230,7 +233,7 @@ export function parsePackagist(text: string): { advisories: Advisory[]; unreadab
         name: name.toLowerCase(),
         severity: severityOf(entry.severity),
         title: titleOf(entry.title),
-        url: urlOf(id, aliases, 'https://packagist.org/security-advisories/'),
+        url: urlOf(id, aliases, PACKAGIST_RECORD),
         affected: ruleOf(entry.affectedVersions),
       });
     }
@@ -262,7 +265,7 @@ export function parseMalware(text: string): { advisories: Advisory[]; unreadable
       severity: 'critical',
       malware: true,
       title: 'Packagist lists this version as malware',
-      url: `https://packagist.org/packages/${name.split('/').map(encodeURIComponent).join('/')}`,
+      url: PACKAGIST_PAGE + name.split('/').map(encodeURIComponent).join('/'),
       affected,
     });
   }

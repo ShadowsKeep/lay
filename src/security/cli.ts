@@ -4,15 +4,15 @@ import * as path from 'node:path';
 import { createInterface } from 'node:readline';
 import { readArgs } from '../args.js';
 import { compareStrings } from '../model/types.js';
-import { projectKey, resolveOutDir } from '../store/outdir.js';
-import { loadConfigDetailed } from '../system/runtime/config.js';
-import { type Tell, questionsOf, runCheck } from './check.js';
-import { readInstalled } from './installed/index.js';
-import type { Fetch } from './net.js';
-import { OLD_DAYS, buildReport, count, firstOf } from './report.js';
-import { SERVICES, type Settings, agreed, readCheck, readSettings, servicesFor, writeCheck, writeSettings } from './saved.js';
+import { patiently, projectKey, resolveOutDir } from '../store/outdir.js';
+import { type Tell, questionsOf } from './check.js';
+import { AskingStopped, type Fetch } from './net.js';
+import { ABOUT_DAILY, MAX_NAMES, aboutKept, aboutSending, namesOf } from './question.js';
+import { OLD_DAYS, count, firstOf } from './report.js';
+import { Outdated, afterYes, changeSettings, readSettings } from './saved.js';
+import { type State, askAll, isAgreed, isKeptAnew, readState, remember, reportOf } from './state.js';
 import { FORMATS, type Format, formatReport } from './text.js';
-import type { Installed, Report, ReportRow, ServiceId } from './types.js';
+import type { Report, ReportRow } from './types.js';
 import { SECURITY_USAGE } from './usage.js';
 
 export interface SecurityIO {
@@ -74,6 +74,8 @@ export function exitCode(r: Report, failOn: FailOn | undefined, accepted: readon
   const leftOut = counted.filter(isLeftOut).length;
   const findings = counted.length - leftOut;
   if (leftOut > 0) why.push(`${count(leftOut, 'finding')} ${leftOut === 1 ? 'is for development only, and does' : 'are for development only, and do'} not count.`);
+  const hidden = r.snoozed.rows.filter(({ row }) => levelOf(row) <= LEVELS.indexOf(failOn) && !isLeftOut(row)).length;
+  if (hidden > 0) why.push(`${count(hidden, 'finding')} ${hidden === 1 ? 'is snoozed, and does' : 'are snoozed, and do'} not count.`);
   if (findings > 0) why.push(`${count(findings, 'finding')} at or above "${failOn}".`);
 
   const late = r.services.filter((s) => s.state !== 'ok');
@@ -85,53 +87,33 @@ export function exitCode(r: Report, failOn: FailOn | undefined, accepted: readon
   return { code: findings > 0 ? 1 : late.length > 0 || open.length > 0 ? 2 : 0, why };
 }
 
-const SHORT: Record<ServiceId, string> = { osv: 'OSV', packagist: 'Packagist', 'packagist-malware': 'Packagist', kev: 'CISA' };
-const MAX_NAMES = 10;
+const namesDaily = ({ settings }: State): boolean => settings.daily !== false;
+const aboutDaily = (command: string): string => `${ABOUT_DAILY} To switch only that off: ${command} --daily off`;
 
-/** Everything a person should know before the first request. */
-export function aboutSending(installed: Installed, needed: readonly ServiceId[]): string[] {
-  const questions = questionsOf(installed);
-  const php = new Set(questions.filter((q) => q.ecosystem === 'php').map((q) => q.name)).size;
-  const kept = new Set(installed.packages.filter((p) => p.notSent).map((p) => `${p.ecosystem}/${p.name}`)).size;
-  const unknown = [...new Set(installed.packages.filter((p) => p.originUnknown && !p.notSent).map((p) => p.name))].sort(compareStrings);
-  const plain = unknown.filter((name) => !name.startsWith('@'));
-  // every scope, however many: a private one must not be behind "and 5 more"
-  const scopes = [...new Set(unknown.filter((name) => name.startsWith('@')).map((name) => name.slice(0, name.indexOf('/'))))];
-  const places = [...(plain.length > 0 ? [firstOf(plain, MAX_NAMES)] : []), ...(scopes.length > 0 ? [`all in ${scopes.join(', ')}`] : [])];
-  const lists = [
-    ...(needed.includes('packagist-malware') ? ["  Packagist's list of malware (repo.packagist.org)"] : []),
-    ...(needed.includes('kev') ? ["  CISA's list of exploited vulnerabilities (www.cisa.gov)"] : []),
-  ];
-  return [
-    ...(questions.length > 0
-      ? [
-          `It sends the names and versions of ${count(questions.length, 'installed package')}, and nothing else about this project:`,
-          `  OSV (api.osv.dev): ${count(questions.length, 'name with its version', 'names with their versions')}`,
-          ...(needed.includes('packagist') ? [`  Packagist (packagist.org): ${count(php, 'PHP name')}`] : []),
-        ]
-      : ['It sends nothing about this project.']),
-    `It also downloads ${lists.length === 1 ? 'one public list' : 'two public lists'}:`,
-    ...lists,
-    'Each of them sees the internet address of this computer.',
-    '',
-    ...(kept === 1 ? ['1 package is not sent, because it is private or does not come from the public registry.'] : []),
-    ...(kept > 1 ? [`${kept} packages are not sent, because they are private or do not come from the public registry.`] : []),
-    ...(questions.length > 0 ? ['Private packages are left out as far as lay can recognise them. One on the public npm registry looks like any other.'] : []),
-    ...(unknown.length > 0 ? [`The lockfile does not say where ${unknown.length} of the packages ${unknown.length === 1 ? 'comes' : 'come'} from. Check that none is private: ${places.join(', and ')}`] : []),
-  ];
-}
+/** The command as it was typed, to copy: with the options that decide whose settings are meant, and what is sent. */
+const commandFor = (folder: string | undefined, { out, config, exclude = [] }: { out?: string; config?: string; exclude?: string[] }): string => {
+  const quoted = (text: string): string => (/^[\w./:\\@+~-]+$/.test(text) ? text : `"${text}"`);
+  const options = [['--out', out], ['--config', config], ...exclude.map((x) => ['--exclude', x])].flatMap(([name, value]) => (value === undefined ? [] : [`${name} ${quoted(value)}`]));
+  return ['lay security', ...(folder === undefined ? [] : [quoted(folder)]), ...options].join(' ');
+};
 
-export const consentText = (installed: Installed, needed: readonly ServiceId[]): string =>
+const consentText = (state: State, command: string): string =>
   [
-    'lay security looks up known vulnerabilities online. Nothing has been sent yet.',
+    typeof state.settings.online === 'object' || state.settings.unsure ? 'lay security needs a new answer before it asks online again.' : `lay security looks up known vulnerabilities online.${state.check === undefined ? ' Nothing has been sent yet.' : ''}`,
+    ...aboutKept(state),
     '',
-    ...aboutSending(installed, needed),
+    ...aboutSending(state.installed, state.needed),
     'To keep a name on this computer, answer no and put it in lay.config.json: {"security":{"neverSend":["@acme/*"]}}',
     '',
-    'A yes counts for this project until you run: lay security --online off',
+    `A yes counts for this project until you run: ${command} --online off`,
+    ...(namesDaily(state) ? [aboutDaily(command)] : []),
     '',
     'Ask them? [y/N] ',
   ].join('\n');
+
+/** For a script: nobody reads there that something private would go out now. */
+const refusal = (state: State, command: string): string =>
+  ['lay: nothing was sent, because lay needs an answer first.', ...aboutKept(state), `To send that too, answer the question of this command in a terminal: ${command}`, `Or start anew: ${command} --online off, and then ${command} --online on`, 'To keep it here, name it in lay.config.json: {"security":{"neverSend":["@acme/*"]}}'].join('\n');
 
 /** Undefined without a terminal: a script gets no question it cannot answer. */
 function askInTerminal(question: string): Promise<string | undefined> {
@@ -154,10 +136,6 @@ function oneOf<T extends string>(option: string, value: string | undefined, all:
   throw new Error(`--${option} must be one of ${all.join(', ')} (got "${value}")`);
 }
 
-function refuse(why: string): never {
-  throw new Error(`${why}. Nothing was sent: that file may name packages that must stay here`);
-}
-
 function folder(cwd: string, given: string | undefined): string {
   const root = path.resolve(cwd, given ?? '.');
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`not a directory: ${root}`);
@@ -173,6 +151,7 @@ export async function runSecurityCommand(args: string[], io: SecurityIO): Promis
       format: { type: 'string', short: 'f' },
       json: { type: 'boolean' },
       online: { type: 'string' },
+      daily: { type: 'string' },
       'fail-on': { type: 'string' },
       'accept-unchecked': { type: 'string', multiple: true },
       out: { type: 'string' },
@@ -187,55 +166,86 @@ export async function runSecurityCommand(args: string[], io: SecurityIO): Promis
   }
   const format: Format = oneOf('format', values.json ? 'json' : values.format, FORMATS) ?? 'text';
   const online = oneOf('online', values.online, ['on', 'off'] as const);
+  const daily = oneOf('daily', values.daily, ['on', 'off'] as const);
   const failOn = oneOf('fail-on', values['fail-on'], LEVELS);
   if (positionals.length > 1) throw new Error(`one folder at a time (got ${positionals.length})`);
   const root = folder(io.cwd, positionals[0]);
-  const outDir = resolveOutDir({ root, out: values.out, cwd: io.cwd });
+  const command = commandFor(positionals[0], values);
+  const outDir = await patiently(() => resolveOutDir({ root, out: values.out, cwd: io.cwd }));
   const project = projectKey(root);
   // before anything that can go wrong: whoever says "off" must be able to rely on it
-  if (online === 'off') await writeSettings(outDir, project, { online: 'off' });
-  const { config, warnings, broken } = loadConfigDetailed(root, values.config === undefined ? undefined : path.resolve(io.cwd, values.config));
-  if (broken !== undefined) refuse(broken);
-  for (const warning of warnings) io.stderr(`lay: warning: ${warning}\n`);
-  const { installed, broken: unreadable, unused } = readInstalled(root, { ...config, exclude: [...(config.exclude ?? []), ...(values.exclude ?? [])] });
-  if (unreadable !== undefined) refuse(unreadable);
-  if (unused.length > 0) io.stderr(`lay: no installed package matches these entries of "neverSend": ${firstOf(unused, MAX_NAMES)}\n`);
-  const needed = servicesFor(installed);
-  let settings = readSettings(outDir, project);
-  const say = async (to: Settings): Promise<void> => {
-    settings = to;
-    await writeSettings(outDir, project, to);
-  };
-  const before = typeof settings.online === 'object' ? settings.online.services : [];
-  const yes = (): Settings => ({ online: { at: new Date().toISOString(), services: SERVICES.filter((id) => before.includes(id) || needed.includes(id)) } });
-  if (online === 'on') {
-    // the same words as in the question: nobody reads one in a script
-    if (needed.length > 0 && !agreed(settings, needed)) io.stderr(`${aboutSending(installed, needed).join('\n')}\n\n`);
-    await say(yes());
+  if (online === 'off' || daily !== undefined) {
+    await changeSettings(outDir, project, (given) => ({ ...given, ...(online === 'off' && { online }), ...(daily !== undefined && { daily: daily === 'on' }) }));
   }
-
-  if (needed.length > 0 && settings.online !== 'off' && !agreed(settings, needed)) {
-    const answer = await (io.ask ?? askInTerminal)(consentText(installed, needed));
-    if (answer === undefined) {
-      io.stderr(`lay: nothing was sent: lay asks first, and there is no terminal here. To agree for this project, run: lay security --online on\n`);
+  const config = values.config === undefined ? undefined : path.resolve(io.cwd, values.config);
+  const read = async (): Promise<State> => {
+    const now = await patiently(() => readState({ root, outDir, ...(config !== undefined && { config }), ...(values.exclude && { exclude: values.exclude }) }));
+    if (now.broken !== undefined) throw new Error(`${now.broken}. Nothing was sent: that file may name packages that must stay here`);
+    // also when this run asks nobody in the end: the next one may find another project
+    return isKeptAnew(now) ? remember(now) : now;
+  };
+  let state = await read();
+  for (const warning of state.warnings) io.stderr(`lay: warning: ${warning}\n`);
+  if (state.unused.length > 0) io.stderr(`lay: no installed package matches these entries of "neverSend": ${firstOf(state.unused, MAX_NAMES)}\n`);
+  const yes = async (): Promise<void> => {
+    await changeSettings(outDir, project, (saved) => afterYes(saved, state, new Date()));
+    // that can take a while, and the project may be another one now
+    state = await read();
+  };
+  if (online === 'on' && !(typeof state.settings.online === 'object' && isAgreed(state))) {
+    if (aboutKept(state).length > 0) {
+      io.stderr(`${refusal(state, command)}\n`);
       return 2;
     }
-    if (/^\s*y(?:es)?\s*$/i.test(answer)) await say(yes());
-    else io.stderr('Nothing was sent.\n');
+    // the same words as in the question: nobody reads one in a script
+    if (state.needed.length > 0) io.stderr(`${[...aboutSending(state.installed, state.needed), ...(namesDaily(state) ? [aboutDaily(command)] : [])].join('\n')}\n\n`);
+    await yes();
   }
 
-  let check = readCheck(outDir);
-  if (installed.lockfiles.length > 0 && (needed.length === 0 || agreed(settings, needed))) {
-    const names = [...new Set(needed.map((id) => SHORT[id]))];
-    if (names.length > 0) io.stderr(`Asking ${names.join(', ').replace(/, ([^,]+)$/, ' and $1')} about ${count(questionsOf(installed).length, 'package')}...\n`);
-    check = await runCheck({ installed, ...(check !== undefined && check !== 'damaged' && { before: check }), fetch: io.fetch ?? globalThis.fetch, now: () => new Date(), tell: progress((line) => io.stderr(`${line}\n`)) });
-    await writeCheck(outDir, check);
-  } else if (settings.online === 'off' && needed.length > 0) {
-    io.stderr('Asking online is off for this project. To turn it on: lay security --online on\n');
+  while (state.settings.online !== 'off' && !isAgreed(state)) {
+    const question = consentText(state, command);
+    const answer = await (io.ask ?? askInTerminal)(question);
+    if (answer === undefined) {
+      io.stderr(aboutKept(state).length > 0 ? `${refusal(state, command)}\n` : `lay: nothing was sent: lay asks first, and there is no terminal here. To agree for this project, run: ${command} --online on\n`);
+      return 2;
+    }
+    if (!/^\s*y(?:es)?\s*$/i.test(answer)) {
+      io.stderr('Nothing was sent.\n');
+      break;
+    }
+    // the answer is to what was read: somebody may have put a name into "neverSend" meanwhile
+    const now = await read();
+    const isSame = consentText(now, command) === question && [...now.sent].join() === [...state.sent].join();
+    state = now;
+    try {
+      if (!isSame) throw new Outdated();
+      await yes();
+    } catch (err) {
+      if (!(err instanceof Outdated)) throw err;
+      io.stderr('What lay would send has changed while the question was open, so nothing was sent.\n');
+      state = await read();
+    }
+  }
+  const { installed, needed } = state;
+  if (daily === 'on' && typeof state.settings.online !== 'object') io.stderr(`lay: the daily check needs asking online, which is off. To turn it on: ${command} --online on\n`);
+
+  if (installed.lockfiles.length > 0 && isAgreed(state)) {
+    if (needed.length > 0) io.stderr(`Asking ${namesOf(needed)} about ${count(questionsOf(installed).length, 'package')}...\n`);
+    try {
+      const after = await askAll(state, { fetch: io.fetch ?? globalThis.fetch, now: () => new Date(), tell: progress((line) => io.stderr(`${line}\n`)) });
+      if (after.unsaved !== undefined) io.stderr(`lay: warning: ${after.unsaved}\n`);
+      state = after;
+    } catch (err) {
+      if (!(err instanceof AskingStopped)) throw err;
+      io.stderr(`lay: ${err.message}\n`);
+      // only for the words of the report: as it was, when nobody can read it now
+      const settings = await patiently(() => readSettings(outDir, project)).catch(() => state.settings);
+      state = { ...state, settings };
+    }
   }
 
-  const report = buildReport({ check, installed, now: new Date(), off: settings.online === 'off' });
-  io.stdout(formatReport(report, format));
+  const report = reportOf(state, new Date());
+  io.stdout(formatReport(report, format, command));
   const { code, why } = exitCode(report, failOn, values['accept-unchecked'] ?? []);
   for (const line of why) io.stderr(`lay: ${line}\n`);
   return code;

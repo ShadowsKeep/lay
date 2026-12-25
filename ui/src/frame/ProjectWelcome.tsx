@@ -12,6 +12,7 @@ const START: readonly StartRow[] = [
   ['system', 'Show the System Map', 'workbench.view.system'],
   ['code', 'Show the Code Map', 'workbench.view.code'],
   ['problems', 'Show Problems', 'workbench.view.problems'],
+  ['security', 'Show Known Problems of Packages', 'lay.view.security'],
   ['folder', 'Open Folder...', 'workbench.action.files.openFolder'],
   ['config', 'Open Folder with a Settings File...', 'lay.openWith'],
   ['close', 'Close Folder', 'workbench.action.closeFolder'],

@@ -16,6 +16,7 @@ import { printable, sideGroups, type SideRow } from './model';
 
 const NOT_YET: Partial<Record<PlaceId, string>> = {
   problems: 'Open a folder to see the problems in its code.',
+  security: 'Open a folder to look for known problems in the packages it uses.',
   changes: 'Open a folder to compare two scans of it.',
 };
 

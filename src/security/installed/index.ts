@@ -19,6 +19,7 @@ import { type LockReader, type LockResult, LockError, isArchive, pairs } from '.
 import { readNpmLock } from './npm-lock.js';
 import { readPnpmLock } from './pnpm.js';
 import { type Registries, type RegistryFile, otherRegistryOf, registriesOf } from './registries.js';
+import { plainName, ruleOf } from './rule.js';
 import { readYarnLock } from './yarn.js';
 
 interface Kind {
@@ -110,13 +111,6 @@ function mustHold(manifest: Manifest, ecosystem: Ecosystem, withDev: boolean): s
   return [...pairs(manifest.dependencies), ...(withDev ? pairs(manifest.devDependencies) : [])].flatMap(([name, range]) => (optional.has(name) || isOwn(range) ? [] : [name]));
 }
 
-/** "@acme/*", "acme/x", and "@acme" for everything of it. */
-function ruleOf(pattern: string): RegExp {
-  const text = pattern.trim().replace(/\/+$/, '');
-  const regex = text.split('*').map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('.*');
-  return new RegExp(`^${regex}${text.includes('*') ? '' : '(?:/.*)?'}$`, 'i');
-}
-
 /** The folders from the scanned one up to its repository, without the scanned one. Empty without a repository. */
 function foldersAbove(root: string): string[] {
   const repo = gitRepoAround(root);
@@ -133,14 +127,29 @@ export interface Found {
   installed: Installed;
   /** Set when a lay.config.json cannot be read: it may name packages that must stay here, so nothing may be sent. */
   broken?: string;
-  /** Entries of "neverSend" that match no installed package, sorted. */
+  /** Every entry of "neverSend" that counts here, sorted. */
+  neverSend: string[];
+  /** Those that match no installed package, sorted. */
   unused: string[];
+  /** Absolute paths of the files all of this comes from, and of those that would count if they were there. */
+  files: string[];
 }
 
 const nameOf = (file: string): string => file.slice(file.lastIndexOf('/') + 1);
 
-/** Another checkout of a repository, made by "git worktree": not a part of this project. A submodule is one. */
-const isOtherCheckout = (folder: string): boolean => /^gitdir:.*[\\/]worktrees[\\/][^\\/]+\s*$/.test(readFile(path.join(folder, '.git')) ?? '');
+/** Another checkout of a repository or submodule, made by "git worktree": not a part of this project. A submodule itself is one. */
+function isOtherCheckout(folder: string): boolean {
+  const text = readFile(path.join(folder, '.git')) ?? '';
+  if (!text.startsWith('gitdir:')) return false;
+  const address = text.slice('gitdir:'.length).trim();
+  // only what is written from here is looked up: any other address can lead to another computer
+  const git = /^\.\.?[\\/]/.test(address) ? path.join(folder, address) : undefined;
+  if (git !== undefined && fs.existsSync(path.join(git, 'HEAD'))) return fs.existsSync(path.join(git, 'commondir'));
+  const parts = address.split(/[\\/]/);
+  const [above, kind] = parts.slice(-3);
+  // ".git/modules/worktrees/x" is the submodule in the folder "worktrees/x"
+  return kind === 'worktrees' && !(above === 'modules' && parts.some((part) => part.endsWith('.git')));
+}
 
 interface Files {
   /** Of the project. */
@@ -211,6 +220,18 @@ function readManifest(file: string): Manifest | undefined {
   }
 }
 
+const COUNTING = [...LOCKFILES.keys(), ...MANIFESTS.keys(), ...REGISTRY_FILES.keys(), CONFIG_FILE];
+
+const locksOf = (ecosystem: Ecosystem): string[] => [...LOCKFILES].flatMap(([name, kind]) => (kind.ecosystem === ecosystem ? [name] : []));
+/** What can count in a folder of the project with a manifest or a lockfile of this kind. */
+const BESIDE: Record<Ecosystem, string[]> = {
+  npm: ['package.json', ...locksOf('npm'), ...REGISTRY_FILES.keys(), CONFIG_FILE],
+  php: ['composer.json', ...locksOf('php'), CONFIG_FILE],
+};
+
+/** Whether a change to this file can change what `readInstalled` finds. */
+export const isCounting = (file: string): boolean => COUNTING.includes(nameOf(file)) || OTHER_LANGUAGES.has(nameOf(file));
+
 /** Reads the lockfiles below `root`. Never throws: what cannot be read is in `notChecked`. */
 export function readInstalled(root: string, config: LayConfig): Found {
   const top = path.resolve(root);
@@ -279,9 +300,11 @@ export function readInstalled(root: string, config: LayConfig): Found {
     for (const pattern of found.config.security?.neverSend ?? []) patterns.set(pattern, patterns.get(pattern) === true || !beside.has(folder));
   }
   const rules = [...patterns.keys()].map((pattern) => ({ pattern, rule: ruleOf(pattern) }));
-  const isPrivate = (name: string): boolean => rules.some(({ rule }) => rule.test(name));
+  const isPrivate = (name: string): boolean => rules.some(({ rule }) => rule(name));
   const lockfiles: Installed['lockfiles'] = [];
   const packages: InstalledPackage[] = [];
+  const unheld: string[] = [];
+  const own = new Set<string>();
 
   for (const [ecosystem, folders] of locks) {
     const asking = manifests.get(ecosystem)!;
@@ -293,13 +316,17 @@ export function readInstalled(root: string, config: LayConfig): Found {
     const unread = new Set<string>();
     /** Folder -> the lockfiles that say what it has, each with its own name for it. */
     const holders = new Map<string, Array<(name: string) => boolean>>();
-    const hold = ({ covers, holds }: LockResult, folder: string): void => {
+    /** Gives back the folders it holds beside its own. */
+    const hold = ({ covers, holds }: LockResult, folder: string): string[] => {
+      const others = new Set<string>();
       for (const covered of covers) {
         const key = path.posix.normalize(join(folder, covered)).replace(/^\.$|\/$/, '');
         held.add(key);
-        if (key !== folder) members.add(key);
+        if (key !== folder) others.add(key);
         holders.set(key, [...(holders.get(key) ?? []), (name) => holds(covered, name)]);
       }
+      others.forEach((key) => members.add(key));
+      return [...others].sort(compareStrings);
     };
 
     for (const [folder, all] of folders) {
@@ -332,13 +359,17 @@ export function readInstalled(root: string, config: LayConfig): Found {
           const text = readFile(path.join(top, file));
           if (text === undefined) throw new LockError('unreadable');
           const result = read({ file, text, manifests: relative });
-          lockfiles.push({ file, ecosystem, format: result.format });
-          hold(result, folder);
+          const others = hold(result, folder);
+          for (const name of [...result.own, ...others.map((f) => asking.get(f)?.name)]) {
+            if (typeof name === 'string' && !whyNotSendable({ ecosystem, name, version: '1.0.0' })) own.add(`${ecosystem}/${name}`);
+          }
+          lockfiles.push({ file, ecosystem, format: result.format, ...(others.length > 0 && { members: others }) });
           for (const p of result.packages) {
             const other = p.notSent || ecosystem === 'php' ? undefined : otherRegistryOf(p.name, registries);
             const gate = whyNotSendable(p);
             if (other !== undefined) p.notSent = { reason: 'other-registry', ...(other !== '' && { detail: other }) };
-            else if (!p.notSent && isPrivate(p.name)) p.notSent = { reason: 'never-send' };
+            // a branch cannot be looked up today, and may be a release tomorrow
+            else if ((!p.notSent || p.notSent.reason === 'version') && isPrivate(p.name)) p.notSent = { reason: 'never-send' };
             else if (!p.notSent && gate) p.notSent = { reason: gate };
             packages.push(p);
           }
@@ -368,17 +399,41 @@ export function readInstalled(root: string, config: LayConfig): Found {
         for (const name of new Set(mustHold(manifest, ecosystem, withDev))) {
           if (!holders.get(folder)!.some((holds) => holds(name))) notChecked.push({ what: name, file, reason: 'not-locked', detail: file });
         }
-      } else if (!asksForPackages(manifest, ecosystem) || (from !== undefined && unread.has(from))) continue;
-      else if (!inScope(folder)) say('left-out');
+      } else if (!asksForPackages(manifest, ecosystem)) continue;
+      else if (from !== undefined && unread.has(from)) {
+        if (from !== folder) unheld.push(file);
+      } else if (!inScope(folder)) say('left-out');
       else say(from !== undefined ? 'not-in-lockfile' : lockAbove ? 'lockfile-above' : 'no-lockfile');
     }
   }
 
+  /** Beside what is there: a project's first lockfile, a new "neverSend" or registry. All are looked at often, so only names that can count. */
+  const filesThatCount = (): string[] => {
+    const out = new Set([...files.own, ...files.generated].filter(isCounting).map((file) => path.join(top, file)));
+    const add = (folder: string, names: Iterable<string>): void => {
+      for (const name of names) out.add(path.join(folder, name));
+    };
+    add(top, COUNTING);
+    for (const folder of above) add(folder, [...LOCKFILES.keys(), ...REGISTRY_FILES.keys(), CONFIG_FILE]);
+    for (const ecosystem of ['npm', 'php'] as const) for (const folder of [...locks.get(ecosystem)!.keys(), ...manifests.get(ecosystem)!.keys()]) add(path.join(top, folder), BESIDE[ecosystem]);
+    for (const folder of new Set([...locks.get('npm')!.keys()].flatMap(upFrom))) add(path.join(top, folder), REGISTRY_FILES.keys());
+    for (const file of files.generated) {
+      const ecosystem = MANIFESTS.get(nameOf(file));
+      if (!ecosystem) continue;
+      // most builds write a package.json that asks for nothing
+      const asks = ecosystem === 'php' || asksForPackages(generated.get(folderOf(file)) ?? {}, ecosystem);
+      add(path.join(top, folderOf(file)), asks ? [...locksOf(ecosystem), CONFIG_FILE] : [CONFIG_FILE]);
+    }
+    return [...out];
+  };
+
   const by = compareStrings;
   packages.sort((a, b) => by(a.ecosystem, b.ecosystem) || by(a.name, b.name) || by(a.version, b.version) || by(a.lockfile, b.lockfile) || a.line - b.line);
   return {
-    installed: { lockfiles: lockfiles.sort((a, b) => by(a.file, b.file)), packages, notChecked: notChecked.sort((a, b) => by(a.what, b.what)) },
+    installed: { lockfiles: lockfiles.sort((a, b) => by(a.file, b.file)), packages, notChecked: notChecked.sort((a, b) => by(a.what, b.what)), ...(unheld.length > 0 && { unheld: unheld.sort(by) }), ...(own.size > 0 && { own: [...own].sort(by) }) },
     ...(broken !== undefined && { broken }),
-    unused: rules.filter(({ pattern, rule }) => patterns.get(pattern) && !packages.some((p) => rule.test(p.name))).map(({ pattern }) => pattern).sort(by),
+    neverSend: [...patterns.keys()].sort(by),
+    files: filesThatCount(),
+    unused: rules.filter(({ pattern, rule }) => patterns.get(pattern) && !packages.some((p) => rule(p.name)) && ![...own].some((name) => rule(plainName(name)))).map(({ pattern }) => pattern).sort(by),
   };
 }

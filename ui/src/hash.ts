@@ -5,6 +5,7 @@
  *         #tab=map&edge=<from>,<to>
  *         #tab=system&sys=<system node or link id>&near=2
  *         #tab=function&sys=<system node id>          a page about one part
+ *         #tab=security&row=<key of a package>
  * The names of the pages are in pages.ts. Those of 0.5.1's tabs, and all its other keys, still work.
  * Every id is encodeURIComponent'd individually (so ',' '&' '=' '#' inside ids are escaped),
  * then ':' '/' '@' are restored for readability (they are legal in a fragment and are not
@@ -78,6 +79,7 @@ export function encodeHash(s: HashState, start: Partial<Pick<HashState, 'externa
   const system = about === 'part' ? s.page.id : s.system;
   if (system) parts.push(`sys=${encodePart(system)}`);
   if (about === 'pack' && s.page.id) parts.push(`pack=${encodePart(s.page.id)}`);
+  if (about === 'package' && s.page.id) parts.push(`row=${encodePart(s.page.id)}`);
   if (s.near && s.page.kind === 'system') parts.push(`near=${s.near}`);
   return parts.join('&');
 }
@@ -87,8 +89,9 @@ export function decodeHash(hash: string): Partial<HashState> {
   const out: Partial<HashState> = {};
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!h) return out;
-  let kind: PageRef['kind'] | null | undefined;
+  let kind: PageRef['kind'] | undefined;
   let pack: string | undefined;
+  let row: string | undefined;
   for (const pair of h.split('&')) {
     if (!pair) continue;
     const eq = pair.indexOf('=');
@@ -96,7 +99,7 @@ export function decodeHash(hash: string): Partial<HashState> {
     const raw = eq >= 0 ? pair.slice(eq + 1) : '';
     switch (key) {
       case 'tab':
-        if (isPageKind(raw)) kind = raw in LATER ? LATER[raw] : raw;
+        if (isPageKind(raw)) kind = LATER[raw] ?? raw;
         break;
       case 'sel': {
         const id = decodePart(raw);
@@ -142,6 +145,9 @@ export function decodeHash(hash: string): Partial<HashState> {
       case 'pack':
         pack = decodePart(raw) || undefined;
         break;
+      case 'row':
+        row = decodePart(raw) || undefined;
+        break;
       case 'near':
         if (raw === '2' || raw === '3') out.near = Number(raw) as 2 | 3;
         break;
@@ -156,6 +162,7 @@ export function decodeHash(hash: string): Partial<HashState> {
       else if (kind === 'fields') out.page.kind = 'function'; // which record is not said: the list
     }
     if (kind === 'packs' && pack) out.page.id = pack;
+    if (kind === 'security' && row) out.page.id = row;
   }
   return out;
 }

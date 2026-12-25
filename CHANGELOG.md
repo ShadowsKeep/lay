@@ -4,6 +4,28 @@
 
 - Closing the last tab goes to **Welcome**, with the project still open. Before, the same page opened again, so the x
   looked broken and there was no way back to the start. Welcome is also under Help, and in a browser.
+- **Security has a page**, in the browser, the desktop app and VS Code (key `4`): the packages with known vulnerabilities,
+  the worst first, with the version that fixes each, a page for every package, and what could not be checked.
+  - It asks before it goes online, as `lay security` does. After your yes, an open page asks again once a day; the
+    question says so, and you can switch it off there or with `lay security --daily off`.
+  - What was not there at the last check is marked **NEW**, and what is not found any more is under **Gone** with the reason.
+  - **Snooze** puts a package aside until a day you choose. It comes back when something new is known about it.
+  - It follows your lockfiles: update a package, and the page changes.
+- **lay remembers which package names stayed on your computer** when you agreed to ask online. If one of them would be sent
+  later, for example because it was taken off `neverSend`, lay names it and asks again. `--online on` in a script does not
+  agree to that: it exits 2 and says what to do.
+- **After this update lay asks once more** before it goes online: lay 0.6 did not write those names down. A script with
+  `--online on` that ran with 0.6 in the same output folder exits 2 until you answer in a terminal, or run `lay security
+  --online off` and then `--online on`. In CI, where the folder is new each time, nothing changes.
+- Two projects that share one `--out` folder keep their own answer to the question. Before, each took away the other's.
+- Fixed: files made to be slow could hold lay up for minutes: a `neverSend` or `exclude` entry with many stars, an `.npmrc` or
+  `yarn.lock` with very long runs of spaces. Stars in `include`, `packInclude` and `exclude` cost nothing now, however many
+  there are. An entry longer than 1,000 characters, or one that is more than 1,000 patterns or 20,000 characters with its
+  braces written out, is left out, and lay says so; as an `--exclude` it is an error.
+- Fixed: text in a project's `lay.config.json` could change what the terminal shows, just before the question of `lay security`.
+- Fixed: when a virus scanner or a backup held one of lay's files for a moment, lay called the file damaged or told you to
+  delete it. Now it waits up to two seconds, and says what is going on.
+- Fixed: two links to lay's guides did nothing in the desktop app.
 - Fixed: Details could not be scrolled.
 - A new icon, in one style with the other tools of Shadows Keep, also in the browser tab and in the VS Code extension.
 - The installer for the Mac is built apart from a release and added to it when it is ready.

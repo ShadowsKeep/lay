@@ -341,7 +341,7 @@ export function activePage(s: AppState): PageRef | undefined {
 export function hasDetailsColumn(s: AppState): boolean {
   const kind = activePage(s)?.kind;
   const place = kind && PAGES[kind].place;
-  return !!place && place !== 'system' && place !== 'packs';
+  return !!place && place !== 'system' && place !== 'packs' && place !== 'security';
 }
 
 const sameStep = (a: Step | undefined, b: Step): boolean =>

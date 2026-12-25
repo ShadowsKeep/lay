@@ -147,7 +147,7 @@ export default function ({ group, check }) {
       try {
         await p.goto('', { ready: '' });
         await p.see('.waiting :: Loading…');
-        assert.deepEqual([await p.text('.status-item'), await p.count('.icon-item'), await layout(p)], ['Loading', 7, []]);
+        assert.deepEqual([await p.text('.status-item'), await p.count('.icon-item'), await layout(p)], ['Loading', 8, []]);
         await p.click('.icon-item[aria-label="Code"]');
         assert.deepEqual(await tabs(p), ['Code map']);
         server.release();
@@ -353,7 +353,7 @@ export default function ({ group, check }) {
     check('its menu opens every place', async (p) => {
       p.expects('/api/diff');
       await editor(p);
-      for (const [place, page] of [['Code', 'Code map'], ['Problems', 'Problems'], ['Changes', 'Changes'], ['Packs', 'Packs'], ['System', 'System map']]) {
+      for (const [place, page] of [['Code', 'Code map'], ['Problems', 'Problems'], ['Security', 'Security'], ['Changes', 'Changes'], ['Packs', 'Packs'], ['System', 'System map']]) {
         await p.click('.menu-button');
         await p.click(`.menu-text :: ${place}`);
         assert.deepEqual([await shown(p), await p.text('.menu-button')], [page, place]);

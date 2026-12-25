@@ -48,8 +48,21 @@ const MAX_HEAP_MB: u64 = 16384;
 const START_PAGE: &str = "http://tauri.localhost/index.html";
 #[cfg(unix)]
 const START_PAGE: &str = "tauri://localhost/index.html";
-/// The guide that the page's Help menu links to: GUIDE in ui/src/frame/menus.ts.
-const GUIDE: &str = "https://github.com/ShadowsKeep/lay#readme";
+/// The guides that the page links to: GUIDE in ui/src/commands.ts, PACK_GUIDE in
+/// ui/src/util.ts, and the one in ui/src/live/LiveFeed.tsx.
+const GUIDES: [&str; 3] = [
+    "https://github.com/ShadowsKeep/lay#readme",
+    "https://github.com/ShadowsKeep/lay/blob/main/docs/PACKS.md",
+    "https://github.com/ShadowsKeep/lay/blob/main/docs/LIVE.md",
+];
+/// Where a known problem of a package is described, as src/security/records.ts writes it: the number of the
+/// problem comes after it, and after the last one the name of a PHP package.
+const RECORDS: [&str; 4] = [
+    "https://github.com/advisories/",
+    "https://osv.dev/vulnerability/",
+    "https://packagist.org/security-advisories/",
+    "https://packagist.org/packages/",
+];
 /// What a page may ask of the window, by going to `lay:<action>`: DESKTOP_ACTIONS in ui/src/desktop.ts.
 const ACTIONS: [&str; 9] = ["open", "open-with", "recent", "rescan", "browser", "close-folder", "minimize", "maximize", "exit"];
 /// What the page saves that is kept for the next start and for the app's other page: KEPT in ui/src/desktop.ts.
@@ -627,9 +640,23 @@ fn editor_link(url: &Url) -> bool {
     url.scheme() == "vscode" && url.host_str() == Some("file")
 }
 
-/// The one link of the page that opens in the browser. No other is passed on: the page shows text from scanned code.
-fn outside_link(url: &Url) -> Option<&'static str> {
-    (url.as_str() == GUIDE).then_some(GUIDE)
+/// A link of the page that opens in the browser: a guide of lay, or the page about a known problem, whose address
+/// is put together here again. No other is passed on: the page shows text from scanned code and from the services.
+fn outside_link(url: &Url) -> Option<String> {
+    let url = url.as_str();
+    if GUIDES.contains(&url) {
+        return Some(url.into());
+    }
+    let plain_name = |part: &str| {
+        part.len() <= 128
+            && part.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    RECORDS.into_iter().find_map(|page| {
+        let parts: Vec<&str> = url.strip_prefix(page)?.split('/').collect();
+        let wanted = if page == RECORDS[3] { 2 } else { 1 };
+        (parts.len() == wanted && parts.iter().all(|part| plain_name(part))).then(|| format!("{page}{}", parts.join("/")))
+    })
 }
 
 /// The page of the server this app started, for a browser: `lay.localhost` is a name that browsers on this
@@ -964,7 +991,7 @@ fn window(app: &tauri::App, before: u32, spare: bool) -> tauri::Result<()> {
         })
         .on_new_window(|url, _| {
             if let Some(link) = outside_link(&url) {
-                open_with_system(link);
+                open_with_system(&link);
             }
             NewWindowResponse::Deny
         });
@@ -1097,12 +1124,40 @@ mod tests {
     }
 
     #[test]
-    fn only_the_guide_opens_in_the_browser() {
+    fn only_guides_and_known_problems_open_in_the_browser() {
         let outside = |u: &str| outside_link(&Url::parse(u).unwrap());
-        assert_eq!(outside("https://github.com/ShadowsKeep/lay#readme"), Some(GUIDE));
-        assert_eq!(outside("https://github.com/ShadowsKeep/lay/issues"), None);
-        assert_eq!(outside("https://example.com/"), None);
-        assert_eq!(outside("vscode://publisher.extension/run"), None);
+        for yes in GUIDES.into_iter().chain([
+            "https://github.com/advisories/GHSA-abcd-1234-wxyz",
+            "https://osv.dev/vulnerability/MAL-2026-1",
+            "https://osv.dev/vulnerability/DRUPAL-CONTRIB-2026-001",
+            "https://packagist.org/security-advisories/PKSA-1234-abcd-5678",
+            "https://packagist.org/packages/acme/some.thing_else-2",
+        ]) {
+            assert_eq!(outside(yes).as_deref(), Some(yes));
+        }
+        let long = format!("https://osv.dev/vulnerability/{}", "a".repeat(300));
+        for no in [
+            "https://github.com/ShadowsKeep/lay/issues",
+            "https://github.com/advisories/",
+            "https://github.com/advisories/GHSA-a/b",
+            "https://github.com/advisories/GHSA-a?to=https://example.com",
+            "https://github.com/advisories/GHSA-a#x",
+            "https://github.com/advisories/../login/oauth",
+            "https://github.com/advisories/%2e%2e%2flogin",
+            "https://github.com/advisories/-rf",
+            "http://github.com/advisories/GHSA-a",
+            "https://github.com:8443/advisories/GHSA-a",
+            "https://somebody@github.com/advisories/GHSA-a",
+            "https://github.com.example.com/advisories/GHSA-a",
+            "https://packagist.org/packages/acme",
+            "https://packagist.org/packages/acme/a/b",
+            "https://packagist.org/packages/acme/%20",
+            "https://example.com/",
+            "vscode://publisher.extension/run",
+            &long,
+        ] {
+            assert_eq!(outside(no), None, "{no}");
+        }
     }
 
     #[test]

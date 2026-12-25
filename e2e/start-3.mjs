@@ -13,7 +13,7 @@ export default function ({ group, check }) {
   group('Side bar', () => {
     check('each place says that no folder is open, and what it would have', async (p) => {
       await open(p, BASE);
-      for (const [name, text] of [['System', 'You have not yet opened a folder.'], ['Code', 'You have not yet opened a folder.'], ['Problems', 'Open a folder to see the problems in its code.'], ['Changes', 'Open a folder to compare two scans of it.']]) {
+      for (const [name, text] of [['System', 'You have not yet opened a folder.'], ['Code', 'You have not yet opened a folder.'], ['Problems', 'Open a folder to see the problems in its code.'], ['Security', 'Open a folder to look for known problems in the packages it uses.'], ['Changes', 'Open a folder to compare two scans of it.']]) {
         if (name !== 'System') await p.click(place(name));
         assert.equal(await p.text('.side-title'), name);
         assert.equal(await p.text('.side-pane-h'), 'No Folder Opened');
@@ -68,8 +68,8 @@ export default function ({ group, check }) {
     });
     check('the places and Connect AI have their keys on hover, and the keys work', async (p) => {
       await open(p, BASE);
-      assert.deepEqual(await p.js(() => [...document.querySelectorAll('.icon-item')].map((e) => e.title)), ['System (Ctrl+Shift+E)', 'Code (2)', 'Problems (3)', 'Changes (Ctrl+Shift+G)', 'Packs (Ctrl+Shift+X)', 'Connect AI', 'Manage']);
-      for (const [keys, name] of [['2', 'Code'], ['3', 'Problems'], ['Ctrl+Shift+G', 'Changes'], ['Ctrl+Shift+X', 'Packs'], ['Ctrl+Shift+E', 'System'], ['5', 'Changes'], ['1', 'System']]) {
+      assert.deepEqual(await p.js(() => [...document.querySelectorAll('.icon-item')].map((e) => e.title)), ['System (Ctrl+Shift+E)', 'Code (2)', 'Problems (3)', 'Security (4)', 'Changes (Ctrl+Shift+G)', 'Packs (Ctrl+Shift+X)', 'Connect AI', 'Manage']);
+      for (const [keys, name] of [['2', 'Code'], ['3', 'Problems'], ['4', 'Security'], ['Ctrl+Shift+G', 'Changes'], ['Ctrl+Shift+X', 'Packs'], ['Ctrl+Shift+E', 'System'], ['5', 'Changes'], ['1', 'System']]) {
         await p.press(keys);
         assert.equal(await p.text('.side-title .grow'), name, keys);
       }
@@ -192,7 +192,7 @@ export default function ({ group, check }) {
       await open(p, BASE);
       await openMenu(p, 'View');
       const names = (await menu(p)).map((r) => r.replace(/\s*(Ctrl|Alt)\+.*$/, '').replace(/\d$/, '').trim());
-      assert.deepEqual(names, ['Command Palette...', '-', 'Appearance', '-', 'System', 'Code', 'Problems Page', 'Changes', 'Packs', '-', 'Problems', 'Output']);
+      assert.deepEqual(names, ['Command Palette...', '-', 'Appearance', '-', 'System', 'Code', 'Problems Page', 'Security', 'Changes', 'Packs', '-', 'Problems', 'Output']);
       await p.click('.menu-item', { nth: names.filter((n) => n !== '-').indexOf('Output') });
       await p.see('.panel-tab.on :: Output');
     });

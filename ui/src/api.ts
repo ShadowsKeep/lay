@@ -24,6 +24,7 @@ import type {
   TreeNode,
 } from '../../src/model/api';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../../src/model/types';
+import type { SecurityAnswer } from '../../src/security/types';
 import { NO_ANSWER } from './util';
 
 export const API_BASE = '/api';
@@ -157,6 +158,10 @@ export const api = {
   meta(): Promise<MetaResponse> {
     return request('/meta');
   },
+  /** What the Security page shows, or, with the path of a button, what is true after it. */
+  security(button = '', body?: object): Promise<SecurityAnswer> {
+    return request(`/security${button}`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  },
   tree(id?: EntityId): Promise<TreeNode[]> {
     return request(`/tree${qs({ id })}`);
   },
@@ -225,5 +230,5 @@ export const api = {
   },
 };
 
-/** The SSE endpoint (EventSource needs a URL, not a fetch). */
-export const EVENTS_URL = `${API_BASE}/events`;
+/** The SSE endpoint (EventSource needs a URL, not a fetch). `page`: somebody looks, unlike a program that listens. */
+export const EVENTS_URL = `${API_BASE}/events?page`;

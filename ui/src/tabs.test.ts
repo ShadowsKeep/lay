@@ -14,6 +14,7 @@ describe('pages', () => {
       ['system', '1', 'system'],
       ['code', '2', 'map'],
       ['problems', '3', 'broken'],
+      ['security', '4', 'security'],
       ['changes', '5', 'diff'],
       ['packs', undefined, 'packs'],
     ]);
@@ -32,6 +33,8 @@ describe('pages', () => {
     expect(titleOf(fn('twenty:function:a'), () => 'parcel-webhook')).toBe('parcel-webhook');
     expect(titleOf(fn('twenty:function:label-on-parcel'))).toBe('label-on-parcel');
     expect(titleOf({ kind: 'fields', id: 'x|y/z' })).toBe('z');
+    expect(titleOf({ kind: 'security' })).toBe('Security');
+    expect(['npm/axios@1.13.0', 'npm/@acme/x@1.0.0-rc.1', 'php/drupal/core@10.1.0', 'php/a/b', 'axios'].map((id) => titleOf({ kind: 'security', id }))).toEqual(['axios 1.13.0', '@acme/x 1.0.0-rc.1', 'drupal/core 10.1.0', 'a/b', 'axios']);
   });
 });
 

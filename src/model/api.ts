@@ -58,6 +58,8 @@ export interface MetaResponse {
    * `generatedAt`: when these parts were read. `failed`: why they could not be read again (the older ones stay).
    */
   parts?: { state: SystemState; parts?: number; links?: number; packs?: string[]; generatedAt?: string; failed?: string };
+  /** The security check. `revision` grows with everything that GET /api/security shows; `checked`: a check is saved. Absent: this server has none. */
+  security?: { revision: number; checked: boolean };
 }
 
 /** GET /api/tree?id=<parent id, omit for root> — children for the tree pane. */
@@ -359,6 +361,11 @@ export interface ModelEvent {
 export interface PartsEvent {
   state: 'ready' | 'failed';
   changed: boolean;
+}
+
+/** The event "security": what GET /api/security answers has changed. */
+export interface SecurityEvent {
+  revision: number;
 }
 
 /** POST /api/open: a place in a file of the project, for the editor that started lay. Lines and columns count from 1. */

@@ -6,8 +6,8 @@
   `--local-packs`, or after you trust an imported pack by its hash.
 - **No telemetry, and lay does not upload your code.** It uses the network for what you set up: the `twenty`
   live source asks your Twenty server, the `proxy` source passes your app's requests on, and `lay-map` sends
-  traffic to the address in `LAY_URL`. `lay security` sends names and
-  versions of installed packages, after your yes: see [Security check](Security-check). An AI tool you connect passes
+  traffic to the address in `LAY_URL`. The security check sends names and
+  versions of installed packages, only after your yes: see [Security check](Security-check). An AI tool you connect passes
   what it reads to its model. A project's config can also name a network path, which lay then reads.
 - **The page is on `127.0.0.1`**, your own computer, and may only load from there. `serve --host` with another
   address opens it to your network, source code included, with no password, and lay warns you first.

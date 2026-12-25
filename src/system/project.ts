@@ -3,7 +3,7 @@
  * both the code analyzer (include / exclude) and the System layer, and the scan itself.
  */
 import type { Model } from '../model/types.js';
-import { loadConfigDetailed } from './runtime/config.js';
+import { checkExclude, loadConfigDetailed } from './runtime/config.js';
 import type { LayConfig, SystemModel } from './types.js';
 
 export interface ProjectOptions {
@@ -33,8 +33,9 @@ export interface Project {
   analyzeScope: { include?: string[]; exclude?: string[]; ignorePackages?: string[]; maxFiles?: number };
 }
 
-/** Throws when an explicit --config is missing or invalid (scanning the wrong thing would be worse). */
+/** Throws when an explicit --config is missing or invalid, or an --exclude cannot be used (scanning the wrong thing would be worse). */
 export function loadProject(options: ProjectOptions): Project {
+  checkExclude(options.exclude);
   const loaded = loadConfigDetailed(options.root, options.configPath);
   const config: LayConfig = { ...loaded.config };
   const exclude = [...(config.exclude ?? []), ...(options.exclude ?? [])];

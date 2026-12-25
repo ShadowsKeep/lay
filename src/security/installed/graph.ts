@@ -17,6 +17,8 @@ export interface LockResult {
   format: string;
   /** Sorted by name and version. */
   packages: InstalledPackage[];
+  /** Names of the person's own packages, as far as they are in the file. */
+  own: string[];
   /** The folders whose package.json this lockfile holds. */
   covers: Set<string>;
   /** Whether the package.json in this folder gets `name`, as it is written there, from this lockfile. */
@@ -108,6 +110,8 @@ export function originOf(address: unknown): Origin {
 
 export const otherRegistry = (): Origin => ({ notSent: { reason: 'other-registry' } });
 export const webAddress = (): Origin => fromElsewhere('a web address');
+
+export const ownNames = (nodes: Iterable<Node>): string[] => [...nodes].flatMap((n) => (n.own && n.name !== '' ? [n.name] : []));
 
 const MAX_PARENTS = 20;
 

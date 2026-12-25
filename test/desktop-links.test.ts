@@ -1,11 +1,31 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { DESKTOP_ACTIONS, KEPT, keepAddress } from '../ui/src/desktop';
-import { GUIDE } from '../ui/src/frame/menus';
+import { OSV_PAGE, PACKAGIST_PAGE, PACKAGIST_RECORD, urlOf } from '../src/security/records';
+import { GUIDE } from '../ui/src/commands';
+import { PACK_GUIDE } from '../ui/src/util';
 
-it('the desktop app knows the one outside link of the page, which its window would refuse', () => {
+/** A list of texts in main.rs. */
+const inRust = (name: string): string[] => {
   const rust = readFileSync(new URL('../desktop/src-tauri/src/main.rs', import.meta.url), 'utf8');
-  expect(/^const GUIDE: &str = "([^"]+)";$/m.exec(rust)?.[1]).toBe(GUIDE);
+  const list = new RegExp(`^const ${name}: \\[&str; \\d+\\] = \\[([^\\]]+)\\];$`, 'm').exec(rust)?.[1] ?? '';
+  return [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+};
+
+it('the desktop app knows every outside link of the page, which its window would refuse', () => {
+  const dir = new URL('../ui/src/', import.meta.url);
+  const links = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.tsx'))
+    .flatMap((f) => [...readFileSync(new URL(f.replaceAll('\\', '/'), dir), 'utf8').matchAll(/<a\b[^>]*target="_blank"/g)].map((m) => /href=(\S+)/.exec(m[0])?.[1]));
+  const written = links.filter((href) => href?.startsWith('"')).map((href) => href!.slice(1, -1));
+  expect(inRust('GUIDES')).toEqual([GUIDE, PACK_GUIDE, ...written]);
+  expect(written.length).toBe(1);
+  // Menu.tsx has the guide, and PackagePage.tsx the records of the next test: a new one has to be let out in main.rs too
+  expect(links.filter((href) => !href?.startsWith('"')).sort()).toEqual(['{PACK_GUIDE}', '{href}', '{item.href}']);
+});
+
+it('the desktop app knows where a known problem of a package is described', () => {
+  expect(inRust('RECORDS')).toEqual([urlOf('GHSA-', [], '').replace('GHSA-', ''), OSV_PAGE, PACKAGIST_RECORD, PACKAGIST_PAGE]);
 });
 
 it('the page and the window have one list of what the page may ask for', () => {

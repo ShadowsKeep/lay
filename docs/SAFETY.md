@@ -13,8 +13,8 @@ lay reads a project. It does not create, change or delete anything in it, `.git`
 | with `--out <dir>` | that folder, if lay accepts it |
 
 The 12 characters are a hash of the project's real path (lower-cased on Windows), so two projects with the
-same folder name do not share output. The folder holds `model.ndjson`, `system.json`, `live/`, the two files of
-`lay security` (`security.json`, `security-settings.json`) and a `.lay-output` marker.
+same folder name do not share output. The folder holds `model.ndjson`, `system.json`, `live/`, the three files of
+the security check (`security.json`, `security-settings.json`, `security-history.json`) and a `.lay-output` marker.
 
 `lay serve` (and `watch`) start from the saved scan and say how old it is; `--rescan` refreshes it first. A
 saved scan made with another `include`, `exclude` or `--tsconfig` is not used: lay says so in one line and
@@ -97,7 +97,8 @@ Live traffic has its own rule: a listener that other computers can reach needs a
 
 `lay security` looks up installed packages on the internet. It says first what goes where, and sends nothing until
 you answer `y` or `yes`. In a script there is nobody to ask, so it sends nothing and exits 2,
-unless you give `--online on`.
+unless you give `--online on`. The page **Security** asks the same question, and its button is the yes. Before that yes,
+opening a project, scanning it or looking at that page sends nothing. After it, see **Once a day** below.
 
 | Who | What they get | What for |
 | --- | --- | --- |
@@ -110,7 +111,29 @@ Each of them sees the internet address of your computer and `lay/<version>`. No 
 name is sent. A PHP service is asked only when the project has PHP packages.
 
 - **The yes** counts for one project and the services named in the question. When another service is needed, lay
-  asks again. Another project that writes to the same `--out` folder is asked for itself. `lay security --online off` takes it back and shows the last answer.
+  asks again. Another project that writes to the same `--out` folder is asked for itself, and keeps its own settings and
+  history there. The folder has only one last check, though: the other project shows "No answer yet" until its next one. `lay security --online off` takes the yes back and shows the last answer.
+- **Names that stayed here** are remembered with your yes, your own packages in folders of the project (workspaces) among
+  them. When one of them would be sent after all, because it was taken off `neverSend`, a settings file that kept it here
+  has changed, or it comes from the public registry now, lay names it and asks again. `--online on` is not a yes to that: it
+  sends nothing, exits 2 and says how to answer. The command, the page and the AI tool all write down such names when they
+  see them, in lay's own folder. While lay cannot write one down, it sends nothing either. A name lay never saw while it
+  was private is not among them: one that was added and changed back without lay, or that is only in a lockfile that `exclude`
+  or `include` leaves out. Nor is one that lay could not write down until it ended; it says so when that happens.
+  This is about names, not versions: when one lockfile has a package from your own registry and another has one of the same
+  name from the public registry, the name is sent for the public one.
+- **When lay does not know which names stayed here**, it asks again too. That is so after a yes to lay 0.6, which did not
+  write them down, and when the settings are damaged or somebody deleted them after a check. lay 0.6 in turn does not use a
+  yes to this lay, and asks for itself. `--online on` is not an answer to that question. In a script, run
+  `lay security --online off` once, and then `--online on`: that starts anew and releases every name.
+- **Once a day**: after a yes, lay asks again by itself when the last check is a day old, but only while a page of
+  `lay serve`, the desktop app or VS Code is open on the project. The question says so. Switch off only that on the page or with
+  `lay security --daily off`. Who said yes to an earlier lay is asked for it first.
+- **If the question changes** between reading it and pressing the button (a package was added, a file with `neverSend`
+  was changed), nothing is sent, and you get the new question, on the page and in a terminal. A daily check is left out when
+  it would send to a service you have not agreed to, or a name that stayed here until now.
+- **On the network**: while `lay serve --host` lets other computers in, the page shows the answers, and all its buttons
+  and the daily check are off. It only writes down which names have to stay here.
 - **Not sent**: packages from git, a file, a folder or a web address; packages for which the lockfile or a settings
   file names a registry other than the public one; PHP packages from neither Packagist nor Drupal; and names no
   public registry allows. They are listed as not checked.
@@ -133,8 +156,16 @@ name is sent. A PHP service is asked only when the project has PHP packages.
 - **Development only** comes from the lockfile. The one of yarn 1 does not say what a package needs beside it (its
   peers), so a package listed there as development only may still be used when your project runs.
 
-The answers are kept in the project's output folder. The AI tool `security` reads them from there and never goes online.
-No other command of lay asks these services.
+The answers are kept in the project's output folder, with the day each problem was first seen, what is gone since, and
+what you snoozed until when and why. The AI tool `security` reads them from there and never goes online. It cannot snooze
+either. Only `lay security` and the page of `lay serve` (in a browser, the desktop app or VS Code) ask these services.
+
+That folder is on your computer, so a snooze counts on the computer where you made it, and not for a colleague or in CI.
+
+When another program holds one of these files, lay tries for two seconds. If it cannot read what you agreed to, it asks
+nobody. If only the answer cannot be saved, lay shows it and says so, and an open page saves it with the next check. A damaged
+history is added to the end of `security-history.json.bad` before a new one is written. One that does not look like a file of lay at all is left alone: lay
+says so, and asks nobody until you have moved or deleted it.
 
 An advisory is somebody's report about a version. That nothing is known for a package does not mean that nothing is
 wrong with it. Advisories shown by lay come from OSV and Packagist, which collect them from the GitHub Advisory
