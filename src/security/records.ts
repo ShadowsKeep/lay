@@ -45,18 +45,27 @@ function titleOf(value: unknown): string {
   return [...line].slice(0, MAX_TITLE).join('');
 }
 
+const SAYS_WHAT_IS_WRONG = /n['’]t\b|\bnot\b|\bcould\b|vulnerab|attacker|malicious|improper|insufficient|bypass/i;
+
 /**
- * For a record without a title, as all of Drupal's are: the first paragraph of its text. A Drupal module's says
- * what the module does, and the second one what is wrong with it.
+ * The paragraph of a Drupal module's advisory that says what is wrong. The first one says what the module does, often
+ * more follow about a part of it, and the last ones say what makes it less bad.
  */
+function problemIn(paragraphs: string[]): string | undefined {
+  const texts = paragraphs.filter((p) => !/^\s*#/.test(p));
+  const end = texts.findIndex((p, i) => i > 0 && /mitigat/i.test(p));
+  const [first, ...rest] = end < 0 ? texts : texts.slice(0, end);
+  return rest.find((p) => SAYS_WHAT_IS_WRONG.test(p)) ?? rest[0] ?? first;
+}
+
+/** For a record without a title, as all of Drupal's are: the paragraph of its text that says most. */
 function titleFrom(id: string, details: unknown): string {
   if (typeof details !== 'string') return '';
   const paragraphs = details.slice(0, 100 * MAX_TITLE).split(/\n\s*\n/).filter((p) => /\p{L}/u.test(p));
-  const second = id.startsWith('DRUPAL-CONTRIB-') && paragraphs[1] !== undefined && !/^\s*This vulnerability is mitigated/i.test(paragraphs[1]);
-  const text = (paragraphs[second ? 1 : 0] ?? '')
+  const text = ((id.startsWith('DRUPAL-CONTRIB-') ? problemIn(paragraphs) : undefined) ?? paragraphs[0] ?? '')
     .slice(0, 10 * MAX_TITLE)
     .replace(/[\s\p{C}]+/gu, ' ')
-    .replace(/^ ?#+ /, '')
+    .replace(/^ ?(#+|[*+-]) /, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\\(?=[^\w\s])/g, '')
     .replace(/\\_/g, '_')
