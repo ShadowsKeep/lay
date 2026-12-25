@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-26)
 
 - Closing the last tab goes to **Welcome**, with the project still open. Before, the same page opened again, so the x
   looked broken and there was no way back to the start. Welcome is also under Help, and in a browser.
