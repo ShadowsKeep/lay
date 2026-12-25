@@ -223,7 +223,7 @@ export function collectSymbols(sf: ts.SourceFile, rel: string, checker: ts.TypeC
     usedNames.set(q, n);
     return n === 1 ? q : `${q}~${n}`;
   };
-  const header = (start: number, end: number): string => truncate(collapseWhitespace(text.slice(start, end)), 300);
+  const header = (start: number, end: number): string => truncate(collapseWhitespace(text.slice(start, end)).replace(/\s*=>$/, ''), 300);
   const fullText = (n: ts.Node): string => truncate(collapseWhitespace(text.slice(n.getStart(sf), n.end)).replace(/;$/, ''), 300);
 
   const typeText = (nameNode: ts.Node, enclosing: ts.Node): string => {

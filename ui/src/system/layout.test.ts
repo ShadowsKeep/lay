@@ -6,19 +6,45 @@ import { IDS, bigModel, twentyModel } from './fixture';
 import { buildIndex, buildViewGraph, defaultCollapsed, emptyFilters, isAncestorOf, type ViewGraph } from './graph';
 import {
   anchorTransform,
+  wordsX,
   arrowHead,
   frameBoxes,
   buildSysElk,
   centerOn,
   fitTransform,
   gridSysLayout,
+  inSight,
   layoutSystem,
   midpoint,
   pathFor,
+  scrolledTo,
   type ElkRunner,
   type SysLayout,
   type SysPNode,
 } from './layout';
+
+describe('moving the drawing', () => {
+  it('the wheel stops at the ends', () => {
+    // 1000 high in a window of 400: from 20 at the top to -644 at the bottom
+    expect(scrolledTo(20, 100, 1000, 400)).toBe(-80);
+    expect(scrolledTo(20, -100, 1000, 400)).toBe(20);
+    expect(scrolledTo(-600, 100, 1000, 400)).toBe(-644);
+    // moved further out by hand: the wheel only brings it back
+    expect(scrolledTo(-800, 100, 1000, 400)).toBe(-800);
+    expect(scrolledTo(-800, -100, 1000, 400)).toBe(-700);
+  });
+
+  it('the wheel does not move what is there as a whole', () => {
+    expect(scrolledTo(100, 50, 200, 400)).toBe(100);
+  });
+
+  it('a drag leaves some of it in the window', () => {
+    expect(inSight(50, 1000, 400)).toBe(50);
+    expect(inSight(900, 1000, 400)).toBe(352);
+    expect(inSight(-3000, 1000, 400)).toBe(-952);
+    expect(inSight(900, 20, 400)).toBe(380);
+  });
+});
 
 const run: ElkRunner = (g: ElkNode) => new ELK().layout(g) as Promise<ElkNode>;
 
@@ -174,5 +200,16 @@ describe('geometry helpers', () => {
     expect(fitTransform(1000, 500, 500, 500).k).toBeCloseTo(0.476, 3);
     expect(fitTransform(100, 100, 800, 800).k).toBe(1.25);
     expect(centerOn({ x: 90, y: 40, w: 20, h: 20 }, 400, 300, 2)).toEqual({ k: 2, x: 0, y: 50 });
+  });
+});
+
+describe('the words on a line', () => {
+  it('move no further than needed to keep off the boxes at both sides', () => {
+    expect(wordsX(150, [100, 210], 40)).toBe(150);
+    expect(wordsX(205, [100, 210], 40)).toBe(186);
+    expect(wordsX(101, [100, 210], 40)).toBe(124);
+    // no room for them: over both boxes by as much
+    expect(wordsX(101, [100, 210], 200)).toBe(155);
+    expect(wordsX(7, undefined, 200)).toBe(7);
   });
 });

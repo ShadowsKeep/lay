@@ -115,6 +115,34 @@ function shiftLines(m: Model, n: number): Model {
   return c;
 }
 
+describe('diffModels: import cycles', () => {
+  const files = [P.SHARED, P.CLIENT, P.BUTTON, P.TEST];
+  /** The sample without imports between these files, and then with these. */
+  const withImports = (...pairs: Array<[number, number]>): Model => {
+    const m = sampleModel();
+    const own = new Set(files.map(fileId));
+    m.relations = m.relations.filter((r) => !(r.kind === 'imports' && own.has(r.from) && own.has(r.to)));
+    for (const [a, b] of pairs)
+      m.relations.push({ id: `imports|${fileId(files[a])}|${fileId(files[b])}`, kind: 'imports', from: fileId(files[a]), to: fileId(files[b]), evidence: [{ file: files[a], line: 1, col: 1, text: 'import' }] });
+    return m;
+  };
+  const cyclesIn = (d: ReturnType<typeof diffIssues>) => [d.added, d.removed].map((l) => l.filter((i) => i.kind === 'import-cycle').length);
+  const four = withImports([0, 1], [1, 2], [2, 3], [3, 0]);
+  const twice = withImports([0, 1], [1, 0], [2, 3], [3, 2]);
+
+  it('does not call the smaller cycles that are left of one newly broken', () => {
+    expect(cyclesIn(diffIssues(four, twice))).toEqual([0, 0]);
+  });
+  it('says so when a cycle got bigger, and does not call the smaller one fixed', () => {
+    expect(cyclesIn(diffIssues(twice, four))).toEqual([1, 0]);
+  });
+  it('still says when one came or was taken away', () => {
+    const none = withImports([0, 1]);
+    expect(cyclesIn(diffIssues(none, four))).toEqual([1, 0]);
+    expect(cyclesIn(diffIssues(four, none))).toEqual([0, 1]);
+  });
+});
+
 describe('diffModels: issues', () => {
   it('matches issues by id: newly broken and fixed, worst first, as views', () => {
     const d = diffModels(sampleModel(), sampleModelChanged());

@@ -118,6 +118,27 @@ describe('ModelIndex', () => {
     expect(ix.isTest('project:.')).toBe(false);
     expect(ix.fanIn(sym(P.USERS, 'User'))).toBe(6);
   });
+
+  it('counts for a folder the files outside it that use something in it, and what it uses itself', () => {
+    const of = (id: string) => {
+      const inside = new Set([id, ...ix.descendantsOf(id)]);
+      const file = (x: string) => ix.fileEntityOf(ix.get(x)!)?.id ?? x;
+      const ends = ix.relations().filter((r) => r.kind !== 'exports');
+      return [new Set(ends.filter((r) => inside.has(r.to) && !inside.has(r.from)).map((r) => file(r.from))).size, new Set(ends.filter((r) => inside.has(r.from) && !inside.has(r.to)).map((r) => file(r.to))).size];
+    };
+    expect([ix.fanIn('chunk:src/state'), ix.fanOut('chunk:src/state')]).toEqual(of('chunk:src/state'));
+    expect(ix.fanIn('chunk:src/api')).toBe(of('chunk:src/api')[0]);
+    expect(ix.fanIn('chunk:src/api')).toBeGreaterThan(0);
+    expect(ix.fanIn('project:.')).toBe(0);
+  });
+
+  it('counts what a class builds on as something that it uses', () => {
+    const m = sampleModel();
+    const [a, b] = [sym(P.STORE, 'Store'), sym(P.CLIENT, 'ApiError')];
+    const before = new ModelIndex(m).fanIn(b);
+    m.relations.push({ id: `extends|${a}|${b}`, kind: 'extends', from: a, to: b, evidence: [{ file: P.STORE, line: 1, col: 1, text: 'class' }] });
+    expect(new ModelIndex(m).fanIn(b)).toBe(before + 1);
+  });
 });
 
 describe('meta', () => {
@@ -221,6 +242,9 @@ describe('search', () => {
     expect(search(ix, 'setUser')[0]).toMatchObject({ entity: { id: sym(P.STORE, 'Store.setUser') }, context: `${P.STORE}#Store` });
     expect(search(ix, 'Store.setUser')[0].score).toBe(SEARCH_SCORES.exactNameCase);
     expect(search(ix, '   ')).toEqual([]);
+    expect(search(ix, 'fetch user')[0].entity.id).toBe(sym(P.USERS, 'fetchUser'));
+    expect(search(ix, 'user fetch')[0].entity.id).toBe(sym(P.USERS, 'fetchUser'));
+    expect(search(ix, 'fetch nosuchword')).toEqual([]);
     expect(search(ix, 'react')[0]).toMatchObject({ entity: { id: ext('react') }, context: 'external' });
   });
 });
@@ -340,6 +364,11 @@ describe('aggregate', () => {
     expect(e.get(`chunk:test->${ext('vitest')}`)).toMatchObject({ weight: 2, evidenceCount: 6 });
   });
 
+  it('draws no line when no kind of link is asked for', () => {
+    expect(aggregate(ix, { expanded: ['chunk:src'] }).edges.length).toBeGreaterThan(0);
+    expect(aggregate(ix, { expanded: ['chunk:src'], kinds: [] }).edges).toEqual([]);
+  });
+
   it('hides tests, filters kinds, honours root and validates root', () => {
     const hidden = aggregate(ix, { expanded: [], hideTests: true });
     expect(ids(hidden.nodes)).toEqual(['package:packages/shared', 'chunk:src']);
@@ -425,7 +454,7 @@ describe('edgeDetail', () => {
   it('sorts by evidence count and resolves summaries', () => {
     const d = edgeDetail(ix, 'chunk:src', EXTERNALS_GROUP_ID, { externals: true });
     expect(d.from.id).toBe('chunk:src');
-    expect(d.to).toEqual({ id: EXTERNALS_GROUP_ID, kind: 'external', name: 'externals' });
+    expect(d.to).toEqual({ id: EXTERNALS_GROUP_ID, kind: 'external', name: 'Outside packages' });
     expect(d.total).toBe(7);
     expect(d.relations[0].relation.id).toBe(`calls|${sym(P.USE_USER, 'useUser')}|${ext('react')}`);
     const counts = d.relations.map((r) => r.relation.evidence.length);
@@ -606,22 +635,28 @@ describe('table', () => {
     expect([...fanIns].sort((a, b) => b - a)).toEqual(fanIns);
   });
 
+  it('sorts names without regard to capitals', () => {
+    const names = table(ix, { kind: 'symbol', sort: 'name', limit: 100 }).rows.map((r) => r.entity.name.toLowerCase());
+    expect(names).toEqual([...names].sort());
+    expect(table(ix, { kind: 'file', sort: 'name' }).rows.map((r) => r.entity.name).slice(0, 3)).toEqual(['Button.tsx', 'client.ts', 'events.ts']);
+  });
+
   it('sorts by name asc, filters by kind/parent/q, paginates', () => {
     const files = table(ix, { kind: 'file', sort: 'name' });
     expect(files.rows.map((r) => r.entity.name)).toEqual([
       'Button.tsx',
-      'UserCard.tsx',
       'client.ts',
       'events.ts',
       'index.ts',
       'index.ts',
       'store.ts',
-      'useUser.ts',
+      'UserCard.tsx',
       'users.test.ts',
       'users.ts',
+      'useUser.ts',
     ]);
-    expect(files.rows[4].entity.id).toBe(fileId(P.SHARED));
-    expect(files.rows[4].context).toBe('packages/shared');
+    expect(files.rows[3].entity.id).toBe(fileId(P.SHARED));
+    expect(files.rows[3].context).toBe('packages/shared');
     expect(files.rows.find((r) => r.entity.id === fileId(P.TEST))?.tags).toEqual(['test']);
 
     const api = table(ix, { parent: 'chunk:src/api', kind: 'symbol' });
@@ -668,5 +703,18 @@ describe('cycles', () => {
       `imports|${fileId(P.BUTTON)}|${fileId(P.SHARED)}`,
     ]);
     expect(c[2].loop).toEqual([`imports|${fileId(P.TEST)}|${fileId(P.TEST)}`]);
+  });
+
+  it('goes round through every file of a cycle, not only the shortest way', () => {
+    const m: Model = sampleModel();
+    const ev = (file: string) => [{ file, line: 1, col: 1, text: 'import' }];
+    const imp = (a: string, b: string) => ({ id: `imports|${fileId(a)}|${fileId(b)}`, kind: 'imports' as const, from: fileId(a), to: fileId(b), evidence: ev(a) });
+    // Shared <-> Client is the shortest way; Button and Test are only reached by going on
+    m.relations.push(imp(P.SHARED, P.CLIENT), imp(P.CLIENT, P.SHARED), imp(P.CLIENT, P.BUTTON), imp(P.BUTTON, P.TEST), imp(P.TEST, P.CLIENT));
+    const [c] = cycles(new ModelIndex(m));
+    const steps = c.loop.map((id) => id.split('|').slice(1));
+    expect(new Set(steps.map(([from]) => from))).toEqual(new Set(c.files.map((f) => f.id)));
+    expect(steps[0][0]).toBe(c.files[0].id);
+    steps.forEach(([, to], i) => expect(to).toBe(steps[(i + 1) % steps.length][0]));
   });
 });

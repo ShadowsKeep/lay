@@ -3,11 +3,11 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { SystemLink, SystemModel, SystemNode, SystemNodeDetail } from '../../../src/system/types';
 import { fetchNodeDetail } from './api';
-import { EditorLink, EvidenceRow, GlyphTag, LinkKindTag, SevGlyph } from './bits';
+import { EditorLink, EvidenceRow, GlyphTag, LinkKindTag, SevGlyph, likeButton } from './bits';
 import {
   KNOWN_LINK_KINDS,
   KNOWN_NODE_KINDS,
-  attrText,
+  attrLines,
   crossingLinks,
   groupByKind,
   isIntended,
@@ -19,6 +19,7 @@ import {
   type ViewEdge,
 } from './graph';
 import { Turn } from '../frame/icons';
+import { many } from '../util';
 
 export interface DetailActions {
   /** Select a node and bring it into view. */
@@ -64,9 +65,14 @@ function LinkChips({ link }: { link: SystemLink }) {
   return (
     <>
       {link.confidence === 'inferred' ? <span class="sv-chip sv-chip-inferred">worked out</span> : null}
-      {isIntended(link) ? <span class="sv-chip">map</span> : null}
-      {status === 'missing' ? <span class="sv-chip sv-chip-missing">✗ missing</span> : null}
-      {status === 'confirmed' ? <span class="sv-chip sv-chip-ok">✓ confirmed</span> : null}
+      {link.pack === 'live' ? <span class="sv-chip">seen in traffic</span> : null}
+      {status === 'missing' ? (
+        <span class="sv-chip sv-chip-missing">✗ in your map, not found</span>
+      ) : status === 'confirmed' ? (
+        <span class="sv-chip sv-chip-ok">✓ in your map, found</span>
+      ) : isIntended(link) ? (
+        <span class="sv-chip">in your map</span>
+      ) : null}
       {link.attrs?.live === true ? <span class="sv-chip">live</span> : null}
     </>
   );
@@ -81,7 +87,11 @@ function Attrs({ attrs }: { attrs: SystemNode['attrs'] | SystemLink['attrs'] }) 
         {keys.map((k) => (
           <tr key={k}>
             <th>{k}</th>
-            <td>{attrText(attrs![k])}</td>
+            <td>
+              {attrLines(attrs![k]).map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -107,7 +117,7 @@ export function Section({ title, count, open = true, children }: { title: string
 function LinkRow({ ctx, link, ends }: { ctx: Ctx; link: SystemLink; ends: ComponentChildren }) {
   return (
     <div class="sv-lr">
-      <div class="sv-lr-h" role="button" title={`${link.id}\nclick: select this link`} onClick={() => ctx.actions.pickLink(link.id)}>
+      <div class="sv-lr-h" title={`${link.id}\nclick: select this link`} {...likeButton(() => ctx.actions.pickLink(link.id))}>
         {ends}
         <LinkChips link={link} />
       </div>
@@ -158,6 +168,8 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
   useEffect(() => {
     const ac = new AbortController();
     setAllVia(false);
+    // only this page knows the parts that came from traffic
+    if (index.byId.get(id)?.pack === 'live') return;
     fetchNodeDetail(model, id, ac.signal).then(
       (r) => {
         if (!ac.signal.aborted && !r.local && r.detail) setRemote({ model, id, detail: r.detail });
@@ -272,7 +284,7 @@ export function NodeDetailPanel({ model, index, id, actions }: Ctx & { id: strin
           ))}
           {via.length > VIA_CAP ? (
             <button class="sv-more" onClick={() => setAllVia(!allVia)}>
-              {allVia ? 'show fewer' : `+${via.length - VIA_CAP} more links`}
+              {allVia ? 'Show fewer' : `+ ${many(via.length - VIA_CAP, 'more link')}`}
             </button>
           ) : null}
         </Section>
@@ -313,7 +325,7 @@ export function LinkDetailPanel({ model, index, id, actions, onBack }: Ctx & { i
           <End ctx={ctx} id={link.to} />
         </div>
         <div class="sv-chips">
-          {link.confidence === 'declared' ? <span class="sv-chip">declared</span> : null}
+          {link.confidence === 'declared' ? <span class="sv-chip">seen in the code</span> : null}
           <LinkChips link={link} />
         </div>
         <code class="sv-id">{link.id}</code>
@@ -337,7 +349,7 @@ export function EdgeDetailPanel({ model, index, edge, actions }: Ctx & { edge: V
       <header class="sv-dh">
         <div class="sv-title">
           <LinkKindTag styles={model.styles} kind={edge.kind} />
-          <span class="sv-sub">{edge.links.length} links</span>
+          <span class="sv-sub">{many(edge.links.length, 'link')}</span>
         </div>
         {index.byId.has(edge.from) && index.byId.has(edge.to) ? (
           <div class="sv-ends">
@@ -379,7 +391,7 @@ export function Overview({ model }: { model: SystemModel }) {
           <span class="sv-title-name">{model.rootName || 'system'}</span>
         </div>
         <div class="sv-sub">
-          {model.nodes.length} parts, {model.links.length} links{inferred ? ` (${inferred} worked out)` : ''}
+          {many(model.nodes.length, 'part')}, {many(model.links.length, 'link')}{inferred ? ` (${inferred} worked out)` : ''}
         </div>
         <div class="sv-none">Click a part or a line to see where it is in the code. Double click a part to open it.</div>
       </header>

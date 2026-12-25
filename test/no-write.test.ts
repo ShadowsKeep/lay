@@ -375,7 +375,7 @@ describe('output folders lay refuses', () => {
 
   it('the project itself and anything in it', { timeout: 60_000 }, async () => {
     for (const out of ['.', 'out here', path.join('src', 'deeper', 'still')]) {
-      for (const argv of writers(out)) await refused(argv, /inside the project/);
+      for (const argv of writers(out)) await refused(argv, out === '.' ? /--out \. is the project itself/ : /inside the project/);
     }
   });
 

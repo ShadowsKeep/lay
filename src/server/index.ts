@@ -17,17 +17,19 @@
  *
  * Only node built-ins are used.
  */
-import { createReadStream, promises as fsp, type Stats } from 'node:fs';
+import { createReadStream, existsSync, promises as fsp, type Stats } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS } from '../model/types.js';
 import type { SystemState, AggregateRequest, MetaResponse, ModelDiff, ModelEvent, OpenRequest, PartsEvent, SourceExcerpt, TableSortKey } from '../model/api.js';
 import type { LiveHandler } from '../live/types.js';
 import { isSecretName } from '../system/runtime/secrets.js';
+import { textOf } from '../text.js';
 import {
   type ModelIndex,
   NotFoundError,
@@ -95,6 +97,7 @@ export const DEFAULT_HOST = '127.0.0.1';
 // ship one: the page asks for these.
 const VENDOR_FILES = new Map(['elk-api.js', 'elk-worker.min.js', 'elk.bundled.js'].map((name) => [`/vendor/elkjs/${name}`, `elkjs/lib/${name}`]));
 const require = createRequire(import.meta.url);
+const OWN_CLI = fileURLToPath(new URL('../cli.js', import.meta.url));
 
 const PORT_FALLBACKS = 10;
 const DEFAULT_PING_MS = 25_000;
@@ -252,8 +255,7 @@ export async function readSourceExcerpt(root: string, file: string, line?: numbe
   const { abs, real, rel, size } = await projectFile(root, file, true);
   if (size > MAX_SOURCE_BYTES) throw badRequest(`file too large to preview: ${rel}`);
 
-  let text = await fsp.readFile(real, 'utf8');
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const text = textOf(await fsp.readFile(real));
   const all = text.split(/\r?\n/);
   if (all.length > 0 && all[all.length - 1] === '' && /\n$/.test(text)) all.pop();
   if (text === '') all.length = 0;
@@ -300,6 +302,13 @@ class Params {
     if (!/^[+-]?\d+$/.test(v.trim())) throw badRequest(`parameter ${name} must be an integer, got ${JSON.stringify(v)}`);
     const n = Number(v.trim());
     if (!Number.isSafeInteger(n)) throw badRequest(`parameter ${name} is out of range`);
+    return n;
+  }
+
+  /** A number of things: 0 or more. */
+  count(name: string): number | undefined {
+    const n = this.int(name);
+    if (n !== undefined && n < 0) throw badRequest(`parameter ${name} must be >= 0`);
     return n;
   }
 
@@ -382,8 +391,8 @@ export function parseAggregateRequest(body: unknown): AggregateRequest {
     req.root = b.root;
   }
   if (b.kinds !== undefined && b.kinds !== null) {
-    const kinds = stringArray(b.kinds, 'kinds');
-    if (kinds.length) req.kinds = validateRelationKinds(kinds, 'kinds');
+    // an empty list is an answer too: no kind of link
+    req.kinds = validateRelationKinds(stringArray(b.kinds, 'kinds'), 'kinds');
   }
   for (const key of ['externals', 'hideTests'] as const) {
     const v = b[key];
@@ -585,6 +594,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ ix }) => ({
         ...meta(ix(), { revision, watching: !!options.watching, hasDiff: !!options.getDiff?.(), refreshing: !!options.refreshing?.(), ...(options.refreshFailed?.() ? { refreshFailed: options.refreshFailed() } : {}) }),
         ...(options.peekSystem ? { parts: partsOf(options.peekSystem()) } : {}),
+        ...(existsSync(OWN_CLI) ? { own: { node: process.execPath, cli: OWN_CLI } } : {}),
       }),
     },
     '/api/touches': {
@@ -606,7 +616,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ ix, params }) => {
         const opts: { kinds?: EntityKind[]; limit?: number } = {};
         const kinds = params.entityKinds('kinds');
-        const limit = params.int('limit');
+        const limit = params.count('limit');
         if (kinds) opts.kinds = kinds;
         if (limit !== undefined) opts.limit = limit;
         return search(ix(), params.str('q') ?? '', opts);
@@ -630,7 +640,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (kinds) req.kinds = kinds;
         if (externals !== undefined) req.externals = externals;
         if (hideTests !== undefined) req.hideTests = hideTests;
-        const maxNodes = params.int('maxNodes');
+        const maxNodes = params.count('maxNodes');
         if (maxNodes !== undefined) req.maxNodes = maxNodes;
         // Optional exact mode (same frontier as the aggregate request that drew the edge).
         if (params.has('expanded')) req.expanded = params.list('expanded');
@@ -647,7 +657,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           direction: params.oneOf('direction', ['out', 'in'] as const) ?? 'out',
         };
         const kinds = params.relationKinds('kinds');
-        const depth = params.int('depth');
+        const depth = params.count('depth');
         if (kinds) opts.kinds = kinds;
         if (depth !== undefined) opts.depth = depth;
         return flow(ix(), opts);
@@ -660,7 +670,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const to = params.required('to');
         const opts: { kinds?: RelationKind[]; max?: number } = {};
         const kinds = params.relationKinds('kinds');
-        const max = params.int('max');
+        const max = params.count('max');
         if (kinds) opts.kinds = kinds;
         if (max !== undefined) opts.max = max;
         return findPaths(ix(), from, to, opts);
@@ -675,8 +685,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const parent = params.str('parent');
         const sort = params.oneOf('sort', TABLE_SORT_KEYS);
         const dir = params.oneOf('dir', ['asc', 'desc'] as const);
-        const limit = params.int('limit');
-        const offset = params.int('offset');
+        const limit = params.count('limit');
+        const offset = params.count('offset');
         const q = params.str('q');
         if (kind) opts.kind = kind;
         if (parent) opts.parent = parent;
@@ -697,10 +707,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const kind = params.listOf<IssueKind>('kind', ISSUE_KINDS);
         const scope = params.str('scope');
         const q = params.str('q');
-        const limit = params.int('limit');
-        const offset = params.int('offset');
-        if (limit !== undefined && limit < 0) throw badRequest('parameter limit must be >= 0');
-        if (offset !== undefined && offset < 0) throw badRequest('parameter offset must be >= 0');
+        const limit = params.count('limit');
+        const offset = params.count('offset');
         if (severity) opts.severity = severity;
         if (kind) opts.kind = kind;
         if (scope !== undefined) opts.scope = scope;
@@ -715,15 +723,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       handler: ({ params }) => {
         const line = params.int('line');
         if (line !== undefined && line < 1) throw badRequest('parameter line must be >= 1');
-        const context = params.int('context');
-        if (context !== undefined && context < 0) throw badRequest('parameter context must be >= 0');
+        const context = params.count('context');
         return readSourceExcerpt(root, params.required('file'), line, context);
       },
     },
     '/api/diff': {
       method: 'GET',
-      handler: () => {
+      handler: ({ params }) => {
         const d = options.getDiff?.();
+        // none=1: for one who only wants to know if there is one
+        if (!d && params.bool('none')) return null;
         if (!d) throw new HttpError(404, 'no diff loaded (start with: lay serve --diff <git-ref>)');
         return d;
       },
@@ -852,7 +861,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
       }
     }
-    // SPA fallback: unknown non-/api paths serve index.html.
+    // A file that is not there is told, not answered with the page: a page left open over an update asks for the
+    // scripts of the older one. Addresses of the page itself have no file name in their first part.
+    if (/^assets(?:\/|$)|^api(?:\/|$)|^[^/]+\.[a-z0-9]+$/i.test(rel)) return sendError(res, 404, 'not found');
+    // SPA fallback: every other path serves index.html.
     await sendFile(res, indexFile, indexStat, method === 'HEAD', 'no-cache');
   }
 

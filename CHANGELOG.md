@@ -1,5 +1,57 @@
 # Changelog
 
+## Unreleased
+
+- Closing the last tab goes to **Welcome**, with the project still open. Before, the same page opened again, so the x
+  looked broken and there was no way back to the start. Welcome is also under Help, and in a browser.
+- Fixed: Details could not be scrolled.
+- A new icon, in one style with the other tools of Shadows Keep, also in the browser tab and in the VS Code extension.
+- The installer for the Mac is built apart from a release and added to it when it is ready.
+- Every function of the pages, the start page and the commands is now on a list, some 1,700 lines, that is tried in a real
+  browser and a real terminal before a release (`npm run test:page`). Writing it found over 300 faults, large and small.
+  These were repaired:
+
+**The window**
+
+- Small and low windows work: menus, side bars, the panel and the page no longer lie over each other or outside the
+  window, down to 400 x 270.
+- A right click has a menu everywhere, with **Open in Editor** and **Copy Path** in the lists of files. `Shift+F10` opens
+  the same menu.
+- All lists work with the keyboard: arrows, Page Up and Page Down, Home and End, and typing the first letters of a name.
+  Lists and trees tell a screen reader where you are.
+- Escape empties a search field. A search, a filter and what is folded stay when you look at another place, and the panel
+  comes back on the tab you left it at.
+- `Ctrl+P` finds a name by several words, and Enter always opens what is shown for the words you see.
+- Right after the desktop app was ended by force, its folder can still be in use. Now the app
+  waits and tries again, and says why if no window can be opened.
+
+**The maps**
+
+- A double click opens every part: a service, a store, a timer, a file with settings.
+- The Code map has a menu on each box, works with the keyboard, and keeps your zoom and place when a box is opened.
+- The wheel no longer moves a map out of sight, and Find counts only what can be seen.
+- On Timers, the app of a timer and what it reads and writes are links too.
+
+**Code, Problems and Changes**
+
+- A page that could not be read has a button to try again. When only the problems in the code or only those between the
+  parts could be read, the page says so. Before, it showed the half as if it were all.
+- Files with a byte-order mark and files in UTF-16 are read right.
+- A click on what is gone is answered in Changes, and its name and path can be copied.
+
+**The terminal**
+
+- One rule for exit codes: 0 done, 1 something was found, 2 lay could not do it. Before, some commands gave 1 for a
+  mistake in the command. **Look at your scripts if they tell the two apart.**
+- `lay check` fails when a rule in `lay.rules.json` could not be read. Before, it said "ok".
+- A `--tsconfig` that does not exist, a misspelled key in `lay.config.json`, an unknown pack or a wrong number is said.
+  Before, lay went on without a word.
+- `lay projects` prints a table, and JSON with `--json`. `lay security`, `lay diff` and `lay check` take `--json` too, and
+  `--help` works for every command.
+- `lay test` says which line of code made a connection pass.
+- Importing an access log with the wrong `--format` no longer keeps the file from being imported right afterwards.
+- The desktop app has what `lay live run` and `lay live env` need. Before, it was missing there.
+
 ## 0.6.1 (2026-12-25)
 
 - Fixed: lay stopped with "Maximum call stack size exceeded" on a project where some 1,500 files or more import each

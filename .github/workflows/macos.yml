@@ -1,0 +1,130 @@
+name: macOS
+
+# Tests lay on a Mac and builds its installer, apart from CI and the releases. GitHub often has no free Mac, so
+# what waits or fails here holds up nothing.
+#
+# It starts by itself when a release is published. When every step passed, the installer is added to that release.
+# By hand it can be tried as often as needed:
+#   gh workflow run macos.yml -f release=v0.7.0     builds that release and adds the installer to it
+#   gh workflow run macos.yml --ref <branch>        only tests and builds the branch
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release that gets the installer, such as v0.7.0. Empty = only test and build
+        type: string
+        required: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ inputs.release || github.event.release.tag_name || github.ref }}
+
+env:
+  RELEASE: ${{ inputs.release || github.event.release.tag_name }}
+
+jobs:
+  build:
+    name: Test and build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE && format('refs/tags/{0}', env.RELEASE) || github.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Install Rust for both kinds of Mac
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: cargo-macos-latest-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+      # The cargo cache keeps target/, with the installers of earlier runs in it
+      - name: Remove old installers
+        run: rm -rf desktop/src-tauri/target/release/bundle desktop/src-tauri/target/*/release/bundle
+      - name: Build lay
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Test lay
+        run: npm test
+      - name: Test the pages
+        run: npm run --if-present test:page
+      - name: Test the app
+        working-directory: desktop
+        run: |
+          npm ci
+          npm test
+      - name: Build the installer (Intel and Apple Silicon)
+        working-directory: desktop
+        run: npm run build -- --target universal-apple-darwin
+      - name: Open a project with the app from the installer
+        run: |
+          mkdir -p "$RUNNER_TEMP/disk"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/disk" desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          ditto "$RUNNER_TEMP/disk/lay.app" "$RUNNER_TEMP/lay.app"
+          hdiutil detach "$RUNNER_TEMP/disk"
+          codesign --verify --deep --strict "$RUNNER_TEMP/lay.app"
+          program=$(find "$RUNNER_TEMP/lay.app/Contents/MacOS" -type f | head -n 1)
+          lipo "$program" -verify_arch arm64 x86_64
+          LAY_HOME="$RUNNER_TEMP/lay-home" LAY_NODE="$(command -v node)" "$program" --folder "$PWD/examples/system-demo" &
+          app=$!
+          for _ in $(seq 60); do
+            if curl -fsS http://127.0.0.1:4777/ | grep -q '<title>lay'; then echo "The app shows the project"; kill "$app"; exit 0; fi
+            kill -0 "$app" || { echo "::error::The app ended by itself"; exit 1; }
+            sleep 2
+          done
+          echo "::error::The app did not open the project in two minutes"
+          kill "$app"
+          exit 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lay-desktop-macOS
+          if-no-files-found: error
+          path: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: page-tests-macOS
+          if-no-files-found: ignore
+          path: e2e/out
+
+  add:
+    name: Add the installer to the release
+    if: inputs.release || github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lay-desktop-macOS
+      - name: Add it, and its line in SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          there=$(gh release view "$RELEASE" --json assets --jq '.assets[].name')
+          if grep -qx SHA256SUMS <<<"$there"; then gh release download "$RELEASE" --pattern SHA256SUMS --output before; else touch before; fi
+          # a second try replaces the installer, so its old line goes
+          { grep -v '\.dmg$' before || true; sha256sum *.dmg; } > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$RELEASE" *.dmg SHA256SUMS --clobber

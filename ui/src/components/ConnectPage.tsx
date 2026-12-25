@@ -1,12 +1,15 @@
-import { CONNECT } from '../connect';
+import { connectWays } from '../connect';
+import { desktop } from '../desktop';
+import { useStore } from '../state';
 import { CopyButton } from './CopyButton';
 
 export function ConnectPage() {
+  const own = useStore((s) => s.meta?.own);
   return (
     <div class="text-page">
       <h1>Connect AI</h1>
       <p>An assistant can ask lay how your apps and code connect, instead of guessing. lay never changes your code, and this page runs nothing: copy what you need.</p>
-      {CONNECT.map((way) => (
+      {connectWays(desktop() ? own : undefined).map((way) => (
         <section key={way.title}>
           <h2>{way.title}</h2>
           <p>{way.about}</p>

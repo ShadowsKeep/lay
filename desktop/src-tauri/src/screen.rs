@@ -11,7 +11,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 /// A kit larger than this is not read at all.
@@ -165,10 +165,17 @@ pub async fn kit_add(app: AppHandle, kit: String) -> Result<Option<Value>, Strin
 }
 
 /// The app's own copy of the kit being looked at.
+const COPY: &str = "looking.laykit.json";
+
+/// lay reads the copy, and names it in what it says. The person knows the file they chose.
+fn of_the_chosen(error: String, chosen: &Path) -> String {
+    error.replace(COPY, &chosen.file_name().unwrap_or_default().to_string_lossy())
+}
+
 fn stash(app: &AppHandle, bytes: &[u8]) -> Result<String, String> {
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let copy = dir.join("looking.laykit.json");
+    let copy = dir.join(COPY);
     fs::write(&copy, bytes).map_err(|e| format!("The kit could not be copied: {e}"))?;
     Ok(plain(&copy))
 }
@@ -191,7 +198,7 @@ pub async fn kit_preview(app: AppHandle) -> Result<Option<Value>, String> {
     let Some(file) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let bytes = read_kit(&file)?;
     let copy = stash(&app, &bytes)?;
-    let value = ask(&bundled(&app, None)?, &["kit", "import", &copy, "--dry-run", "--json"])?;
+    let value = ask(&bundled(&app, None)?, &["kit", "import", &copy, "--dry-run", "--json"]).map_err(|e| of_the_chosen(e, &file))?;
     let replaces = (value["replaced"] == json!(true)).then(|| value["kit"]["name"].as_str().unwrap_or_default().to_string());
     app.state::<Looked>().set(Some(Kit { bytes, replaces }));
     Ok(Some(json!({ "kit": value["kit"], "replaces": value["replaced"] })))
@@ -341,18 +348,26 @@ pub async fn save_skill(app: AppHandle) -> Result<Option<String>, String> {
     Ok(Some(plain(&out)))
 }
 
-/// A folder dropped on the window is opened, in place of the one that shows.
+/// A folder dropped on the window is opened, in place of the one that shows. The start page says so when it was no folder.
 pub fn dropped(app: &AppHandle, paths: &[PathBuf]) {
     if let Some(folder) = paths.iter().find(|path| path.is_dir()) {
         let project = as_before(&read_recent(app), plain(folder));
         let app = app.clone();
         std::thread::spawn(move || switch_to(&app, project, false));
+    } else if !paths.is_empty() {
+        let _ = app.emit("say", "Only a folder can be opened here.");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_kit_has_the_name_of_the_chosen_file() {
+        let said = of_the_chosen("looking.laykit.json is not a kit".to_string(), Path::new("music/my kit.json"));
+        assert_eq!(said, "my kit.json is not a kit");
+    }
 
     #[test]
     fn only_plain_names_reach_the_command_line() {

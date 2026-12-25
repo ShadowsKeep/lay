@@ -207,7 +207,7 @@ export function createDecorator(ctx: DecorationContext): Decorator {
       if (allLiveOnly) label = `live only · ${label}`;
       if (basisWord(basis)) label = `${label} · ${basisWord(basis)}`;
       const lines = [label];
-      lines.push(`${formatCount(t.count)} call(s), ${formatCount(t.errors)} error(s) in ${formatSpan(span)}`);
+      lines.push(`${formatCount(t.count)} ${t.count === 1 ? 'call' : 'calls'}, ${formatCount(t.errors)} ${t.errors === 1 ? 'error' : 'errors'} in ${formatSpan(span)}`);
       if ((t.connects ?? 0) > 0) lines.push(`${formatCount(t.connects!)} connection(s) (not counted as calls)`);
       if (links.length > 1) lines.push(`${seen.length} of ${links.length} links had traffic`);
       if (allLiveOnly) lines.push('seen at runtime; no code lay scanned explains it');
@@ -261,7 +261,7 @@ export function createDecorator(ctx: DecorationContext): Decorator {
       const failing = active.some(isError);
       const title = hiddenIds.length
         ? `${active.length} active inside, busiest: ${formatRate(busiest.invocations, span)}${errors ? ` · up to ${formatCount(errors)} err` : ''} · ${formatAgo(lastSeen, now)}`
-        : `${formatCount(busiest.invocations)} invocation(s) in ${formatSpan(span)}\n${statsLabel({ ...busiest, count: busiest.invocations }, span, now)}`;
+        : `${formatCount(busiest.invocations)} ${busiest.invocations === 1 ? 'run' : 'runs'} in ${formatSpan(span)}\n${statsLabel({ ...busiest, count: busiest.invocations }, span, now)}`;
       return {
         state: failing ? 'error' : node.pack === LIVE_PACK ? 'live-only' : 'observed',
         text: formatRate(busiest.invocations, span),
@@ -271,7 +271,7 @@ export function createDecorator(ctx: DecorationContext): Decorator {
         lastSeen,
       };
     }
-    if (node.pack === LIVE_PACK) return { state: 'live-only', text: 'live', title: 'seen at runtime only: not found by any pack', count: 0, errors: 0 };
+    if (node.pack === LIVE_PACK) return { state: 'live-only', text: 'live', title: 'seen in traffic only: lay did not find this in the code', count: 0, errors: 0 };
     if (hiddenIds.length || hasIncomingTraffic) return undefined;
     const coverage: NodeCoverage | undefined = overlay.coverage.nodes[node.id];
     const watched = node.kind === 'function' ? coverage?.runs : node.kind === 'endpoint' ? coverage?.inbound : undefined;
@@ -351,7 +351,7 @@ const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id 
 
 /**
  * The static model plus what only live traffic knows: overlay.liveNodes and one link per liveOnly entry
- * (pack "live", no evidence, same id as the LiveOnlyLink). Returns the input object when there is nothing
+ * (pack "live", no evidence, seen and not worked out, same id as the LiveOnlyLink). Returns the input object when there is nothing
  * to add; never mutates it. Draw with the result; run checks on the static model.
  */
 export function mergeLiveGraph(model: SystemModel, overlay: LiveOverlay | undefined): SystemModel {
@@ -369,7 +369,7 @@ export function mergeLiveGraph(model: SystemModel, overlay: LiveOverlay | undefi
   for (const l of overlay.liveOnly) {
     if (linkIds.has(l.id) || !ids.has(l.from) || !ids.has(l.to)) continue;
     linkIds.add(l.id);
-    links.push({ id: l.id, kind: l.kind, from: l.from, to: l.to, pack: LIVE_PACK, evidence: [], confidence: 'inferred', attrs: { liveOnly: true } });
+    links.push({ id: l.id, kind: l.kind, from: l.from, to: l.to, pack: LIVE_PACK, evidence: [], confidence: 'declared', attrs: { liveOnly: true } });
   }
   if (!nodes.length && !links.length) return model;
   return { ...model, nodes: [...model.nodes, ...nodes].sort(byId), links: [...model.links, ...links].sort(byId) };

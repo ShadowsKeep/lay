@@ -101,7 +101,7 @@ export class TouchesView implements vscode.TreeDataProvider<Item> {
     if (folderOf(this.file)?.uri.fsPath !== folder) return;
     this.following?.abort.abort();
     this.following = undefined;
-    this.show(`lay stopped: ${reason}`, [{ label: 'Restart lay', command: 'lay.restart' }, { label: 'Show the log', command: 'lay.showLog' }]);
+    this.show(`lay stopped: ${reason}`, [{ label: 'Restart lay', command: 'lay.restart' }, { label: 'Show the Log', command: 'lay.showLog' }]);
   }
 
   dispose(): void {
@@ -223,12 +223,12 @@ async function connect(context: vscode.ExtensionContext, output: vscode.OutputCh
       void vscode.window.showWarningMessage(`lay's Claude plugin needs ${result.what.join(', ')}.`);
       return;
     case 'noClaude':
-      if (await vscode.window.showWarningMessage('Claude Code was not found. Run these two commands where it is installed.', 'Copy commands')) {
+      if (await vscode.window.showWarningMessage('Claude Code was not found. Run these two commands where it is installed.', 'Copy Commands')) {
         await vscode.env.clipboard.writeText(result.commands.join('\n'));
       }
       return;
     case 'failed':
-      if (await vscode.window.showErrorMessage(`${result.command} failed. ${result.output.split('\n').at(-1) ?? ''}`, 'Show log')) output.show();
+      if (await vscode.window.showErrorMessage(`${result.command} failed. ${result.output.split('\n').at(-1) ?? ''}`, 'Show Log')) output.show();
       return;
   }
 }
@@ -275,7 +275,7 @@ export function activate(context: vscode.ExtensionContext): void {
       view.invalidate();
       await act(url, folder);
     } catch (error) {
-      if (await vscode.window.showErrorMessage(`lay: ${(error as Error).message}`, 'Show log')) output.show();
+      if (await vscode.window.showErrorMessage(`lay: ${(error as Error).message}`, 'Show Log')) output.show();
     }
   };
 
@@ -290,19 +290,21 @@ export function activate(context: vscode.ExtensionContext): void {
       withServer(async (url, folder) => {
         const file = view.file && relativeFile(folder.uri.fsPath, view.file);
         const found = file ? await touches(url, file) : undefined;
-        await openMap(url, found?.ancestors.length ? mapHash(found.file, found.ancestors) : '', host);
+        const at = found?.ancestors.length ? mapHash(found.file, found.ancestors) : '';
+        await openMap(url, at, host);
+        if (!at) void vscode.window.showInformationMessage(file ? `${file} is not on the map: lay reads the TypeScript and JavaScript files of a project.` : 'Open a file of this folder first, to see it on the map.');
       }),
     ),
     vscode.commands.registerCommand('lay.connectClaude', async () => {
       try {
         await connect(context, output);
       } catch (error) {
-        if (await vscode.window.showErrorMessage(`lay: ${(error as Error).message}`, 'Show log')) output.show();
+        if (await vscode.window.showErrorMessage(`lay: ${(error as Error).message}`, 'Show Log')) output.show();
       }
     }),
     vscode.commands.registerCommand('lay.restart', async () => {
       const folder = folderOf(view.file);
-      if (!folder) return;
+      if (!folder) return void vscode.window.showInformationMessage('Open a folder first: lay runs for the folder that is open.');
       // the view follows the start; a failure arrives through onStop
       void lay.restart(folder.uri.fsPath).catch(() => {});
       await new Promise((resolve) => setImmediate(resolve));

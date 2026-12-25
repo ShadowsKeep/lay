@@ -22,7 +22,7 @@ export function CodeShown() {
       </div>
       <div role="group" aria-label="Parts">
         <h3>Parts</h3>
-        <CheckRow text="External packages" checked={externals} on={(on) => store.set({ externals: on })} />
+        <CheckRow text="Outside packages" checked={externals} on={(on) => store.set({ externals: on })} />
         <CheckRow text="Tests" checked={!hideTests} on={(on) => store.set({ hideTests: !on })} />
       </div>
       <div role="group" aria-label="Only">

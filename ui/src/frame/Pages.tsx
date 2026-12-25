@@ -12,11 +12,13 @@ import { ErrorBox } from '../components/common';
 import { MapView } from '../map/MapView';
 import { PAGES, type PageRef } from '../pages';
 import { ProblemsPage } from '../panel/ProblemsPage';
-import { activePage, openPage, setSystemSelection, useStore } from '../state';
+import { activePage, everyTabClosed, openPage, setSystemSelection, useStore } from '../state';
 import { PartPages } from '../system/PartPages';
 import { SystemView } from '../system/SystemView';
 import { reload } from '../commands';
+import { Empty } from './Empty';
 import { Icon } from './icons';
+import { ProjectWelcome } from './ProjectWelcome';
 import { oldParts } from './status';
 import { useNow } from './use';
 
@@ -69,12 +71,14 @@ function Other({ page }: { page: PageRef }) {
       return <ConnectPage />;
     case 'settings':
       return <SettingsPage />;
+    case 'welcome':
+      return <ProjectWelcome />;
     default:
       return null;
   }
 }
 
-const SCROLLS = new Set(['summary', 'ai']);
+const SCROLLS = new Set(['summary', 'ai', 'welcome']);
 
 /** Before the first page is known: the map of the parts, or the code map when there are none. */
 function Waiting() {
@@ -117,6 +121,7 @@ function OldParts() {
 
 export function Pages() {
   const page = useStore(activePage);
+  const closed = useStore(everyTabClosed);
   const kind = page?.kind;
   const body = useRef<HTMLDivElement>(null);
   const other = page && !PAGES[page.kind].stays ? page : undefined;
@@ -138,7 +143,11 @@ export function Pages() {
           <div class={`page${SCROLLS.has(other.kind) ? ' scroll' : ''}`}>
             <Other page={other} />
           </div>
-        ) : page ? null : (
+        ) : page ? null : closed ? (
+          <div class="page scroll">
+            <Empty />
+          </div>
+        ) : (
           <Waiting />
         )}
       </div>

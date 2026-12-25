@@ -1,6 +1,6 @@
 /** What the page without a folder knows, and what it asks of the app. Every command is one of desktop/src-tauri/src. */
 import { useEffect, useReducer } from 'preact/hooks';
-import { NO_TABS } from '../tabs';
+import { NO_TABS, pageKey } from '../tabs';
 import { openPage, store } from '../state';
 import { valueOf } from '../settings';
 import { openingOf, type Kit, type Known, type LibraryKit, type Project, type Status } from './model';
@@ -19,11 +19,13 @@ export interface StartData {
   builtin: readonly string[];
   /** What is wrong with kits on this computer. */
   problems: readonly string[];
+  /** What lay said while it read the last folder. */
+  log: readonly string[];
   /** At the bottom right, until they are closed. */
   notices: readonly Notice[];
 }
 
-let data: StartData = { projects: [], library: [], builtin: [], problems: [], notices: [] };
+let data: StartData = { projects: [], library: [], builtin: [], problems: [], log: [], notices: [] };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<StartData>) => {
   data = { ...data, ...patch };
@@ -91,11 +93,15 @@ export async function look(): Promise<void> {
   if (!status) return;
   const before = store.state.opening;
   const opening = openingOf(status);
+  // a new folder begins with an empty log; when it was left, what was said stays to be read
+  if ((opening || status.log.length) && status.log.join('\n') !== data.log.join('\n')) set({ log: status.log });
   if (!opening && !before) return;
   store.set({ opening });
   // a folder takes the place of what was open, and gives it back when it was stopped
-  if (opening && !before) store.set({ main: NO_TABS });
+  if (opening && (!before || (before.phase === 'failed' && opening.phase !== 'failed'))) store.set({ main: NO_TABS });
   if (before && !opening) {
+    const { tabs, active, recent } = store.state.main;
+    if (tabs.length && active < 0) openPage((tabs.find((t) => pageKey(t.page) === recent[0]) ?? tabs[0]).page);
     welcome();
     void readProjects();
   }
@@ -106,10 +112,15 @@ export async function begin(): Promise<void> {
   if (!store.state.opening) welcome();
 }
 
-/** What goes wrong is in the next status. */
-export async function openFolder(project: Project): Promise<void> {
-  await ask('open', { project: { folder: project.folder, config: project.config } });
+const onTheirWay = new Set<string>();
+/** What goes wrong is in the next status. A second click on the same folder adds nothing. */
+export async function openFolder({ folder, config }: Project): Promise<void> {
+  const which = JSON.stringify([folder, config]);
+  if (onTheirWay.has(which)) return;
+  onTheirWay.add(which);
+  await ask('open', { project: { folder, config } });
   await look();
+  onTheirWay.delete(which);
 }
 
 export async function openWithSettings(folder: string): Promise<void> {

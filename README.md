@@ -112,9 +112,9 @@ click has the rest.
 
 Open a folder, or drop one on the window, and see the map without a terminal. Installers for Windows and Linux are on
 [Releases](https://github.com/ShadowsKeep/lay/releases); they are not code-signed, so your system warns you
-the first time. There is no macOS installer yet: [build it yourself](CONTRIBUTING.md). The app needs Node 22.12 or
-newer installed; if it does not find it, set `LAY_NODE` to the full path of `node`. More in
-[the guide](https://github.com/ShadowsKeep/lay/wiki/Desktop-app).
+the first time. The macOS one is built apart and added to a release when it is ready; until then you can
+[build it yourself](CONTRIBUTING.md). The app needs Node 22.12 or newer installed; if it does not find it, set
+`LAY_NODE` to the full path of `node`. More in [the guide](https://github.com/ShadowsKeep/lay/wiki/Desktop-app).
 
 Each release has a `SHA256SUMS` file to check a download against. The licences of what is inside the app
 are in `THIRD-PARTY-NOTICES.txt`, in the `lay` folder of the app's files.

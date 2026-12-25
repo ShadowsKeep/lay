@@ -50,6 +50,9 @@ function setup(options: { eventSource?: boolean } = {}) {
     async sources() {
       return { listener: { url: 'http://127.0.0.1:4777', ingestOnly: false }, tokenRequired: false, sources: [], reporters: [] };
     },
+    async where() {
+      return {};
+    },
     async test() {
       return report([]);
     },
@@ -148,6 +151,32 @@ describe('live controller', () => {
     controller.stop();
   });
 
+  it('polls although the browser fails to get the stream again and again', async () => {
+    const { calls, controller, sources } = setup();
+    controller.start();
+    await advance(0);
+    sources[0]!.open();
+    const n = calls.overlay.length;
+    for (let i = 0; i < 6; i++) {
+      sources[0]!.fail(0);
+      await advance(3000);
+    }
+    expect(calls.overlay.length - n).toBe(Math.floor((6 * 3000) / POLL_FALLBACK_MS));
+    controller.stop();
+  });
+
+  it('shows nothing of the window before when the new one cannot be read', async () => {
+    const { calls, controller } = setup();
+    controller.start();
+    await advance(0);
+    calls.fail = new LiveApiError(500, 'broken');
+    controller.setWindow('24h');
+    expect(controller.get().overlay).toBeDefined();
+    await advance(0);
+    expect(controller.get()).toMatchObject({ overlay: undefined, report: undefined, error: 'broken' });
+    controller.stop();
+  });
+
   it('polls faster without a stream', async () => {
     const { calls, controller } = setup({ eventSource: false });
     controller.start();
@@ -173,7 +202,7 @@ describe('live controller', () => {
     expect(controller.get().overlay).toBe(frozen);
     expect(controller.get().now).toBeGreaterThan(NOW); // "ago" labels still age
     controller.setWindow('24h');
-    expect(controller.get().overlay).toBeUndefined();
+    expect(controller.get().overlay).toBe(frozen); // what is shown stays until the answer is there
     await advance(0);
     expect(calls.overlay.at(-1)).toBe('24h');
     expect(controller.get().overlay?.window.label).toBe('24h');
@@ -190,6 +219,7 @@ describe('live controller', () => {
         overlay: (w) => new Promise((resolve) => answers.set(w, resolve)),
         recent: async () => ({ events: [], total: 0 }),
         sources: async () => Promise.reject(new LiveApiError(500, 'x')),
+        where: async () => ({}),
         test: async () => Promise.reject(new LiveApiError(503, 'x')),
       };
       return { controller: createLiveController({ api }) };

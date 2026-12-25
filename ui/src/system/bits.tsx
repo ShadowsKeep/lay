@@ -1,6 +1,7 @@
 /** Small presentational pieces shared by the System view's panels. */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Evidence, SystemModel } from '../../../src/system/types';
+import { useStore } from '../state';
 import { editorClick } from '../editor';
 import { editorHref, systemApi, type SourceLines } from './api';
 import { linkStyleOf, nodeStyleOf, type Severity } from './graph';
@@ -40,6 +41,23 @@ export function LinkKindTag({ styles, kind }: { styles: SystemModel['styles']; k
   );
 }
 
+/** A row that is used like a button and has links or buttons of its own in it: with the mouse, and with Enter or Space. */
+export function likeButton(on: () => void) {
+  return {
+    role: 'button' as const,
+    tabIndex: 0,
+    onClick: (e: Event) => {
+      e.stopPropagation();
+      on();
+    },
+    onKeyDown: (e: KeyboardEvent) => {
+      if ((e.key !== 'Enter' && e.key !== ' ') || e.target !== e.currentTarget) return;
+      e.preventDefault();
+      on();
+    },
+  };
+}
+
 const SEVERITY: Record<Severity, IconName> = { error: 'error', warn: 'warn', info: 'note' };
 
 export function SevGlyph({ severity }: { severity: Severity }) {
@@ -62,15 +80,17 @@ export function EditorLink({ root, file, line, col }: { root: string; file: stri
 
 /** Source excerpt around a site, from GET /api/source (also serves non-TS files such as compose yaml). */
 export function Excerpt({ file, line }: { file: string; line: number }) {
-  const [src, setSrc] = useState<SourceLines | null>(null);
+  const [read, setRead] = useState<{ of: string; src: SourceLines } | null>(null);
+  const src = read?.src;
+  const of = `${file}:${line}`;
   const [error, setError] = useState<string | null>(null);
+  const marked = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
-    setSrc(null);
     setError(null);
     systemApi.source(file, line, 5).then(
       (s) => {
-        if (live) setSrc(s);
+        if (live) setRead({ of, src: s });
       },
       (e: unknown) => {
         if (live) setError(e instanceof Error ? e.message : String(e));
@@ -80,17 +100,21 @@ export function Excerpt({ file, line }: { file: string; line: number }) {
       live = false;
     };
   }, [file, line]);
-  if (error) return <div class="sv-src sv-src-msg">no excerpt: {error}</div>;
-  if (!src) return <div class="sv-src sv-src-msg">loading source…</div>;
+  // the code of the place before stays until this one is read, so that nothing jumps
+  useLayoutEffect(() => {
+    if (src) marked.current?.scrollIntoView({ block: 'nearest' });
+  }, [src]);
+  if (error) return <div class="sv-src sv-src-msg">The code cannot be shown: {error}</div>;
+  if (!src) return <div class="sv-src sv-src-msg">Reading the code…</div>;
   const lines = Array.isArray(src.lines) ? src.lines : [];
   const start = typeof src.startLine === 'number' ? src.startLine : 1;
   const width = String(start + lines.length).length;
   return (
-    <pre class="sv-src">
+    <pre class={`sv-src${read?.of === of ? '' : ' old'}`}>
       {lines.map((text, i) => {
         const n = start + i;
         return (
-          <div key={n} class={`sv-src-l${n === (src.highlight ?? line) ? ' sv-src-hl' : ''}`}>
+          <div key={n} ref={n === (src.highlight ?? line) ? marked : undefined} class={`sv-src-l${n === (src.highlight ?? line) ? ' sv-src-hl' : ''}`}>
             <span class="sv-src-n">{String(n).padStart(width, ' ')}</span>
             <span class="sv-src-t">{text || ' '}</span>
           </div>
@@ -108,12 +132,9 @@ export function EvidenceRow({ root, ev }: { root: string; ev: Evidence }) {
     <div class={`sv-ev${open ? ' sv-ev-open' : ''}`}>
       <div
         class="sv-ev-row"
-        role="button"
         title={`${ev.file}:${ev.line}:${ev.col}\nclick: source excerpt`}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
+        aria-expanded={open}
+        {...likeButton(() => setOpen(!open))}
       >
         <Turn open={open} />
         <span class="sv-loc">
@@ -127,5 +148,19 @@ export function EvidenceRow({ root, ev }: { root: string; ev: Evidence }) {
       </div>
       {open ? <Excerpt file={ev.file} line={ev.line} /> : null}
     </div>
+  );
+}
+
+/** A place in a file, as text: a click opens it in the editor. */
+export function At({ file, line }: { file: string; line: number }) {
+  const root = useStore((s) => s.meta?.root) ?? '';
+  const text = `${file}:${line}`;
+  const href = editorHref(root, file, line);
+  return href ? (
+    <a class="text-link" href={href} title="Open in the editor" onClick={(e) => editorClick(e, { file, line })}>
+      {text}
+    </a>
+  ) : (
+    <>{text}</>
   );
 }

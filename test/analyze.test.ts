@@ -63,7 +63,7 @@ describe('analyze(): model header and diagnostics', () => {
   });
 
   it('emits one info per tsconfig; an unresolved relative import is an issue, not a diagnostic', () => {
-    expect(model.diagnostics).toEqual([{ level: 'info', message: 'tsconfig tsconfig.json: 24 files', file: 'tsconfig.json' }]);
+    expect(model.diagnostics).toEqual([{ level: 'info', message: 'TypeScript settings for 24 files', file: 'tsconfig.json' }]);
     expect(model.issues).toEqual([
       {
         id: 'unresolved-import|src/broken.ts|file:src/broken.ts|./does-not-exist|0',
@@ -185,7 +185,7 @@ describe('analyze(): symbols', () => {
 
     const card = ent('sym:src/components/Card.tsx#Card');
     expect(card.kind).toBe('component');
-    expect(card.signature).toBe('export const Card = ({ title, onOpen }: { title: string; onOpen: () => void }) =>');
+    expect(card.signature).toBe('export const Card = ({ title, onOpen }: { title: string; onOpen: () => void })');
 
     const avatar = ent('sym:src/components/Avatar.tsx#Avatar');
     expect(avatar.kind).toBe('component');

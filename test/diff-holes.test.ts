@@ -304,6 +304,7 @@ describe('legitimate repositories', () => {
     const message = "git rev-parse failed: fatal: detected dubious ownership in repository at 'x'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory x";
     expect(explainGitError(message, {})).toMatch(/environment is ignored.*safe\.directory.*user or system gitconfig/s);
     expect(explainGitError('git rev-parse failed: fatal: not a git repository', {})).toBe('git rev-parse failed: fatal: not a git repository');
+    expect(explainGitError('git rev-parse failed: fatal: not a git repository', {}, '/here')).toMatch(/^\/here is not a git repository, nor in one/);
   });
 
   it.runIf(WINDOWS)('skips names this file system cannot hold, with a warning', async () => {

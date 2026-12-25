@@ -583,22 +583,22 @@ export function createToolHost(projects: Projects, options: ToolOptions): ToolHo
     const view = (args.view as string | undefined) ?? 'summary';
     const limit = (args.limit as number | undefined) ?? 20;
     const dir = path.join(ref.outDir, 'live');
+    const now = new Date().toISOString();
+    let window;
+    try {
+      window = (await import('../live/store.js')).resolveWindow(args.window as string | undefined, now);
+    } catch (err) {
+      throw new ToolError((err as Error).message);
+    }
     if (!existsSync(dir)) {
       return { payload: { ...start, live: false, note: 'no live data: record traffic with lay live <dir> or lay ingest' } };
     }
-    const [{ openLiveStore, resolveWindow }, { loadLiveConfigDetailed }, { matchOverlay }, { liveReportFromStore }] = await Promise.all([
+    const [{ openLiveStore }, { loadLiveConfigDetailed }, { matchOverlay }, { liveReportFromStore }] = await Promise.all([
       import('../live/store.js'),
       import('../live/config.js'),
       import('../live/match.js'),
       import('../live/test.js'),
     ]);
-    const now = new Date().toISOString();
-    let window;
-    try {
-      window = resolveWindow(args.window as string | undefined, now);
-    } catch (err) {
-      throw new ToolError((err as Error).message);
-    }
     const { config } = loadLiveConfigDetailed(ref.root, ref.isCurrent ? projects.launch.config : undefined);
     const store = await openLiveStore({ dir, ...(config.retentionDays ? { retentionDays: config.retentionDays } : {}) });
     try {

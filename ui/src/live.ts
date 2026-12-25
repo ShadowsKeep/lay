@@ -33,9 +33,17 @@ async function askMeta(seq: number): Promise<void> {
 
 export const QUIET_MS = 400;
 
-/** Asks for the parts after the first page is there, so that their map and the search need not wait for them. */
+/** Asks for the parts after the first page is there, so that their map, their problems and the search need not wait for them. Those that are still being read are asked for when they are ready. */
 export function askPartsSoon(): void {
-  void newest.then(() => setTimeout(() => store.state.meta?.parts?.parts && systemData.need(), QUIET_MS));
+  const ready = (): boolean => {
+    if (!store.state.meta?.parts?.parts) return false;
+    setTimeout(systemData.need, QUIET_MS);
+    return true;
+  };
+  void newest.then(() => {
+    if (ready()) return;
+    const off = store.subscribe(() => ready() && off());
+  });
 }
 
 const codeOf = (m: MetaResponse): string => JSON.stringify([m.revision, m.generatedAt, m.refreshing]);

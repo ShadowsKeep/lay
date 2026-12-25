@@ -52,6 +52,8 @@ It works like VS Code.
 - **Side bar** (`Ctrl+B`): the parts as a tree, and check boxes for what the map shows.
 - **Panel** (`Ctrl+J`): the details of what you picked, the problems by file, and live calls.
 - **Search** (`Ctrl+P`): parts, files and code. Type `>` for commands.
+- **Keyboard**: arrows go through every list, and typing the first letters of a name goes to it. `Shift+F10` opens the
+  menu of a right click. On a map, `+` and `-` zoom and `F` fits it to the window. `Ctrl+K Ctrl+S` lists all keys.
 - **Settings** (`Ctrl+,`): colours, tabs, what the maps start with. They are saved at once. lay is dark or light as your
   computer is, until you choose one.
 

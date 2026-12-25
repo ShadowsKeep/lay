@@ -4,7 +4,8 @@
  * baseline-only edges between visible nodes (removed: before > 0 -> after 0).
  */
 import type { AggregateGraph, ModelDiff } from '../../../src/model/api';
-import type { EdgeDiffInfo, ExtraEdge } from './layout';
+import { pathScopeOfId } from '../util';
+import { touchedBy, type EdgeDiffInfo, type ExtraEdge } from './layout';
 
 export interface DiffOverlay {
   /** keyed by AggregateEdge.id */
@@ -41,5 +42,8 @@ export function computeDiffOverlay(graph: AggregateGraph | undefined, diff: Mode
   const nodeStatus = new Map<string, 'added' | 'changed'>();
   for (const a of diff.entities?.added ?? []) if (a && visible.has(a.id)) nodeStatus.set(a.id, 'added');
   for (const c of diff.entities?.changed ?? []) if (c?.entity && visible.has(c.entity.id)) nodeStatus.set(c.entity.id, 'changed');
+  // a closed box says that something in it is different
+  const files = [...(diff.entities?.added ?? []), ...(diff.entities?.removed ?? []), ...(diff.entities?.changed ?? []).map((c) => c?.entity)].flatMap((e) => (e ? (pathScopeOfId(e.id)?.file ?? []) : []));
+  for (const id of touchedBy(graph.nodes ?? [], files)) if (!nodeStatus.has(id)) nodeStatus.set(id, 'changed');
   return { edgeStatus, extraEdges, nodeStatus };
 }

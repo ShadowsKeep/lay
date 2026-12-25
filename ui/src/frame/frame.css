@@ -183,6 +183,11 @@ body.resizing.flat {
   flex: 0 1 auto;
   min-width: 0;
 }
+.status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* ------------------------------------------------------------ menus */
 
@@ -210,12 +215,17 @@ body.resizing.flat {
 .menu-button.on {
   background: var(--c-hover);
 }
+/* where it goes is worked out in Menu.tsx (placeMenu) */
 .menu-list {
-  position: absolute;
-  top: 27px;
+  position: fixed;
+  top: 0;
   left: 0;
   z-index: 60;
-  min-width: 220px;
+  min-width: min(220px, calc(100vw - 8px));
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   padding: 4px 0;
   border: 1px solid var(--c-field-edge);
   border-radius: var(--corner-panel);
@@ -230,33 +240,9 @@ body.resizing.flat {
   position: relative;
   padding: 0 4px;
 }
-/* a menu beside its row */
-.menu-row > .menu-list {
-  top: -5px;
-  left: calc(100% - 2px);
-}
-.menu-row > .menu-list.left {
-  right: calc(100% - 2px);
-  left: auto;
-}
-.menu > .menu-list.left {
-  right: 0;
-  left: auto;
-}
-/* from the bottom of the icon bar */
-.menu-up > .menu-list {
-  position: fixed;
-  top: auto;
-  bottom: 30px;
-  left: 48px;
-}
 /* a right click */
 .menu-free {
-  position: fixed;
   z-index: 120;
-}
-.menu-free.left {
-  transform: translateX(-100%);
 }
 .menu-item {
   width: 100%;
@@ -293,6 +279,9 @@ body.resizing.flat {
 }
 .menu-text {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .menu-hint {
   padding-left: 32px;
@@ -337,6 +326,16 @@ body.resizing.flat {
 }
 .icon-item:hover {
   color: var(--c-strong);
+}
+/* so that all of them are in sight */
+@media (max-height: 350px) {
+  .icon-bar {
+    gap: 0;
+    padding: 0;
+  }
+  .icon-item {
+    height: 29px;
+  }
 }
 .icon-item.on {
   background: var(--c-active-icon);
@@ -512,6 +511,10 @@ body.resizing.flat {
 }
 .list-code header .row-text {
   flex: 1 1 auto;
+  white-space: nowrap;
+}
+.list-code .sv-src-l {
+  scroll-margin-top: 28px;
 }
 .list-code-note {
   padding: 0 12px 8px;
@@ -589,6 +592,11 @@ body.resizing.flat {
   gap: 4px;
   user-select: none;
 }
+/* a list with nothing marked in it yet */
+.list:focus-visible:not(:has(.at)) {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
 .list:focus .tree-row.at {
   border-color: var(--c-accent);
 }
@@ -603,6 +611,16 @@ body.resizing.flat {
 }
 .tree-row.tone-warn > .icon {
   color: var(--c-warn) !important;
+}
+/* the text of a problem gets the room: its rule and its line go first */
+.tree-row > .row-text:not(.dim) {
+  flex: 0 1 auto;
+}
+.tree-row > .row-text:not(.dim) ~ .dim {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tree-row .dim {
   font-size: var(--fs-small);
@@ -648,7 +666,8 @@ body.resizing.flat {
   flex-direction: column;
 }
 .side-checks {
-  max-height: 46vh;
+  flex: 0 1 auto;
+  min-height: 0;
   padding: 0 4px 8px;
   overflow: auto;
 }
@@ -789,10 +808,14 @@ input:focus-visible + .tick {
 .frame-body:not(:has(> .icon-bar)) .side-bar.over {
   left: var(--gap);
 }
+/* not over the icon bar: one click there shows another place */
 .side-behind {
   position: absolute;
   z-index: 39;
-  inset: 0;
+  inset: 0 0 0 calc(var(--gap) + 44px);
+}
+.frame-body:not(:has(> .icon-bar)) .side-behind {
+  left: 0;
 }
 .side-title {
   height: 34px;
@@ -803,20 +826,26 @@ input:focus-visible + .tick {
   font-weight: 600;
   line-height: 34px;
 }
-.side-files {
+/* in a low window the parts keep a size that can be used, and all of them scroll */
+.side-panes {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden auto;
+}
+.side-files {
+  display: contents;
 }
 .side-pane {
+  position: relative;
   flex: none;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .side-pane.fill {
-  flex: 1 1 auto;
+  flex: 1 0 150px;
 }
 .side-pane-h {
   height: 26px;
@@ -837,6 +866,15 @@ input:focus-visible + .tick {
 }
 .side-pane-h .icon {
   color: var(--c-dim);
+}
+.side-pane-does {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  display: flex;
+}
+.row-count.off {
+  font-style: italic;
 }
 .side-bar .tree {
   border-radius: 0 0 var(--corner-panel) var(--corner-panel);
@@ -942,11 +980,23 @@ body.resizing .edge:active {
   min-width: 0;
   display: flex;
   align-items: flex-end;
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* as in VS Code: a thin bar over the edge of the page, seen when tabs are out of sight and the mouse is here */
+  overflow-x: scroll;
+  position: relative;
+  z-index: 1;
+  margin-bottom: -3px;
 }
 .tab-strip::-webkit-scrollbar {
-  display: none;
+  height: 3px;
+}
+.tab-strip::-webkit-scrollbar-track {
+  background: transparent;
+}
+.tab-strip::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.tab-strip:hover::-webkit-scrollbar-thumb {
+  background: var(--c-faint, var(--c-dim));
 }
 .page-tab {
   flex: none;
@@ -972,6 +1022,13 @@ body.resizing .edge:active {
   border-bottom-color: var(--c-page);
   background: var(--c-page);
   color: var(--c-strong);
+}
+/* where a dragged tab will come */
+.page-tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--c-accent);
+}
+.page-tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--c-accent);
 }
 .page-tab.preview .page-tab-text {
   font-style: italic;
@@ -1019,6 +1076,10 @@ body.resizing .edge:active {
 .path-bar .icon {
   width: 12px;
   height: 12px;
+}
+/* the name of the page is whole: what is before it gives way */
+.path-bar > .path-here {
+  flex: none;
 }
 .path-part {
   min-width: 0;
@@ -1116,7 +1177,6 @@ body.resizing .edge:active {
 }
 .details > .code-details {
   border-radius: 0 0 var(--corner-panel) var(--corner-panel);
-  overflow: hidden;
 }
 .details-under {
   flex: none;
@@ -1126,11 +1186,59 @@ body.resizing .edge:active {
   background: var(--c-bar);
   border-top: 1px solid var(--c-edge);
 }
+/* the details under the page need room too */
+.middle:has(.details-under.open) {
+  --under: 60px;
+}
 .details-under.open {
-  flex: 0 0 45%;
+  flex: 0 1 45%;
+  min-height: 62px;
 }
 .details-under > .side-pane-h {
   border-top: 0;
+}
+
+/* ------------------------------------------------------------ every tab closed */
+
+.empty {
+  height: 100%;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+}
+.empty-mark {
+  width: 256px;
+  min-height: 0;
+  flex: 0 1 256px;
+  fill: none;
+  stroke: var(--c-dim);
+  stroke-width: 0.5;
+  opacity: 0.35;
+}
+.empty-keys {
+  width: min(320px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+.empty-keys button {
+  height: 28px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--corner);
+  background: transparent;
+  color: var(--c-dim);
+  text-align: left;
+  cursor: pointer;
+}
+.empty-keys button:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
 }
 
 /* ------------------------------------------------------------ pages with a list */
@@ -1144,10 +1252,11 @@ body.resizing .edge:active {
 .page-h {
   min-height: 34px;
   flex: none;
-  padding: 0 8px 0 12px;
+  padding: 4px 8px 4px 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   border-bottom: 1px solid var(--c-rule);
   white-space: nowrap;
 }
@@ -1293,6 +1402,11 @@ body.resizing .edge:active {
 .code-table .c-tags {
   width: 96px;
 }
+@container code-table (width < 560px) {
+  .code-table .num {
+    width: 52px;
+  }
+}
 @container code-table (width < 880px) {
   .code-table .c-kind,
   .code-table .c-exported,
@@ -1343,7 +1457,24 @@ body.resizing .edge:active {
   text-align: right;
 }
 .code-table tbody tr {
+  /* clear of the headings, which stay at the top */
+  scroll-margin-top: 28px;
   cursor: pointer;
+}
+.code-table .file-at {
+  display: flex;
+  gap: 8px;
+}
+.code-table .file-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-table .file-at .dim {
+  flex: 1 1000 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .code-table tbody tr:nth-child(even) {
   background: color-mix(in srgb, var(--c-hover) 45%, transparent);
@@ -1602,9 +1733,10 @@ body.resizing .edge:active {
   padding: 3px 0;
   overflow-x: auto;
 }
-.copy-box .btn {
-  display: inline-flex;
-  align-items: center;
+.btn.copy {
+  /* as wide when it says "Copied" */
+  min-width: 82px;
+  justify-content: center;
   gap: 5px;
 }
 /* ------------------------------------------------------------ settings */
@@ -1689,10 +1821,6 @@ body.resizing .edge:active {
   background: transparent;
   color: var(--c-text);
 }
-.set-search .menu-list {
-  right: 0;
-  left: auto;
-}
 .set-found {
   flex: none;
   padding: 0 8px;
@@ -1755,6 +1883,11 @@ body.resizing .edge:active {
   padding: 0 0 24px;
   outline: none;
   overflow: auto;
+}
+/* room at the left for the gear of a setting */
+.set-body > .set-list {
+  margin-left: -8px;
+  padding-left: 14px;
 }
 .set-list h2 {
   margin: 0;
@@ -1896,6 +2029,10 @@ body.resizing .edge:active {
   .set-toc {
     display: none;
   }
+  .set-body > .set-list {
+    margin-left: 0;
+    padding-left: 0;
+  }
   .set > .menu {
     left: auto;
     right: 4px;
@@ -1926,6 +2063,11 @@ body.resizing .edge:active {
   /* what does not fit goes to a second line, out of sight: a text is shown whole or not at all */
   flex-wrap: wrap;
   overflow: hidden;
+}
+/* without it the first text would stay on the first line and be cut off */
+.status-group::before {
+  content: '';
+  height: 20px;
 }
 .status-group.always {
   flex: none;
@@ -1968,9 +2110,9 @@ button.status-item:hover {
 .messages {
   position: fixed;
   z-index: 50;
-  left: 8px;
+  left: 52px;
   bottom: 28px;
-  width: min(760px, calc(100vw - 16px));
+  width: min(760px, calc(100vw - 60px));
   max-height: 60vh;
   padding: 8px 12px;
   overflow: auto;
@@ -1980,6 +2122,7 @@ button.status-item:hover {
 }
 .host-row ~ .messages {
   bottom: 8px;
+  left: 8px;
 }
 .message {
   display: flex;
@@ -2005,6 +2148,13 @@ button.status-item:hover {
 }
 .frame-narrow .lay-mark {
   margin-right: 0;
+}
+/* the smallest window: the menus, the search and the window's own buttons are left */
+@media (max-width: 499px) {
+  .title-row.bare .title-mid > .icon-button,
+  .title-row.bare .layout-buttons {
+    display: none;
+  }
 }
 .frame-narrow .menu-button {
   padding: 0 5px;

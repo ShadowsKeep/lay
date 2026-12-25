@@ -1,5 +1,6 @@
 /** The help of `lay security`, apart from its code so that `lay help` loads none of it. */
-export const SECURITY_USAGE = `  lay security [dir] [--format text|md|json] [--online on|off] [--fail-on malware|exploited|critical|high]
+export const SECURITY_USAGE = `  lay security [dir] [--format text|md|json] [--json] [--online on|off]
+               [--fail-on malware|exploited|critical|high]
                [--accept-unchecked <package or file>]... [--out <dir>] [--config <file>] [--exclude <x>]...
       installed npm and PHP packages with known vulnerabilities, read from the lockfiles
       asks OSV, Packagist and CISA online, and only after a yes; it says first what is sent to whom

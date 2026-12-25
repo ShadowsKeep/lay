@@ -126,6 +126,8 @@ function rowOf(m: Match): ReportRow {
 }
 
 export interface ReportInput {
+  /** Asking online is switched off for this project. */
+  off?: boolean;
   /** The last check. 'damaged': there was one. */
   check: SavedCheck | 'damaged' | undefined;
   /** What is installed now, when that is known. Default: what the check saw. */
@@ -135,7 +137,7 @@ export interface ReportInput {
 
 const NOTHING: Installed = { lockfiles: [], packages: [], notChecked: [] };
 
-export function buildReport({ check: given, installed: seen, now }: ReportInput): Report {
+export function buildReport({ check: given, installed: seen, now, off }: ReportInput): Report {
   const check = given === 'damaged' ? undefined : given;
   const installed = seen ?? check?.installed ?? NOTHING;
   const answers: Answers = check?.answers ?? {};
@@ -165,16 +167,18 @@ export function buildReport({ check: given, installed: seen, now }: ReportInput)
     return [`${SERVICE_LABEL[id]} could not be asked: ${clean(failure.why, 300)}. ${at === undefined ? 'None of its answers are here yet.' : `Its answer of ${dayAndTime(at)} is used.`}`];
   });
   const first: string[] = [];
+  // while asking is off, the plain command asks nothing: name the one that does
+  const again = `Run "lay security${off ? ' --online on' : ''}" to ask`;
   if (!ran) {
-    if (given === 'damaged') first.push('The last check cannot be read, so what it said is lost. Run "lay security" to ask again.');
-    else if (hasLockfile || !seen) first.push('No answer yet. Run "lay security" to ask.');
+    if (given === 'damaged') first.push(`The last check cannot be read, so what it said is lost. ${again} again.`);
+    else if (hasLockfile || !seen) first.push(`No answer yet. ${again}.`);
     else first.push('No lockfile lay can read was found here, so nothing was checked.');
     first.push(...failures);
   } else {
     if (questions.length > 0) first.push(`Asked about ${count(asked, 'package')} on ${dayAndTime(dates[0])}.`);
     else if (total === 0) first.push('No package is in the lockfiles, so there was nothing to ask.');
     else first.push(`No package was asked about: ${total === 1 ? 'the only one is' : `all ${total} are`} private, or cannot be looked up.`);
-    if (dates.length > 0 && isOld(dates[0])) first.push(`This check is ${count(Math.floor((now.getTime() - Date.parse(dates[0])) / DAY_MS), 'day')} old. Run "lay security" to ask again.`);
+    if (dates.length > 0 && isOld(dates[0])) first.push(`This check is ${count(Math.floor((now.getTime() - Date.parse(dates[0])) / DAY_MS), 'day')} old. ${again} again.`);
     first.push(...failures);
     if (matches.rows.length > 0) first.push('Where your code uses these packages is not worked out yet.');
     else if (questions.length > 0) first.push(complete ? `None known for these packages on ${dayAndTime(dates[0])}.` : 'Nothing was found in the answers that are here.');

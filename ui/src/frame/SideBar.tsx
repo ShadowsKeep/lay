@@ -1,7 +1,7 @@
 /** The side bar of a place: its pages, and then the parts, the files, the packs or the filters. */
 import { CodeShown } from '../map/CodeShown';
 import { useRef } from 'preact/hooks';
-import { Tree } from '../components/Tree';
+import { Tree, foldFiles } from '../components/Tree';
 import { ChangesSide } from '../changes/ChangesSide';
 import { ProblemsSide } from '../panel/ProblemsSide';
 import { PAGES, PLACES, type PageKind, type PlaceId } from '../pages';
@@ -13,6 +13,7 @@ import { useScreen } from '../system/screen';
 import { Edge } from './Edge';
 import { Icon, type IconName } from './icons';
 import { Pane } from './Pane';
+import { IconButton } from './TitleRow';
 
 const PAGE_LIST: Partial<Record<PlaceId, ReadonlyArray<readonly [PageKind, IconName]>>> = {
   system: [['system', 'system'], ['function', 'function'], ['timers', 'scheduler'], ['checks', 'ok']],
@@ -47,6 +48,7 @@ export function SideBar({ over }: { over: boolean }) {
   return (
     <aside class={`side-bar${over ? ' over' : ''}`} aria-label={PLACES.find((p) => p.id === place)?.label}>
       <h2 class="side-title">{PLACES.find((p) => p.id === place)?.label}</h2>
+      <div class="side-panes">
       {pages ? (
         <Pane key={place} id={place} title="Pages">
           <ul class="rows">
@@ -67,7 +69,7 @@ export function SideBar({ over }: { over: boolean }) {
       {place === 'changes' ? <ChangesSide /> : null}
       {files.current ? (
         <div class={withFiles ? 'side-files' : 'hidden'}>
-          <Pane id="files" title="Files" fill>
+          <Pane id="files" title="Files" fill does={<IconButton name="collapse" label="Collapse All" on={foldFiles} />}>
             <Tree />
           </Pane>
           {kind === 'map' ? (
@@ -77,6 +79,7 @@ export function SideBar({ over }: { over: boolean }) {
           ) : null}
         </div>
       ) : null}
+      </div>
       {over ? null : <Edge which="side" label="Side bar size" />}
     </aside>
   );

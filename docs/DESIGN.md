@@ -183,7 +183,7 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 
 | Method and path | Response |
 |---|---|
-| GET `/api/meta` | `MetaResponse`; never waits for the parts of the system (`parts` says how far they are, when they were read, and why they could not be read again) |
+| GET `/api/meta` | `MetaResponse`; never waits for the parts of the system (`parts` says how far they are, when they were read, and why they could not be read again; `own` names the Node and the `lay` that run it, for the lines the page offers to copy) |
 | GET `/api/tree?id=` | `TreeNode[]` (no id: the children of the root) |
 | GET `/api/entity?id=` | `EntityDetail` |
 | GET `/api/relation?id=` | `RelationDetail` |
@@ -197,12 +197,12 @@ The API speaks JSON. Ids are always URL-encoded query parameters, never path seg
 | GET `/api/cycles` | `Cycle[]` |
 | GET `/api/issues?severity=&kind=&scope=&q=&limit=&offset=` | `IssuesResponse` (scope is an entity id; its subtree) |
 | GET `/api/source?file=&line=&context=` | `SourceExcerpt` (403 outside the root or for a secrets file) |
-| GET `/api/diff` | `ModelDiff`, or 404 without one |
+| GET `/api/diff` | `ModelDiff`, or 404 without one (`?none=1`: `null`) |
 | GET `/api/system`, GET `/api/system/node?id=` | the system model, or one node; 404 without one. `/api/system?wait=0` gives the last model at once, also the one saved last time |
 | GET `/api/events` | SSE stream: event `model`, data `ModelEvent`, after a new scan of the code; event `parts`, data `PartsEvent`, after a scan of the parts ended; a comment ping every 25 s |
 | POST `/api/open` | `OpenRequest`: asks the editor that started lay to open a file; 404 when none did, 403 for a file outside the root or a page that is not lay's own |
 | `/api/live/*`, `/v1/*` | live traffic (see [LIVE.md](LIVE.md)) |
-| GET `/*` | static files of the workbench; unknown paths outside `/api` get `index.html` |
+| GET `/*` | static files of the workbench. An unknown path gets `index.html`, but a file that is not there (`/assets/*`, or a name with an ending) gets 404 |
 
 With `expanded` and `root`, the `total` of `/api/edge` matches the weight of the edge on the map.
 
@@ -216,8 +216,8 @@ Errors are `{ "error": string }` with status 400, 403, 404, 405, 413 or 500.
 
 ```
 lay scan [dir]     [--out <dir>] [--tsconfig <path>] [--exclude <x>]... [--typecheck auto|on|off] [--json]
-lay check [dir]    [--since <git-ref>] [--severity error|warn|info] [--format text|md|json]
-                   [--fail-on error|warn|none] [--typecheck auto|on|off] [--out <dir>]
+lay check [dir]    [--since <git-ref>] [--severity error|warn|info] [--format text|md|json] [--json]
+                   [--fail-on error|warn|info|none] [--typecheck auto|on|off] [--out <dir>]
 lay serve [dir]    [--port N] [--host H] [--watch] [--open] [--out <dir>] [--diff <git-ref>] [--rescan]
                    [--typecheck auto|on|off]
 lay watch [dir]    the same as serve --watch
@@ -232,7 +232,7 @@ lay live | ingest                  live traffic (see LIVE.md)
 lay security [dir] [--format text|md|json] [--online on|off] [--fail-on malware|exploited|critical|high]
                    [--accept-unchecked <package or file>]... [--out <dir>]
 lay mcp                            MCP server for AI tools (see AI.md)
-lay projects [--json] <dir>...     what the last saved scan of each folder says
+lay projects <dir>... [--json]     what the last saved scan of each folder says
 lay help | lay --version
 ```
 
@@ -242,8 +242,10 @@ lay help | lay --version
   one it chose.
 - Text output is dense and aligned, one fact per line, with `file:line` on evidence lines.
 - An error prints one line.
-- The exit code is 1 for an error, and for `lay check` when an issue at or above `--fail-on` exists. It is 2
-  when lay refuses a folder or a kit, when a test cannot run, or when Node is too old.
+- The exit code is 0 when it is done, 1 when something was found (`lay check` with an issue at or above `--fail-on` or a
+  rule it could not check, `lay test` with a failure or nothing to test), and 2 when lay could not do it: a mistake in the
+  command, a folder it refuses, Node too old. `src/args.ts` reads the options of every command and says what is wrong
+  with one.
 - `lay security` exits 2 when there is no answer. With `--fail-on` it exits 1 for a finding, and 2 for an old answer, a
   service that failed, or anything not checked and not accepted by name.
 
@@ -444,15 +446,17 @@ tabs with the path under them, a panel and a status bar. The colours are the val
 - **Settings** (Ctrl+,): one list (`ui/src/settings.ts`), kept in the browser and saved at once. What was changed is
   marked and can be reset.
 - **Tabs**: one page each. A page opens in the preview tab, with its title in italics, and the next one takes that
-  tab over. A double click, or Enter in the search, keeps it. Tabs are kept while the browser tab is open.
+  tab over. A double click, or Enter in the search, keeps it. Tabs are kept while the browser tab is open. After the last
+  tab comes Welcome (`ui/src/frame/ProjectWelcome.tsx`), with the folder still open; after Welcome the window is empty and
+  shows the main keys. Back opens what was closed.
 - **Addresses**: the page, what is picked and what is open are in the part after `#`, so a view can be shared. The
   addresses of 0.5.1 still open the same pages (`ui/src/hash.ts`).
 - **Less room**: from 1,100 px wide the details of code are beside the page, below that under it, and below 720 px the
   side bar lies over the page.
 - **In the desktop app** on Windows the title row is the window's title bar. The page asks for a window action by going
   to `lay:<action>`, from a fixed list (`ui/src/desktop.ts`, `ACTIONS` in `desktop/src-tauri/src/main.rs`).
-- **Without a folder** the desktop app shows the same frame with a Welcome page (`ui/src/start/`). It is a page of its
-  own, bundled with the app (`vite build --mode start`, into `desktop/out/start`), because only that page may call the
+- **Without a folder** the desktop app shows the same frame with a Welcome page of the same look (`ui/src/start/`). It is
+  a page of its own, bundled with the app (`vite build --mode start`, into `desktop/out/start`), because only that page may call the
   app's commands. lay's page is served by lay, has another origin and may not. Settings, sizes and the last commands
   would be lost between the two, so the app keeps them in `page.json` and gives them to each page in its address
   (`lay:keep`, `?kept=`; read in `ui/public/theme.js`). Only the names in `KEPT` are taken, and never more than fits.
@@ -471,7 +475,7 @@ tabs with the path under them, a panel and a status bar. The colours are the val
   500 rows at a time. In a narrow page it leaves out kind, exported and tags.
 - **Calls**: what the picked symbol calls, or what calls it, with kinds of links and the number of steps. The tree
   folds, and what is already above in its branch is marked as a loop.
-- **About this**: what is in the picked thing, what others use of it, and what it needs.
+- **About** a thing: what is in the picked thing, what others use of it, and what it needs.
 - **Changes**: when there is a base to compare with: newly broken and fixed problems, links between folders, files,
   functions and types, and links in the code, marked A, M and D as in Git. The map can lay the changes over itself
   (added edges green, removed ones red).

@@ -26,6 +26,7 @@ import {
   type ViewNode,
 } from './graph';
 import { textWidth } from '../measure';
+import { many } from '../util';
 import { LEAF_H, NAME_X, SMALL, TALL_H, type Point, type SysLayout, type SysPEdge, type SysPNode } from './layout';
 
 /** Above this many nodes the System tab opens on the overview instead of the full map. */
@@ -48,9 +49,14 @@ export function placeString(p: Place): string | undefined {
   return p.id;
 }
 
-/** A part that is picked where it is drawn, and not opened: a part by itself in the address opens its own place. */
-export const pickString = (id: string): string => `pick|${id}`;
-export const pickedIn = (value: string | undefined): string | undefined => (value?.startsWith('pick|') ? value.slice(5) : undefined);
+/** A part that is picked where it is drawn (`at`), and not opened: a part by itself in the address opens its own place. */
+export const pickString = (id: string, at?: Place): string => `pick|${id}${at ? `\n${placeString(at) ?? ''}` : ''}`;
+export const pickedIn = (value: string | undefined): string | undefined => (value?.startsWith('pick|') ? value.slice(5).split('\n')[0] : undefined);
+/** The place at which it was picked, when the address says so and it is still there. */
+export function pickedAt(f: Facts, value: string | undefined): Place | undefined {
+  const at = pickedIn(value) === undefined ? undefined : value!.split('\n')[1];
+  return at === '' ? OVERVIEW : parsePlace(f, at);
+}
 
 export function samePlace(a: Place, b: Place): boolean {
   return a.level === b.level && placeString(a) === placeString(b);
@@ -386,8 +392,6 @@ export function relations(f: Facts, a: string): Relation[] {
     );
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** The second line of a connected app's box, seen from the focused one. */
 export function relationText(r: Relation): string {
   const parts: string[] = [];
@@ -395,10 +399,10 @@ export function relationText(r: Relation): string {
   if (r.in.length) parts.push('calls this');
   const there = startCount(r.startsOut);
   const here = startCount(r.startsIn);
-  if (there && here) parts.push(`triggers ${there} there, ${here} here`);
-  else if (there) parts.push(`triggers ${there} there`);
-  else if (here) parts.push(`triggers ${here} here`);
-  if (parts.length < 2 && !there && !here && r.shared.length) parts.push(plural(r.shared.length, 'shared record'));
+  if (there && here) parts.push(`starts ${there} there, ${here} here`);
+  else if (there) parts.push(`starts ${many(there, 'function')} there`);
+  else if (here) parts.push(`starts ${many(here, 'function')} here`);
+  if (parts.length < 2 && !there && !here && r.shared.length) parts.push(many(r.shared.length, 'shared record'));
   return parts.join(' · ');
 }
 
@@ -421,6 +425,8 @@ export interface Box {
   go?: Place;
   /** Click: show (or hide) the rest of a capped list. */
   more?: string;
+  /** The parts of that rest, while they are not shown. */
+  rest?: string[];
   /** Click: list these nodes in the side panel. */
   list?: string[];
 }
@@ -517,13 +523,14 @@ function moreBox(b: Builder, open: ReadonlySet<string>, key: string, cut: { rest
   return b.box({
     id,
     node: synthetic(id, 'more', 'more'),
-    title: opened ? 'show fewer' : `+ ${cut.rest.length} more ${noun}`,
+    title: opened ? 'Show fewer' : `+ ${cut.rest.length} more ${noun}`,
     sub: opened ? `hide the extra ${noun}` : 'click to show them',
     col,
     group,
     tone: 'more',
     members,
     more: key,
+    rest: cut.rest.map(entryId),
   });
 }
 
@@ -564,10 +571,10 @@ function counts(f: Facts, unit: string): Record<string, number> {
 export function contentText(f: Facts, unit: string): string {
   const c = counts(f, unit);
   const parts = [
-    c.function ? plural(c.function, 'function') : '',
-    c.endpoint ? plural(c.endpoint, 'route') : '',
-    c.screen ? plural(c.screen, 'screen') : '',
-    c.component ? plural(c.component, 'component') : '',
+    c.function ? many(c.function, 'function') : '',
+    c.endpoint ? many(c.endpoint, 'route') : '',
+    c.screen ? many(c.screen, 'screen') : '',
+    c.component ? many(c.component, 'component') : '',
   ].filter(Boolean);
   if (parts.length) return parts.join(' · ');
   const n = f.index.byId.get(unit)!;
@@ -583,7 +590,7 @@ function appSub(f: Facts, unit: string): string {
     if (a.reads.length) reads++;
     if (a.writes.length) writes++;
   }
-  if (reads || writes) return `reads ${reads} · writes ${writes} record types`;
+  if (reads || writes) return `reads ${reads} · writes ${many(writes, 'record type')}`;
   return contentText(f, unit);
 }
 
@@ -592,8 +599,8 @@ function externalSub(f: Facts, ext: string): string {
   for (const [a, row] of f.direct) if (a !== ext && row.has(ext)) callers++;
   const sends = f.direct.get(ext)?.size ?? 0;
   const parts: string[] = [];
-  if (callers) parts.push(`called by ${plural(callers, 'app')}`);
-  if (sends) parts.push(`sends to ${plural(sends, 'app')}`);
+  if (callers) parts.push(`called by ${many(callers, 'app')}`);
+  if (sends) parts.push(`sends to ${many(sends, 'app')}`);
   return parts.join(' · ') || 'no direct link';
 }
 
@@ -612,7 +619,7 @@ function overviewScene(f: Facts, open: ReadonlySet<string>): Scene {
   for (const p of f.platforms) {
     const n = recordsUnder(f, p).length;
     b.captions.platform = 'platform';
-    boxOf.set(p, b.box(unitBox(f, p, 0, 'platform', n ? plural(n, 'record type') : contentText(f, p), { tone: 'focus' })));
+    boxOf.set(p, b.box(unitBox(f, p, 0, 'platform', n ? many(n, 'record type') : contentText(f, p), { tone: 'focus' })));
   }
 
   const addUnits = (list: string[], cap: number, key: string, noun: string, caption: string, sub: (u: string) => string) => {
@@ -644,13 +651,14 @@ function overviewScene(f: Facts, open: ReadonlySet<string>): Scene {
       b.box({
         id,
         node: synthetic(id, 'external', 'settings'),
-        title: plural(settings.length, 'address', 'addresses'),
+        title: many(settings.length, 'address', 'addresses'),
         sub: 'real host unknown · click to list',
         col: 2,
         group: 'settings',
         tone: 'more',
         members: settings,
         more: 'settings',
+        rest: settings,
       });
     }
   }
@@ -704,7 +712,7 @@ function overviewScene(f: Facts, open: ReadonlySet<string>): Scene {
 
 function platformScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
   const b = new Builder();
-  b.box(unitBox(f, id, 0, 'platform', plural(recordsUnder(f, id).length, 'record type'), { tone: 'focus', go: undefined, members: [id] }));
+  b.box(unitBox(f, id, 0, 'platform', many(recordsUnder(f, id).length, 'record type'), { tone: 'focus', go: undefined, members: [id] }));
   const parts = membersOf(f, id).filter((m) => ['service', 'datastore'].includes(f.index.byId.get(m)!.kind));
   if (parts.length) {
     b.captions.parts = 'runs as';
@@ -724,7 +732,7 @@ function platformScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
       id: r,
       node: f.index.byId.get(r)!,
       title: nameOf(f, r),
-      sub: users(r) ? `used by ${plural(users(r), 'app')}` : 'no app touches it',
+      sub: users(r) ? `used by ${many(users(r), 'app')}` : 'no app touches it',
       col: 1,
       group: 'records',
       members: [r],
@@ -750,7 +758,7 @@ function unitScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
   const cutSenders = capped(senders, 3, open, 'senders');
   for (const e of cutSenders.shown) {
     const links = f.direct.get(e)!.get(id)!;
-    b.box(unitBox(f, e, 0, 'in', `sends to ${plural(new Set(links.map((l) => l.to)).size, 'route')}`));
+    b.box(unitBox(f, e, 0, 'in', `sends to ${many(new Set(links.map((l) => l.to)).size, 'route')}`));
     b.line(e, id, dominantKind(links), links);
   }
   const moreSenders = moreBox(b, open, 'senders', cutSenders, 'senders', 0, 'in', cutSenders.rest);
@@ -762,20 +770,20 @@ function unitScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
   };
   if (timers.length) {
     const list = [...new Set(timers.map((l) => l.to))].sort(byText);
-    group('timers', 'scheduler', 'Timers', `${plural(list.length, 'function')} on a schedule`, list, timers);
+    group('timers', 'scheduler', 'Timers', `${many(list.length, 'function')} on a schedule`, list, timers);
   }
   if (changes.length) {
     const links = changes.flatMap(([, l]) => l);
     const list = [...new Set(links.map((l) => l.to))].sort(byText);
     const names = changes.map(([r]) => nameOf(f, r)).sort(byText);
-    group('changes', 'object', 'Record changes', `${plural(list.length, 'function')} · ${names.join(', ')}`, list, links);
+    group('changes', 'object', 'Record changes', `${many(list.length, 'function')} · ${names.join(', ')}`, list, links);
   }
 
   // ---- connected apps (left, bottom)
   const all = relations(f, id);
   const strong = all.filter(isStrong);
   const weak = all.filter((r) => !isStrong(r));
-  if (all.length) b.captions.apps = 'connected apps · click to compare';
+  if (all.length) b.captions.apps = 'connected apps · double-click to compare';
   const addApp = (r: Relation) => {
     const go: Place = { level: 'pair', a: id, b: r.other };
     b.box(unitBox(f, r.other, 0, 'apps', relationText(r), { go }));
@@ -793,13 +801,14 @@ function unitScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
     b.box({
       id: boxId,
       node: synthetic(boxId, 'app', 'shared'),
-      title: open.has('shared') ? 'show fewer' : `${plural(weak.length, strong.length ? 'more app' : 'app')}`,
+      title: open.has('shared') ? 'Show fewer' : `${many(weak.length, strong.length ? 'more app' : 'app')}`,
       sub: open.has('shared') ? 'hide apps that only share records' : 'only share records · click to list',
       col: 0,
       group: 'apps',
       tone: 'more',
       members: open.has('shared') ? [] : weak.flatMap((r) => membersOf(f, r.other)),
       more: 'shared',
+      rest: open.has('shared') ? [] : weak.map((r) => r.other),
     });
   }
 
@@ -826,7 +835,7 @@ function unitScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
       id: r,
       node: f.index.byId.get(r)!,
       title: nameOf(f, r),
-      sub: others > 0 ? `${verb} · ${plural(others, 'other app')} too` : verb,
+      sub: others > 0 ? `${verb} · ${many(others, 'other app')} too` : verb,
       col: 2,
       group: 'records',
       members: [r],
@@ -956,18 +965,19 @@ function pairScene(f: Facts, x: string, y: string, open: ReadonlySet<string>): S
     b.box({
       id: boxId,
       node: synthetic(boxId, 'object', 'read only'),
-      title: open.has('readonly') ? 'show fewer' : plural(readOnly.length, 'record'),
+      title: open.has('readonly') ? 'Show fewer' : many(readOnly.length, 'record'),
       sub: open.has('readonly') ? 'hide read-only records' : 'both only read · click to list',
       col: 1,
       group: 'readonly',
       tone: 'more',
       members: open.has('readonly') ? [] : readOnly,
       more: 'readonly',
+      rest: open.has('readonly') ? [] : readOnly,
     });
   }
   if (!isStrong(r) && !r.shared.length && !Object.keys(b.captions).length) {
     const boxId = 'focus:note';
-    b.box({ id: boxId, node: synthetic(boxId, 'config', 'note'), title: 'no connection found', sub: 'no call, trigger or shared record', col: 1, group: 'note', tone: 'note', members: [] });
+    b.box({ id: boxId, node: synthetic(boxId, 'note', 'note'), title: 'no connection found', sub: 'no call, trigger or shared record', col: 1, group: 'note', tone: 'note', members: [] });
   }
   return b.scene();
 }
@@ -993,7 +1003,7 @@ function itemScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
 
   if (node.kind === 'object') {
     b.centred.push(1);
-    b.box({ id, node, title: node.name, sub: `record type · used by ${plural(f.recordUsers.get(id)?.size ?? 0, 'app')}`, col: 1, group: 'focus', tone: 'focus', members: [id] });
+    b.box({ id, node, title: node.name, sub: `record type · used by ${many(f.recordUsers.get(id)?.size ?? 0, 'app')}`, col: 1, group: 'focus', tone: 'focus', members: [id] });
     const users = [...(f.recordUsers.get(id) ?? [])].filter((u) => f.type.get(u) !== 'platform').sort(byName);
     const writers = users.filter((u) => f.access.get(u)!.get(id)!.writes.length);
     const readers = users.filter((u) => !f.access.get(u)!.get(id)!.writes.length);
@@ -1003,7 +1013,7 @@ function itemScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
     unitList(readers, 2, 'readers', 'only read by', () => 'reads', '', (boxId, u) => b.line(id, boxId, 'reads', recordLinks(f.access.get(u)!.get(id)!)));
     const started = [...f.starts].filter(([, records]) => records.has(id)).map(([u]) => u).sort(byName);
     const functions = (u: string) => new Set(f.starts.get(u)!.get(id)!.map((l) => l.to)).size;
-    unitList(started, 2, 'started', 'saving it starts functions in', (u) => plural(functions(u), 'function'), 'starts:', (boxId, u) =>
+    unitList(started, 2, 'started', 'saving it starts functions in', (u) => many(functions(u), 'function'), 'starts:', (boxId, u) =>
       b.line(id, boxId, 'triggers', f.starts.get(u)!.get(id)!, { dashed: true }),
     );
     return b.scene();
@@ -1013,7 +1023,7 @@ function itemScene(f: Facts, id: string, open: ReadonlySet<string>): Scene {
     b.centred.push(1);
     b.box({ id, node, title: node.name, sub: isSetting(f, id) ? 'address held in a setting' : 'outside service', col: 1, group: 'focus', tone: 'focus', members: [id] });
     const callers = [...f.direct].filter(([a, row]) => a !== id && row.has(id)).map(([a]) => a).sort(byName);
-    unitList(callers, 0, 'callers', 'calls it', (u) => plural(f.direct.get(u)!.get(id)!.length, 'call site'), '', (boxId, u) => {
+    unitList(callers, 0, 'callers', 'calls it', (u) => many(f.direct.get(u)!.get(id)!.length, 'call site'), '', (boxId, u) => {
       const links = f.direct.get(u)!.get(id)!;
       b.line(boxId, id, dominantKind(links), links);
     });
@@ -1190,11 +1200,12 @@ const HIT_ORDER = ['app', 'system', 'service', 'external', 'object', 'endpoint',
 export function search(f: Facts, query: string, limit = 8): Hit[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
+  const words = q.split(/\s+/);
   const found: Array<Hit & { score: number; order: number }> = [];
   for (const [id, u] of f.unitOf) {
     const n = f.index.byId.get(id)!;
     const at = (n.name ?? '').toLowerCase();
-    const score = at === q ? 0 : at.startsWith(q) || shortName(f, id).toLowerCase().startsWith(q) ? 1 : at.includes(q) ? 2 : id.toLowerCase().includes(q) ? 3 : -1;
+    const score = at === q ? 0 : at.startsWith(q) || shortName(f, id).toLowerCase().startsWith(q) ? 1 : at.includes(q) ? 2 : id.toLowerCase().includes(q) ? 3 : words.length > 1 && words.every((w) => at.includes(w) || id.toLowerCase().includes(w)) ? 4 : -1;
     if (score < 0) continue;
     const order = HIT_ORDER.indexOf(n.kind);
     found.push({
@@ -1221,6 +1232,21 @@ export function search(f: Facts, query: string, limit = 8): Hit[] {
 export const lineKey = (l: Line) => `${l.kind}|${l.from}|${l.to}${l.intended ? '|map' : ''}`;
 
 /** What Canvas needs beyond a ViewGraph to draw a scene. */
+/** Marks what is found among the boxes. What a "+ 4 more" box stands for is found too, and marks that box. */
+export function findIn(f: Facts, view: ViewGraph, scene: Scene, text: string): ViewGraph {
+  const q = text.trim().toLowerCase();
+  if (!q) return view;
+  const has = (...words: Array<string | undefined>) => words.some((t) => t?.toLowerCase().includes(q));
+  const matches: string[] = [];
+  const nodes = view.nodes.map((n, i) => {
+    const box = scene.boxes[i];
+    const found = box.more ? (box.rest ?? []).filter((id) => has(nameOf(f, id))) : has(n.title, n.sub, n.node.name) ? [n.id] : [];
+    matches.push(...found);
+    return { ...n, match: found.length > 0 };
+  });
+  return { ...view, nodes, matches };
+}
+
 export function sceneView(scene: Scene, flags?: ReadonlyMap<string, readonly NodeFlag[]>): ViewGraph {
   const nodes: ViewNode[] = scene.boxes.map((x) => {
     // only the user's own map failures mark a box here; every other finding stays in the panel
@@ -1362,6 +1388,8 @@ export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
     const from = left(gap) + widths[gap];
     return from + 16 + ((list.indexOf(way) + 0.5) * (COL_GAP - 32)) / list.length;
   };
+  /** The room between two columns, beside a box. */
+  const gapAt = (b: SysPNode, right: boolean): [number, number] => (right ? [b.x + b.w, b.x + b.w + COL_GAP] : [b.x - COL_GAP, b.x]);
   const edges: SysPEdge[] = drawn.map(({ e, a, z, ay, zy, same, back, gap, way }) => {
     const start = { x: back ? a.x : a.x + a.w, y: ay };
     const end = { x: same ? z.x + z.w : back ? z.x + z.w : z.x, y: zy };
@@ -1369,8 +1397,10 @@ export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
     const points = turn === undefined ? [start, { x: end.x, y: ay }] : [start, { x: turn, y: ay }, { x: turn, y: zy }, end];
     // A label sits nearer the end with fewer lines, where the lines are still apart.
     const first = (degree.get(e.from) ?? 0) <= (degree.get(e.to) ?? 0);
+    const atStart = first && points.length > 2;
     const [p, q] = first || points.length === 2 ? points : points.slice(2);
-    return { key: e.key, from: e.from, to: e.to, points, ve: e, labelAt: { x: (p.x + q.x) / 2, y: q.y } };
+    const labelRoom = atStart ? gapAt(a, !back) : gapAt(z, same || back);
+    return { key: e.key, from: e.from, to: e.to, points, ve: e, labelAt: { x: (p.x + q.x) / 2, y: q.y }, labelRoom };
   });
   return {
     width: cols.length ? x - COL_GAP + PAD : 0,

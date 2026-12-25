@@ -5,7 +5,7 @@
  */
 import type { EntitySummary, IssueCounts, IssueView } from '../../src/model/api';
 import type { EntityKind, IssueKind, IssueSeverity } from '../../src/model/types';
-import { baseName, compareStrings } from './util';
+import { baseName, compareStrings, many } from './util';
 
 export const ISSUE_KINDS: readonly IssueKind[] = [
   'unresolved-import',
@@ -58,14 +58,14 @@ export function badgeFor(c: Partial<IssueCounts> | null | undefined): { level: '
   return null;
 }
 
-/** "2 errors · 1 warn" (info only when asked), empty when nothing. */
+/** "2 errors, 1 warning" (notes only when asked), empty when nothing. */
 export function countsLabel(c: Partial<IssueCounts> | null | undefined, withInfo = false): string {
   const n = normCounts(c);
   const parts: string[] = [];
-  if (n.error) parts.push(`${n.error} error${n.error === 1 ? '' : 's'}`);
-  if (n.warn) parts.push(`${n.warn} warn`);
-  if (withInfo && n.info) parts.push(`${n.info} info`);
-  return parts.join(' · ');
+  if (n.error) parts.push(many(n.error, 'error'));
+  if (n.warn) parts.push(many(n.warn, 'warning'));
+  if (withInfo && n.info) parts.push(many(n.info, 'note'));
+  return parts.join(', ');
 }
 
 function kindOfId(id: string): EntityKind {

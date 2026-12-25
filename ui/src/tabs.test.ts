@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MetaResponse } from '../../src/model/api';
 import { PAGES, PLACES, homeFor, titleOf, type PageKind, type PageRef } from './pages';
-import { NO_TABS, closeIn, keepIn, lastIn, openIn, pageKey, placeOf, type TabGroup } from './tabs';
+import { NO_TABS, closeIn, keepIn, lastIn, moveIn, onlyIn, openIn, pageKey, placeOf, type TabGroup } from './tabs';
 
 const fn = (id: string): PageRef => ({ kind: 'function', id });
 const open = (...pages: Array<[PageRef, boolean?]>): TabGroup => pages.reduce((g, [p, keep]) => openIn(g, p, !!keep), NO_TABS);
@@ -54,6 +54,14 @@ describe('tabs', () => {
     expect(keepIn(g, 'nothing')).toBe(g);
   });
 
+  it('may show none of its pages, and still closes, moves and opens them', () => {
+    const none = { ...open([{ kind: 'system' }, true], [fn('a'), true], [fn('b'), true]), active: -1 };
+    expect(show(moveIn(none, 'system', 2))).toBe('function a | function b | system');
+    expect(show(closeIn(none, 'function a'))).toBe('system | function b');
+    expect(show(openIn(none, { kind: 'map' }, true))).toBe('[map] | system | function a | function b');
+    expect(show(onlyIn(none, (i) => i > 0, 'function b'))).toBe('function a | [function b]');
+  });
+
   it('only shows a page that is open, and takes its line', () => {
     const g = open([{ kind: 'source', id: 'file:a.ts', line: 3 }, true], [{ kind: 'map' }]);
     const again = openIn(g, { kind: 'source', id: 'file:a.ts', line: 9 }, false);
@@ -80,6 +88,15 @@ describe('tabs', () => {
     expect(show(g)).toBe('system | broken | [function a]');
     expect(show(closeIn(g, 'system'))).toBe('broken | [function a]');
     expect(closeIn(g, 'nothing')).toBe(g);
+  });
+
+  it('puts a tab at another place, and shows the same page as before', () => {
+    const g = open([{ kind: 'system' }, true], [{ kind: 'broken' }, true], [{ kind: 'map' }, true]);
+    expect(show(moveIn(g, 'map', 0))).toBe('[map] | system | broken');
+    expect(show(moveIn(g, 'system', 2))).toBe('broken | [map] | system');
+    expect(show(moveIn(g, 'system', 99))).toBe('broken | [map] | system');
+    expect(moveIn(g, 'system', 0)).toBe(g);
+    expect(moveIn(g, 'nothing', 0)).toBe(g);
   });
 
   it('is empty after the last one is closed', () => {

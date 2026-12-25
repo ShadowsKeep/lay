@@ -6,7 +6,7 @@ import { Icon } from './icons';
 /** The panes that were folded, for as long as the page is open. */
 const folded = new Set<string>(['shown']);
 
-export function Pane({ id, title, fill, count, children }: { id: string; title: string; fill?: boolean; count?: number; children: ComponentChildren }) {
+export function Pane({ id, title, fill, count, does, children }: { id: string; title: string; fill?: boolean; count?: number; /** Buttons in the heading, while it is open. */ does?: ComponentChildren; children: ComponentChildren }) {
   const [open, setOpen] = useState(!folded.has(id));
   const toggle = () => {
     if (open) folded.add(id);
@@ -15,6 +15,7 @@ export function Pane({ id, title, fill, count, children }: { id: string; title: 
   };
   return (
     <section class={`side-pane${fill && open ? ' fill' : ''}`}>
+      {does && open ? <div class="side-pane-does">{does}</div> : null}
       <button class="side-pane-h" aria-expanded={open} onClick={toggle}>
         <Icon name={open ? 'down' : 'right'} />
         {title}

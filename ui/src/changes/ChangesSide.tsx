@@ -5,7 +5,7 @@ import { fmtNum } from '../util';
 import { changesList, useChanges } from './data';
 import { countText, type SectionId } from './view';
 
-export const SECTION_ICON: Record<SectionId, IconName> = { broken: 'error', fixed: 'ok', folders: 'folder', files: 'file', code: 'function', links: 'endpoint' };
+export const SECTION_ICON: Record<SectionId, IconName> = { broken: 'error', notes: 'note', fixed: 'ok', folders: 'folder', files: 'file', code: 'function', links: 'endpoint' };
 
 export function ChangesSide() {
   const { diff, sections, loading } = useChanges();

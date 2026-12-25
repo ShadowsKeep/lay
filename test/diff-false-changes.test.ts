@@ -124,9 +124,9 @@ describe('a sparse checkout', () => {
 
   it('shows no change where the tree is unchanged', { timeout: 120_000 }, async () => {
     const repo = sparseRepository('sparse');
-    expect(await unchanged(repo, 'HEAD')).toContain('1 file(s) outside the sparse checkout');
+    expect(await unchanged(repo, 'HEAD')).toContain('1 file outside the sparse checkout');
     // a file deleted since the ref in a folder that is not checked out at all is not compared either
-    expect(await unchanged(repo, 'HEAD~1')).toContain('2 file(s) outside the sparse checkout');
+    expect(await unchanged(repo, 'HEAD~1')).toContain('2 files outside the sparse checkout');
   });
 
   it('with a sparse index, and with index version 4', { timeout: 180_000 }, async () => {

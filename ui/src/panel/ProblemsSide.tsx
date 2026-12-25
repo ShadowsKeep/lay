@@ -35,8 +35,8 @@ export function ProblemsSide() {
         {byKind.length ? (
           <div role="group" aria-label="Kinds">
             <h3>Kinds</h3>
-            {byKind.map(([kind, count]) => (
-              <CheckRow key={kind} text={kindName(kind)} hint={kind} count={count} checked={!b.kindsOff.includes(kind)} on={(on) => setBroken({ kindsOff: flip(b.kindsOff, kind, !on) })} />
+            {byKind.map(([kind, count, off]) => (
+              <CheckRow key={kind} text={kindName(kind)} hint={off && !count ? `${kind}\n${off} of it ${off === 1 ? 'is' : 'are'} switched off above, by how bad ${off === 1 ? 'it is' : 'they are'}` : kind} count={count || off} off={!count && !!off} checked={!b.kindsOff.includes(kind)} on={(on) => setBroken({ kindsOff: flip(b.kindsOff, kind, !on) })} />
             ))}
           </div>
         ) : null}

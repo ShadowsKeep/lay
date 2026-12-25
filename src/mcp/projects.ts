@@ -92,6 +92,8 @@ function stamp(files: string[]): string {
     .join('|');
 }
 
+const isDirectory = (dir: string): boolean => statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+
 export class Projects {
   private readonly codeCache = new Map<string, { stamp: string; value: Code }>();
   private readonly systemCache = new Map<string, { stamp: string; value: SystemModel }>();
@@ -132,7 +134,18 @@ export class Projects {
     return { key, outDir, root: path.resolve(header.root), isCurrent: isSameFolder(outDir, current.outDir) };
   }
 
+  /** What is wrong with the folder and the settings file this server was started for. */
+  problems(): string[] {
+    const root = this.currentRoot();
+    const { config } = this.launch;
+    return [
+      ...(isDirectory(root) ? [] : [`${root} is not a directory: name the project's folder with --root`]),
+      ...(config !== undefined && !statSync(config, { throwIfNoEntry: false })?.isFile() ? [`--config: there is no file ${config}`] : []),
+    ];
+  }
+
   private noScan(ref: ProjectRef, what: string): ToolError {
+    if (ref.isCurrent && !isDirectory(ref.root)) return new ToolError(`${ref.root} is not a directory: start lay mcp with --root and the project's folder`);
     return new ToolError(`no saved ${what} for ${ref.root}; call the scan tool (or run lay scan there)`);
   }
 

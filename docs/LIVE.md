@@ -74,6 +74,10 @@ Issues added by the live layer:
 | `live/error-rate` | warn | more than 5% errors over at least 20 calls (configurable) |
 | `live/silent-link` | info | a link that never fired while it was fully observable |
 
+On the page, **Live Calls** in the panel lists the last calls. A click on one picks its part or its link on the map, and
+says why when it has no place there. A service is known by its own name, or by the name in the `package.json` of the app
+it is built from.
+
 Traffic lay cannot attribute is listed as **unmatched**, with the reason and the candidates. It is not dropped
 and not guessed.
 

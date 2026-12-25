@@ -234,22 +234,44 @@ export function diffModels(base: Model, head: Model, opts: DiffOptions = {}): Mo
   };
 }
 
+/** Of each file in an import cycle: the files of that cycle. */
+function cyclesByFile(ix: ModelIndex): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const c of ix.cycles()) {
+    const files = new Set(c.files.map((f) => f.id));
+    for (const f of files) out.set(f, files);
+  }
+  return out;
+}
+
 /**
  * Issues (analyzer + structure + rules) matched by Issue.id: added = in head only (newly broken),
  * removed = in base only (fixed). Both lists sorted by severity, then file, line, col, id.
+ * A cycle that is part of an older one is not new, and one whose files are still in a circle is not fixed.
  */
 export function diffIssues(base: Model, head: Model, opts: DiffOptions = {}): ModelDiff['issues'] {
   const bIx = opts.baseIndex ?? new ModelIndex(base, { rules: opts.baseRules ?? opts.rules });
   const hIx = opts.headIndex ?? new ModelIndex(head, { rules: opts.rules });
   const bIds = new Set(bIx.allIssues().map((i) => i.id));
   const hIds = new Set(hIx.allIssues().map((i) => i.id));
-  const pick = (ix: ModelIndex, other: Set<string>): IssueView[] =>
+  const bCycles = cyclesByFile(bIx);
+  const hCycles = cyclesByFile(hIx);
+  const partOfOlder = (i: Issue): boolean => {
+    const files = [...(hCycles.get(i.scope ?? '') ?? [])];
+    const older = bCycles.get(files[0] ?? '');
+    return !!older && files.every((f) => older.has(f));
+  };
+  const stillThere = (i: Issue): boolean => {
+    const files = [...(bCycles.get(i.scope ?? '') ?? [])];
+    return files.some((f) => files.some((g) => g !== f && hCycles.get(f)?.has(g)));
+  };
+  const pick = (ix: ModelIndex, other: Set<string>, same: (i: Issue) => boolean): IssueView[] =>
     ix
       .allIssues()
-      .filter((i: Issue) => !other.has(i.id))
+      .filter((i: Issue) => !other.has(i.id) && !(i.kind === 'import-cycle' && same(i)))
       .sort(compareIssuesBySeverity)
       .map((i) => issueView(ix, i));
-  return { added: pick(hIx, bIds), removed: pick(bIx, hIds) };
+  return { added: pick(hIx, bIds, partOfOlder), removed: pick(bIx, hIds, stillThere) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -296,7 +318,8 @@ export async function withGitWorktree<T>(
   try {
     sha = await git.line('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
   } catch {
-    throw new GitError(`unknown git ref: ${ref}`);
+    const any = await git.line('rev-parse', '--all').catch(() => 'unknown');
+    throw new GitError(any ? `unknown git ref: ${ref}` : `${top} has no commit yet, so there is no older state to compare with`);
   }
   if (!sha) throw new GitError(`unknown git ref: ${ref}`);
 

@@ -59,7 +59,8 @@ export function normalizeKinds(kinds: readonly string[]): RelationKind[] {
   return RELATION_KINDS.filter((k) => set.has(k));
 }
 
-export function encodeHash(s: HashState): string {
+/** `start`: what the settings start the Code map with. Something that is off then is written too. */
+export function encodeHash(s: HashState, start: Partial<Pick<HashState, 'externals' | 'hideTests'>> = {}): string {
   const parts: string[] = [`tab=${s.page.kind}`];
   const about = PAGES[s.page.kind].subject;
   if (s.selection?.type === 'entity') parts.push(`sel=${encodePart(s.selection.id)}`);
@@ -70,8 +71,8 @@ export function encodeHash(s: HashState): string {
     parts.push(`x=${sorted.map(encodePart).join(',')}`);
   }
   if (!sameKinds(s.kinds, DEFAULT_MAP_KINDS)) parts.push(`k=${normalizeKinds(s.kinds).join(',') || '-'}`);
-  if (s.externals) parts.push('ext=1');
-  if (s.hideTests) parts.push('nt=1');
+  if (s.externals || start.externals) parts.push(`ext=${s.externals ? 1 : 0}`);
+  if (s.hideTests || start.hideTests) parts.push(`nt=${s.hideTests ? 1 : 0}`);
   if (s.issuesOnly) parts.push('iss=1');
   // a page about a part is that part, and its list is about none
   const system = about === 'part' ? s.page.id : s.system;

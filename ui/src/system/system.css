@@ -361,6 +361,13 @@
 .system-view .sv-ls-inferred {
   border-top-style: dashed;
 }
+.system-view .sv-ls-saving {
+  border-top-style: dashed;
+  border-top-color: var(--rk-calls);
+}
+.system-view .sv-ls-live {
+  border-top-width: 4px;
+}
 
 /* ------------------------------------------------------------ states */
 
@@ -683,6 +690,9 @@
   font-size: var(--fs-s, 11.5px);
   line-height: 16px;
 }
+.system-view .sv-src.old {
+  opacity: 0.6;
+}
 .system-view .sv-src-msg {
   padding: 2px 6px;
   color: var(--fg-2);
@@ -819,14 +829,15 @@
   flex: 0 0 auto;
   margin: 0;
   padding: 0 4px;
-  border: 1px solid var(--line);
+  border: 0;
+  border-radius: 3px;
   background: none;
   color: var(--fg-2);
   font-size: var(--fs-xs, 10.5px);
   cursor: pointer;
 }
-.system-view .sv-row > .sv-ref + .sv-site-n {
-  margin-left: auto;
+.system-view .sv-site-n:hover {
+  background: var(--c-hover);
 }
 .system-view .sv-flow {
   padding-bottom: 4px;
@@ -845,18 +856,23 @@
   color: var(--fg-2);
   font-size: var(--fs-s, 11.5px);
 }
+.system-view .sv-compare > span {
+  flex: none;
+  white-space: nowrap;
+}
 .system-view .sv-compare select {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 320px;
 }
 
 .system-view .sn-go {
   cursor: pointer;
 }
 .system-view .sn-tone-focus .sn-box {
-  stroke: var(--focus);
-  stroke-width: 1.8;
   fill: var(--sel-bg);
+}
+.system-view .sn-tone-focus:not(.sn-sel) .sn-box {
+  stroke: var(--fg-2);
 }
 .system-view .sn-tone-more .sn-box,
 .system-view .sn-tone-note .sn-box {
@@ -875,6 +891,12 @@
 }
 .system-view .se-dash .se-line {
   stroke-dasharray: 6 4;
+}
+.system-view .se-dash:not(:hover, .se-sel, .se-nb) .se-line {
+  stroke: var(--rk-calls);
+}
+.system-view .se-dash:not(:hover, .se-sel, .se-nb) .se-head {
+  fill: var(--rk-calls);
 }
 .system-view .se-plain .se-line {
   opacity: 0.55;
@@ -930,6 +952,11 @@
 .system-view .sv-table .sv-ref {
   color: var(--link);
 }
+/* when, and what: a long name in another column wraps instead */
+.system-view .sv-timers td .sv-dim,
+.system-view .sv-timers td:nth-child(-n + 2) {
+  white-space: nowrap;
+}
 
 /* ------------------------------------------------------------ function pages (ripple) */
 
@@ -940,7 +967,7 @@
   font-size: var(--fs-s, 11.5px);
 }
 .system-view .rp-back::before {
-  content: '< ';
+  content: '← ';
 }
 .system-view .rp-search {
   display: block;
@@ -958,8 +985,10 @@
   outline: 1px solid var(--link);
   outline-offset: 0;
 }
-.system-view .rp-results {
+.system-view .rp-group {
   max-width: 760px;
+}
+.system-view .rp-results {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -979,6 +1008,7 @@
   cursor: pointer;
 }
 .system-view .rp-pick:hover,
+.system-view .rp-pick.on,
 .system-view .rp-pick:focus-visible {
   background: var(--bg-1);
 }
@@ -1155,27 +1185,30 @@
   --sev-info: var(--c-text);
 }
 
-/* the details in the panel: beside each other, as wide as it is */
+/* the details in the panel: what it is over the whole width, then the groups beside each other, read from left to right */
 .panel .sv-detail {
-  columns: 360px auto;
-  column-gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 0 12px;
+  align-items: start;
+}
+.panel .sv-detail > :not(.sv-sec) {
+  grid-column: 1 / -1;
+}
+.panel .sv-detail > .sv-sec {
+  min-width: 0;
 }
 .panel .sv-detail .sv-detail {
-  columns: auto;
-}
-.panel .sv-dh,
-.panel .sv-lr,
-.panel .sv-ev,
-.panel .sv-row,
-.panel .sv-kv,
-.panel .sv-sec-h {
-  break-inside: avoid;
-}
-.panel .sv-sec-h {
-  break-after: avoid;
+  display: block;
 }
 
-/* the key keeps clear of the zoom buttons */
+/* the key keeps clear of the zoom buttons: what does not fit goes to a second line, out of sight */
 .system-view .sv-canvas > .sv-legend {
   right: 150px;
+  height: 18px;
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+.system-view .sv-canvas > .sv-legend > * {
+  height: 18px;
 }

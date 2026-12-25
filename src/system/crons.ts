@@ -15,7 +15,7 @@ const int = (s: string, min: number, max: number): number | undefined => {
 };
 const pad = (n: number): string => String(n).padStart(2, '0');
 
-/** "Monday to Friday", "Sunday", "Monday, Wednesday"; undefined for anything else (steps, names). */
+/** "Monday to Friday", "Sunday", "Monday and Wednesday"; undefined for anything else (steps, names). */
 function days(field: string): string | undefined {
   const parts: string[] = [];
   for (const token of field.split(',')) {
@@ -31,7 +31,7 @@ function days(field: string): string | undefined {
     if (one === undefined) return undefined;
     parts.push(DAYS[one % 7]);
   }
-  return parts.join(', ');
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
 }
 
 /** A five-field cron pattern in plain words; the pattern itself when it is not one of the shapes understood. */
@@ -65,22 +65,29 @@ export function describeCron(expr: string): string {
   if (dom === '*' && dow === '*') return `every day at ${time}`;
   if (dom === '*') {
     const named = days(dow);
-    return named ? `at ${time}, ${named}` : expr;
+    return named ? `every ${named} at ${time}` : expr;
   }
   const day = int(dom, 1, 31);
   return day !== undefined && dow === '*' ? `at ${time} on day ${day} of every month` : expr;
+}
+
+/** A part, to name and to go to. */
+export interface CronPart {
+  id: string;
+  name: string;
 }
 
 export interface CronRow {
   functionId: string;
   name: string;
   app: string | undefined;
+  appId?: string;
   /** The pattern as written in the code. */
   schedule: string;
   words: string;
-  /** Object names, sorted. */
-  reads: string[];
-  writes: string[];
+  /** Objects, sorted by name. */
+  reads: CronPart[];
+  writes: CronPart[];
   /** The line that sets the schedule. */
   site?: Evidence;
 }
@@ -90,14 +97,14 @@ const schedulesOf = (value: unknown): string[] => (typeof value === 'string' ? [
 /** One row per function and schedule, sorted by app, name and schedule. */
 export function cronRows(system: SystemModel): CronRow[] {
   const byId = new Map<string, SystemNode>(system.nodes.map((n) => [n.id, n]));
-  const touched = (kind: 'reads' | 'writes', fn: string): string[] => {
-    const names = new Set<string>();
+  const touched = (kind: 'reads' | 'writes', fn: string): CronPart[] => {
+    const found = new Map<string, CronPart>();
     for (const l of system.links) {
       if (l.kind !== kind || l.from !== fn) continue;
       const target = byId.get(l.to);
-      if (target?.kind === 'object') names.add(target.name);
+      if (target?.kind === 'object') found.set(target.id, { id: target.id, name: target.name });
     }
-    return Array.from(names).sort(compareStrings);
+    return [...found.values()].sort((a, b) => compareStrings(a.name, b.name) || compareStrings(a.id, b.id));
   };
 
   const rows: CronRow[] = [];
@@ -106,14 +113,15 @@ export function cronRows(system: SystemModel): CronRow[] {
     const fn = byId.get(l.to);
     if (!fn) continue;
     const parent = fn.parent === undefined ? undefined : byId.get(fn.parent);
-    const app = parent?.kind === 'app' ? parent.name : undefined;
+    const app = parent?.kind === 'app' ? parent : undefined;
     const reads = touched('reads', fn.id);
     const writes = touched('writes', fn.id);
     for (const schedule of schedulesOf(l.attrs?.schedule)) {
       rows.push({
         functionId: fn.id,
         name: fn.name,
-        app,
+        app: app?.name,
+        ...(app ? { appId: app.id } : {}),
         schedule,
         words: describeCron(schedule),
         reads,
@@ -123,5 +131,6 @@ export function cronRows(system: SystemModel): CronRow[] {
     }
   }
   const key = (r: CronRow): string => `${r.app ?? ''}/${r.name}/${r.schedule}`;
-  return rows.sort((a, b) => compareStrings(key(a), key(b)));
+  // "job-2" before "job-10"
+  return rows.sort((a, b) => key(a).localeCompare(key(b), 'en', { numeric: true }) || compareStrings(key(a), key(b)));
 }

@@ -118,7 +118,7 @@ describe('importLogFile', () => {
   it('imports a Traefik log once, with exact external-only claims, storing nothing private', async () => {
     const store = await open();
     const result = await importLogFile(fixture('traefik.log'), 'traefik', store, { now });
-    expect(result).toEqual({ lines: 6, accepted: 3, skipped: 3, from: '2026-12-12T10:00:00.123Z', to: '2026-12-12T10:07:00.000Z' });
+    expect(result).toEqual({ lines: 6, accepted: 3, skipped: 3, read: 3, from: '2026-12-12T10:00:00.123Z', to: '2026-12-12T10:07:00.000Z' });
     const claims = store.snapshot(WINDOW).claims;
     // "traefik" (no router) names no process, so it vouches for none.
     expect(claims).toEqual([
@@ -126,7 +126,7 @@ describe('importLogFile', () => {
     ]);
     expect(total(store)).toBe(3);
 
-    expect(await importLogFile(fixture('traefik.log'), 'traefik', store, { now })).toEqual({ lines: 0, accepted: 0, skipped: 0 });
+    expect(await importLogFile(fixture('traefik.log'), 'traefik', store, { now })).toEqual({ lines: 0, accepted: 0, skipped: 0, read: 0, known: true });
     expect(total(store)).toBe(3);
     await store.flush();
     expect(storedText(path.join(dir, 'live'))).not.toMatch(/SECRET|jane@|8f14e45f|203\.0\.113\.9|10\.0\.0\.5/);

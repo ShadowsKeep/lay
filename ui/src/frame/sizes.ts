@@ -12,9 +12,10 @@ export interface Sizes {
 export const DEFAULT_SIZES: Sizes = { side: 292, second: 400, panel: 280, sideOpen: true, secondOpen: true, panelOpen: false };
 
 export const ICON_BAR = 44;
-const SIDE_IN_MIDDLE = 240;
 /** The least that can still be read. */
 const LEAST = { side: 170, second: 240, panel: 90 };
+/** The title row, the status bar, and of the page its tabs, its path, its buttons and some of what it shows. */
+const OVER_THE_PANEL = 200;
 
 export type Width = 'wide' | 'middle' | 'narrow';
 
@@ -24,12 +25,15 @@ export function widthOf(px: number): Width {
 
 /** What a drag to `px` gives in a window of that width (for the panel: height, of which it may have most). */
 export function clampSize(which: keyof typeof LEAST, px: number, window: number): number {
-  return Math.max(LEAST[which], Math.round(Math.min(px, which === 'panel' ? window * 0.7 : window / 3)));
+  return Math.max(LEAST[which], Math.round(Math.min(px, which === 'panel' ? Math.min(window * 0.7, window - OVER_THE_PANEL) : window / 3)));
 }
+
+/** The same in the page, where it follows the window. */
+export const panelHeight = (s: Sizes): string => `max(${LEAST.panel}px, min(${s.panel}px, 70vh, 100vh - ${OVER_THE_PANEL}px - var(--under, 0px)))`;
 
 /** The columns of the window. `overlay`: the side bar lies over the page and has no column. `icons`: false inside VS Code. */
 export function gridOf(w: Width, s: Sizes, second: boolean, icons = true): { columns: string; overlay: boolean } {
-  const side = w === 'narrow' || !s.sideOpen ? '' : w === 'middle' ? `${SIDE_IN_MIDDLE}px ` : `min(${s.side}px, 33vw) `;
+  const side = w === 'narrow' || !s.sideOpen ? '' : `min(${s.side}px, 33vw) `;
   return {
     columns: `${icons ? `${ICON_BAR}px ` : ''}${side}minmax(0, 1fr)${second && w === 'wide' ? ` min(${s.second}px, 33vw)` : ''}`,
     overlay: w === 'narrow',

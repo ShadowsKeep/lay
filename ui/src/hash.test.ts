@@ -48,6 +48,13 @@ describe('hash encode/decode', () => {
     expect(h).toBe('tab=map&sel=sym:src/api/users.ts%23fetchUser');
   });
 
+  it('says that something is off when the settings start with it', () => {
+    const start = { externals: true, hideTests: true };
+    expect(encodeHash(base(), start)).toBe('tab=map&ext=0&nt=0');
+    expect(encodeHash(base(start), start)).toBe('tab=map&ext=1&nt=1');
+    expect(decodeHash('#tab=map&ext=0&nt=0')).toMatchObject({ externals: false, hideTests: false });
+  });
+
   it('encodes filters', () => {
     const h = encodeHash(base({ kinds: ['calls', 'imports'], externals: true, hideTests: true }));
     expect(h).toBe('tab=map&k=imports,calls&ext=1&nt=1');

@@ -5,7 +5,8 @@ import { existsSync, promises as fsp, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs, type ParseArgsConfig } from 'node:util';
+import type { ParseArgsConfig } from 'node:util';
+import { readArgs } from '../args.js';
 import { prepareOutDir, resolveOutDir } from '../store/outdir.js';
 import { isStoreFile } from '../system/kit/where.js';
 import type { SystemModel } from '../system/types.js';
@@ -56,19 +57,21 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 
 function parse(argv: string[], options: ParseArgsConfig['options']): { values: Record<string, unknown>; positionals: string[] } {
   try {
-    return parseArgs({ args: argv, options, allowPositionals: true, strict: true }) as { values: Record<string, unknown>; positionals: string[] };
+    return readArgs({ args: argv, options, allowPositionals: true, strict: true }, 'lay live --help') as { values: Record<string, unknown>; positionals: string[] };
   } catch (err) {
     throw new SetupError(message(err));
   }
 }
+
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 function command(run: LiveCommand): LiveCommand {
   return async (argv, io, deps) => {
     try {
       return await run(argv, io, deps);
     } catch (err) {
+      // the reason alone: under the whole help it would have scrolled away
       io.stderr(`lay: ${message(err)}\n`);
-      if (err instanceof SetupError) io.stderr(LIVE_USAGE);
       return 2;
     }
   };
@@ -143,12 +146,13 @@ async function withSegments(project: Project, io: LiveCliIO, deps: LiveCliDeps):
 
 const tokenFor = (flag: unknown, config: LiveConfig): string | undefined => text(flag) ?? text(process.env[config.tokenEnv ?? 'LAY_TOKEN']);
 
-/** "host:port", "[::1]:port", "host" or "port". */
+/** "host:port", "[::1]:port", "port", or an address without a port. A lone word is a slip, not the name of a computer. */
 export function parseListen(value: string): { host: string; port: number } {
   if (/^\d{1,5}$/.test(value) && Number(value) <= 65535) return { host: '127.0.0.1', port: Number(value) };
   const match = /^(\[[^\]]+\]|[^:[\]]*)(?::(\d{1,5}))?$/.exec(value);
   const port = match?.[2] === undefined ? DEFAULT_LIVE_PORT : Number(match[2]);
-  if (!match || port > 65535) throw new SetupError(`invalid --listen "${value}" (host:port)`);
+  const lone = match?.[2] === undefined && !!match?.[1] && !/^(?:localhost|\[.+\]|.*\..*)$/i.test(match[1]);
+  if (!match || lone || port > 65535) throw new SetupError(`invalid --listen "${value}" (host:port)`);
   return { host: match[1]!.replace(/^\[|\]$/g, '') || '127.0.0.1', port };
 }
 
@@ -237,7 +241,14 @@ function sourceSpecs(config: LiveConfig, flags: unknown, only = false): SourceSp
  * A source that is a module file is code from the project: it runs only with --local-packs. And the project's
  * own lay.config.json may not open the proxy to other machines: only a file named with --config may.
  */
-function runnableSources(specs: SourceSpec[], project: Project, io: LiveCliIO): SourceSpec[] {
+function runnableSources(all: SourceSpec[], flags: unknown, project: Project, io: LiveCliIO): SourceSpec[] {
+  const nowhere = all.filter((s) => !BUILTIN_SOURCES.includes(s.name) && !existsSync(path.resolve(project.baseDir, s.name)));
+  for (const { name } of nowhere) {
+    const why = `there is no source "${name}" (${BUILTIN_SOURCES.join(', ')}, or the path of a module)`;
+    if (Array.isArray(flags) && flags.includes(name)) throw new SetupError(why);
+    io.stderr(`lay: not run: ${why}\n`);
+  }
+  const specs = all.filter((s) => !nowhere.includes(s));
   const skipped = project.localCode ? [] : specs.filter((s) => !BUILTIN_SOURCES.includes(s.name));
   if (skipped.length) io.stderr(`lay: not run, this is code from a file (--local-packs runs it): ${skipped.map((s) => s.name).join(', ')}\n`);
   const opened = project.configPath ? [] : specs.filter((s) => s.name === 'proxy' && listensBeyondLoopback(s.options.listen));
@@ -352,6 +363,8 @@ async function serve(argv: string[], io: LiveCliIO, deps: LiveCliDeps): Promise<
   if (requested && !isLoopbackName(requested.host) && !token) {
     throw new SetupError(`listening on ${requested.host} needs a token (--token or ${project.config.tokenEnv ?? 'LAY_TOKEN'})`);
   }
+  // before anything is started: a source with a wrong name is a mistake in the command
+  const sources = runnableSources(sourceSpecs(project.config, values.source), values.source, project, io);
   const now = deps.now ?? (() => new Date());
   const store = await openStoreToWrite(project, now);
   const session: Session = { project, store, io, deps, now };
@@ -421,7 +434,7 @@ async function serve(argv: string[], io: LiveCliIO, deps: LiveCliDeps): Promise<
     }
     if (localUrl !== DEFAULT_LIVE_URL) io.stdout(`lay live: clients need LAY_URL=${localUrl}\n`);
 
-    for (const spec of runnableSources(sourceSpecs(project.config, values.source), project, io)) running.push(await startSource(session, spec, stopped.signal));
+    for (const spec of sources) running.push(await startSource(session, spec, stopped.signal));
     await stopped.done;
     return 0;
   } finally {
@@ -582,6 +595,7 @@ async function pull(argv: string[], io: LiveCliIO, deps: LiveCliDeps): Promise<n
   if (!(values.source as string[] | undefined)?.length) {
     throw new SetupError(`--source is required (${BUILTIN_SOURCES.join(', ')} or a module path)`);
   }
+  if (positionals.length > 1) throw new SetupError(`unexpected argument "${positionals[1]}"`);
   const project = openProject(io, positionals[0], values);
   const now = deps.now ?? (() => new Date());
   let window: ResolvedWindow;
@@ -591,7 +605,7 @@ async function pull(argv: string[], io: LiveCliIO, deps: LiveCliDeps): Promise<n
     throw new SetupError(message(err));
   }
   const asked = sourceSpecs(project.config, values.source, true);
-  const specs = runnableSources(asked, project, io);
+  const specs = runnableSources(asked, values.source, project, io);
   if (!specs.length) return 2;
   const store = await openStoreToWrite(project, now);
   const session: Session = { project, store, io, deps, now };
@@ -631,7 +645,18 @@ export const runLive: LiveCommand = command(async (argv, io, deps) => {
 
 // --- lay ingest --------------------------------------------------------------------------------
 
+/** Said when a file has nothing new: "0 lines" alone looks like a failure. */
+const BEFORE = ' (this file was imported before, and nothing was added to it since)';
+
+/** Nothing in the file is of the format: that must not end as if all is well. */
+function unread(io: LiveCliIO, file: string, format: string): number {
+  io.stderr(`lay: nothing in ${file} could be read as ${format}: is --format right?\n`);
+  return 2;
+}
+
 interface Tally {
+  /** All of the file was read in an earlier run. */
+  known?: boolean;
   lines: number;
   accepted: number;
   duplicates: number;
@@ -655,6 +680,7 @@ async function importLines(file: string, format: 'ndjson' | 'otlp', store: LiveS
   const key = `file:${format}:${createHash('sha256').update(head).digest('hex').slice(0, 24)}`;
   let offset = Number(store.getState(key) ?? 0);
   if (!(offset >= 0 && offset <= data.length)) offset = 0;
+  if (offset > 0 && offset === data.length) tally.known = true;
   const decoder = format === 'otlp' ? await otlpDecoderFromModule() : undefined;
 
   const ingest = (events: unknown[], extra: object = {}): void => {
@@ -724,7 +750,8 @@ export const runIngest: LiveCommand = command(async (argv, io, deps) => {
   if (positionals.length !== 1 || !format) throw new SetupError('usage: lay ingest <file> --format traefik|nginx|caddy|ndjson|otlp');
   if (!['traefik', 'nginx', 'caddy', 'ndjson', 'otlp'].includes(format)) throw new SetupError(`unknown format "${format}"`);
   const file = path.resolve(io.cwd, positionals[0]!);
-  if (!existsSync(file) || !statSync(file).isFile()) throw new SetupError(`no such file: ${file}`);
+  if (!existsSync(file)) throw new SetupError(`no such file: ${file}`);
+  if (!statSync(file).isFile()) throw new SetupError(`${file} is a folder: name one log file`);
 
   const dir = text(values.project);
   const orElse = 'name the project folder with --project <dir> (without it, lay ingest takes the current folder as the project)';
@@ -744,7 +771,8 @@ export const runIngest: LiveCommand = command(async (argv, io, deps) => {
         clearTimeout(timer);
         if (!stopped.signal.aborted) await importLines(file, format, store, config, now, tally, false);
       }
-      io.stdout(`ingest: ${tally.lines} lines, ${tally.accepted} accepted, ${tally.duplicates} already known, ${tally.rejected} rejected\n`);
+      io.stdout(`ingest: ${count(tally.lines, 'line')}, ${tally.accepted} accepted, ${tally.duplicates} already known, ${tally.rejected} rejected${tally.known && !tally.lines ? BEFORE : ''}\n`);
+      if (tally.lines && tally.rejected && !tally.accepted && !tally.duplicates) return unread(io, file, format);
     } else {
       const specifier = './sources/logfile.js';
       const { importLogFile } = (await import(/* @vite-ignore */ specifier)) as { importLogFile: ImportLogFile };
@@ -756,7 +784,8 @@ export const runIngest: LiveCommand = command(async (argv, io, deps) => {
         ...(stopped ? { follow: true, signal: stopped.signal } : {}),
       });
       const range = result.from ? ` from ${result.from} to ${result.to}` : '';
-      io.stdout(`ingest: ${result.lines} lines, ${result.accepted} accepted, ${result.skipped} skipped${range}\n`);
+      io.stdout(`ingest: ${count(result.lines, 'line')}, ${result.accepted} accepted, ${result.skipped} skipped${range}${result.known ? BEFORE : ''}\n`);
+      if (result.lines && !result.read) return unread(io, file, format);
     }
     return 0;
   } finally {

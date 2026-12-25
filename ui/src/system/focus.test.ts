@@ -5,9 +5,11 @@ import { NOW, linkStats, nodeStats, overlay } from '../live/fixtures';
 import {
   buildFacts,
   columnLayout,
+  findIn,
   lineKey,
   parsePlace,
   pickString,
+  pickedAt,
   pickedIn,
   pinned,
   placeFor,
@@ -149,7 +151,7 @@ describe('scenes', () => {
     expect(closed.boxes.filter((b) => b.node.kind === 'app')).toHaveLength(8);
     const open = sceneFor(f, { level: 'overview' }, new Set(['apps']));
     expect(open.boxes.filter((b) => b.node.kind === 'app')).toHaveLength(16);
-    expect(open.boxes.find((b) => b.more === 'apps')!.title).toBe('show fewer');
+    expect(open.boxes.find((b) => b.more === 'apps')!.title).toBe('Show fewer');
   });
 
   it('unit: what starts it, connected apps, records and outside services, nothing else', () => {
@@ -267,11 +269,53 @@ describe('places', () => {
     expect(pickedIn(pickString('a|b|c'))).toBe('a|b|c');
   });
 
+  it('a pick says at which place it was made', () => {
+    const f = facts();
+    const pair = { level: 'pair', a: 'ship', b: 'proc' } as const;
+    expect(pickedIn(pickString('note', pair))).toBe('note');
+    expect(pickedAt(f, pickString('note', pair))).toEqual(pair);
+    expect(pickedAt(f, pickString('note', { level: 'overview' }))).toEqual({ level: 'overview' });
+    expect(pickedAt(f, pickString('note'))).toBeUndefined();
+    expect(pickedAt(f, 'note')).toBeUndefined();
+    // the place is gone since
+    expect(pickedAt(f, pickString('note', { level: 'unit', id: 'closed' }))).toBeUndefined();
+  });
+
+  it('what is typed in Find is also found behind "+ 4 more apps"', () => {
+    const more = Array.from({ length: 12 }, (_, i) => node(`app${i}`, 'app', `Tool ${String.fromCharCode(97 + i)}`, { parent: 'sys', file: `tools/${i}/app.ts` }));
+    const f = facts(model(more));
+    const scene = sceneFor(f, { level: 'overview' }, new Set());
+    const box = scene.boxes.find((b) => b.more === 'apps')!;
+    const behind = box.rest![0];
+    expect(scene.boxes.some((b) => b.id === behind)).toBe(false);
+    const name = f.index.byId.get(behind)!.name;
+    const view = findIn(f, sceneView(scene), scene, name);
+    expect(view.matches).toEqual([behind]);
+    expect(view.nodes.filter((n) => n.match).map((n) => n.id)).toEqual([box.id]);
+    expect(findIn(f, sceneView(scene), scene, ' ').matches).toEqual([]);
+  });
+
+  it('counts one of a thing as one', () => {
+    const f = facts(model([], []));
+    const texts = f.apps.flatMap((id) => sceneFor(f, { level: 'overview' }, new Set()).boxes.filter((b) => b.id === id).map((b) => b.sub));
+    expect(texts.join(' | ')).toMatch(/writes 1 record type\b(?!s)/);
+    expect(texts.join(' | ')).not.toMatch(/\b1 record types/);
+  });
+
   it('find: apps first', () => {
     const f = facts();
     expect(search(f, 'proc').map((h) => h.id)[0]).toBe('proc');
     expect(search(f, 'shipping')[0].id).toBe('ship');
     expect(search(f, '')).toEqual([]);
+  });
+
+  it('find: every word that was typed, in any order, in its name or its id', () => {
+    const f = facts();
+    const all = [...f.unitOf.keys()].map((id) => f.index.byId.get(id)!).filter((n) => /^\w{3,}[-_ ]\w{3,}$/.test(n.name));
+    expect(all.length).toBeGreaterThan(0);
+    const [a, b] = all[0].name.split(/[-_ ]/);
+    for (const q of [`${a} ${b}`, `${b}  ${a}`]) expect(search(f, q, 50).map((h) => h.id), q).toContain(all[0].id);
+    expect(search(f, `${a} nosuchword`)).toEqual([]);
   });
 });
 

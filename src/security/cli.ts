@@ -2,7 +2,7 @@
 import { statSync } from 'node:fs';
 import * as path from 'node:path';
 import { createInterface } from 'node:readline';
-import { parseArgs } from 'node:util';
+import { readArgs } from '../args.js';
 import { compareStrings } from '../model/types.js';
 import { projectKey, resolveOutDir } from '../store/outdir.js';
 import { loadConfigDetailed } from '../system/runtime/config.js';
@@ -166,11 +166,12 @@ function folder(cwd: string, given: string | undefined): string {
 
 /** Throws for wrong use, which the caller ends with 2. */
 export async function runSecurityCommand(args: string[], io: SecurityIO): Promise<number> {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = readArgs({
     args,
     allowPositionals: true,
     options: {
-      format: { type: 'string' },
+      format: { type: 'string', short: 'f' },
+      json: { type: 'boolean' },
       online: { type: 'string' },
       'fail-on': { type: 'string' },
       'accept-unchecked': { type: 'string', multiple: true },
@@ -184,7 +185,7 @@ export async function runSecurityCommand(args: string[], io: SecurityIO): Promis
     io.stdout(SECURITY_USAGE);
     return 0;
   }
-  const format: Format = oneOf('format', values.format, FORMATS) ?? 'text';
+  const format: Format = oneOf('format', values.json ? 'json' : values.format, FORMATS) ?? 'text';
   const online = oneOf('online', values.online, ['on', 'off'] as const);
   const failOn = oneOf('fail-on', values['fail-on'], LEVELS);
   if (positionals.length > 1) throw new Error(`one folder at a time (got ${positionals.length})`);
@@ -233,7 +234,7 @@ export async function runSecurityCommand(args: string[], io: SecurityIO): Promis
     io.stderr('Asking online is off for this project. To turn it on: lay security --online on\n');
   }
 
-  const report = buildReport({ check, installed, now: new Date() });
+  const report = buildReport({ check, installed, now: new Date(), off: settings.online === 'off' });
   io.stdout(formatReport(report, format));
   const { code, why } = exitCode(report, failOn, values['accept-unchecked'] ?? []);
   for (const line of why) io.stderr(`lay: ${line}\n`);

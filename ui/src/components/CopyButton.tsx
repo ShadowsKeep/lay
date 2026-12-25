@@ -3,6 +3,7 @@ import { Icon } from '../frame/icons';
 
 /** The way for a page that may not use the clipboard. */
 function copyBySelecting(text: string): boolean {
+  const before = document.activeElement;
   const area = document.createElement('textarea');
   area.value = text;
   area.style.position = 'fixed';
@@ -15,6 +16,7 @@ function copyBySelecting(text: string): boolean {
     return false;
   } finally {
     area.remove();
+    if (before instanceof HTMLElement) before.focus({ preventScroll: true });
   }
 }
 
@@ -28,17 +30,18 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export function CopyButton({ text }: { text: string }) {
-  const [said, setSaid] = useState('');
+  // a new object at each click, so that the time begins again
+  const [said, setSaid] = useState({ text: '' });
   useEffect(() => {
-    if (!said) return;
-    const timer = setTimeout(() => setSaid(''), 1500);
+    if (!said.text) return;
+    const timer = setTimeout(() => setSaid({ text: '' }), 1500);
     return () => clearTimeout(timer);
   }, [said]);
-  const copy = async () => setSaid((await copyText(text)) ? 'Copied' : 'Could not copy');
+  const copy = async () => setSaid({ text: (await copyText(text)) ? 'Copied' : 'Could not copy' });
   return (
-    <button class="btn" onClick={() => void copy()} aria-live="polite">
+    <button class="btn copy" onClick={() => void copy()} aria-live="polite">
       <Icon name="copy" />
-      {said || 'Copy'}
+      {said.text || 'Copy'}
     </button>
   );
 }

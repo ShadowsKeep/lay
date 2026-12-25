@@ -2,11 +2,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import { run } from '../commands';
 import { Edge } from '../frame/Edge';
+import { FilterField } from '../frame/FilterField';
 import { Icon } from '../frame/icons';
 import { MenuButton } from '../frame/Menu';
 import { item } from '../frame/menus';
 import { Pane } from '../frame/Pane';
-import { IconButton } from '../frame/TitleRow';
 import { PLACES, type PlaceId } from '../pages';
 import { activePage, keepPage, openPage, placeShown, useStore } from '../state';
 import { pageKey } from '../tabs';
@@ -74,9 +74,13 @@ function Row({ row, on }: { row: SideRow; on: boolean }) {
   );
 }
 
+/** The search stays when another place is shown. */
+const kept = { q: '' };
+
 function Kits() {
   const { kits, library, builtin, problems } = useStart();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(kept.q);
+  kept.q = q;
   const open = useStore((s) => {
     const page = activePage(s);
     return page?.kind === 'packs' ? page.id : undefined;
@@ -86,8 +90,7 @@ function Kits() {
   return (
     <>
       <div class="side-filter">
-        <input type="text" value={q} placeholder="Search packs" aria-label="Search packs" spellcheck={false} autocomplete="off" onInput={(e) => setQ(e.currentTarget.value)} />
-        {q ? <IconButton name="close" label="Clear" on={() => setQ('')} /> : null}
+        <FilterField label="Search packs" hint="Search packs" value={q} on={setQ} />
       </div>
       <div class="side-scroll">
         {problems.map((text) => (

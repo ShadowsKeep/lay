@@ -1,12 +1,14 @@
 name: Desktop app
 
+# Windows and Linux. The Mac has a workflow of its own (macos.yml), which adds its installer to a release later.
+
 on:
   workflow_dispatch:
     inputs:
       only:
         description: Which system to build for
         type: choice
-        options: [all, Linux, Windows, macOS]
+        options: [all, Linux, Windows]
         default: all
   push:
     branches: [main]
@@ -63,18 +65,15 @@ jobs:
           npm run typecheck
           npm run build
           npm test
+          npm run test:page
       - id: set
-        # A private repository pays a multiple for macOS and Windows minutes, so there a push builds
-        # Linux only. A run by hand can pick one system; a tag builds every system that is not skipped.
+        # A private repository pays a multiple for Windows minutes, so there a push builds Linux only.
+        # A run by hand can pick one system; a tag builds both.
         env:
           ONLY: ${{ inputs.only }}
           LINUX_ONLY: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && github.event.repository.private }}
-          # GitHub often has no free macOS machine. Until the repository variable RUN_MACOS is "true", only a
-          # run by hand builds it, and a release has no Mac installer.
-          SKIP_MACOS: ${{ github.event_name != 'workflow_dispatch' && vars.RUN_MACOS != 'true' }}
         run: |
-          all='[{"name":"Linux","os":"ubuntu-22.04"},{"name":"Windows","os":"windows-latest"},{"name":"macOS","os":"macos-latest"}]'
-          if [ "$SKIP_MACOS" = "true" ]; then all=$(jq -c 'map(select(.name != "macOS"))' <<<"$all"); fi
+          all='[{"name":"Linux","os":"ubuntu-22.04"},{"name":"Windows","os":"windows-latest"}]'
           if [ "$LINUX_ONLY" = "true" ]; then ONLY=Linux; fi
           # also a run by hand on a tag: the release job takes what was built, so never only one system
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then ONLY=all; fi
@@ -108,9 +107,6 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Add Mac targets
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/cache@v6
         with:
           path: |
@@ -133,12 +129,7 @@ jobs:
           npm test
       - name: Build the installer
         working-directory: desktop
-        if: runner.os != 'macOS'
         run: npm run build
-      - name: Build the installer (Intel and Apple Silicon)
-        working-directory: desktop
-        if: runner.os == 'macOS'
-        run: npm run build -- --target universal-apple-darwin
       - uses: actions/upload-artifact@v7
         with:
           name: lay-desktop-${{ matrix.name }}
@@ -147,7 +138,6 @@ jobs:
             desktop/src-tauri/target/**/release/bundle/nsis/*.exe
             desktop/src-tauri/target/**/release/bundle/deb/*.deb
             desktop/src-tauri/target/**/release/bundle/appimage/*.AppImage
-            desktop/src-tauri/target/**/release/bundle/dmg/*.dmg
 
   release:
     if: github.ref_type == 'tag'

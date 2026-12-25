@@ -38,7 +38,7 @@ describe('lay ingest through the collector modules', () => {
     await writeFile(path.join(dir, 'access.log'), '203.0.113.9 - - [12/Dec/2026:11:00:00 +0000] "GET /orders/17?k=v HTTP/1.1" 200 12 "-" "curl/8.0"\n');
     const io = sink();
     expect(await runIngest(['access.log', '--format', 'nginx', '--service', 'api'], io, deps), io.err).toBe(0);
-    expect(io.out).toContain('1 lines, 1 accepted, 0 skipped');
+    expect(io.out).toContain('1 line, 1 accepted, 0 skipped');
   });
   it('imports OTLP JSON lines', async () => {
     const span = {
@@ -57,6 +57,6 @@ describe('lay ingest through the collector modules', () => {
     await writeFile(path.join(dir, 'spans.jsonl'), `${JSON.stringify(request)}\n`);
     const io = sink();
     expect(await runIngest(['spans.jsonl', '--format', 'otlp'], io, deps), io.err).toBe(0);
-    expect(io.out).toContain('1 lines, 1 accepted');
+    expect(io.out).toContain('1 line, 1 accepted');
   });
 });

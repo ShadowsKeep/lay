@@ -7,6 +7,7 @@ export function Edge({ which, label }: { which: 'side' | 'second' | 'panel'; lab
   const way = which === 'side' ? 1 : -1;
   const flat = which === 'panel';
   const room = () => (flat ? window.innerHeight : window.innerWidth);
+  const [least, most] = [clampSize(which, 0, room()), clampSize(which, room(), room())];
   const now = () => clampSize(which, store.state.sizes[which], room());
   const set = (px: number, save: boolean) => setSizes({ [which]: clampSize(which, px, room()) }, save);
 
@@ -18,11 +19,13 @@ export function Edge({ which, label }: { which: 'side' | 'second' | 'panel'; lab
     const [from, start] = [now(), at(e)];
     el.setPointerCapture(e.pointerId);
     document.body.classList.add('resizing', ...(flat ? ['flat'] : []));
-    const move = (ev: PointerEvent) => set(from + way * (at(ev) - start), false);
+    let to = from;
+    const move = (ev: PointerEvent) => set((to = from + way * (at(ev) - start)), false);
     const end = () => {
       for (const [type, on] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]] as const) el.removeEventListener(type, on as EventListener);
       document.body.classList.remove('resizing', 'flat');
-      setSizes({});
+      // dragged all the way in, it is closed, and opens again with the size it had
+      setSizes(to < least / 2 ? { [which]: from, [`${which}Open`]: false } : {});
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', end);
@@ -36,6 +39,8 @@ export function Edge({ which, label }: { which: 'side' | 'second' | 'panel'; lab
       aria-orientation={flat ? 'horizontal' : 'vertical'}
       aria-label={label}
       aria-valuenow={now()}
+      aria-valuemin={least}
+      aria-valuemax={most}
       tabIndex={0}
       title="Drag to change the size, double click to reset it"
       onPointerDown={onPointerDown}

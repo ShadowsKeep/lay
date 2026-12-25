@@ -268,14 +268,20 @@ function packageEntity(ctx: PackContext, dir: string): string | undefined {
 // Pack
 // ---------------------------------------------------------------------------------------------
 
-function readFiles(ctx: PackContext): ComposeFile[] {
+function readFiles(ctx: PackContext, emit: PackEmitter): ComposeFile[] {
   const out: ComposeFile[] = [];
   for (const rel of ctx.glob(COMPOSE_GLOBS)) {
     const text = ctx.readText(rel);
     if (text === undefined) continue;
     const yaml = readComposeYaml(rel, text);
     if ('error' in yaml) {
-      ctx.log(`skipped ${rel}: YAML error: ${yaml.error}`);
+      emit.issue({
+        kind: 'compose/unparsable',
+        severity: 'error',
+        message: `${rel} could not be read, so its services are not on the map: ${yaml.error.replace(/ at line \d+, column \d+:?$/, '')}`,
+        ...ctx.evidenceAtLine(rel, yaml.line, yaml.col),
+        target: rel,
+      });
       continue;
     }
     const services = yaml.entries(yaml.root.get('services'));
@@ -319,12 +325,12 @@ export default definePack({
   detect(ctx) {
     const files = ctx.glob(COMPOSE_GLOBS);
     return files.length
-      ? { applies: true, reason: `${files.length} compose file(s), e.g. ${files[0]}` }
+      ? { applies: true, reason: files.length === 1 ? `1 compose file: ${files[0]}` : `${files.length} compose files, e.g. ${files[0]}` }
       : { applies: false, reason: 'no compose files' };
   },
 
   extract(ctx: PackContext, emit: PackEmitter) {
-    const files = readFiles(ctx);
+    const files = readFiles(ctx, emit);
     const projects = groupProjects(files, ctx.rootName);
     const anchored = new Set<string>();
     const bindings = new Map<string, Array<{ target: string; nodeId: string; evidence: Evidence }>>();
@@ -373,6 +379,11 @@ export default definePack({
         if (build) attrs.build = build.dir === undefined ? build.declared : build.dir || '.';
         if (build?.dockerfile) attrs.dockerfile = build.dockerfile;
         let entity: string | undefined;
+        if (build?.dir && users.get(build.dir) === 1) {
+          // what a program in it calls itself in live traffic
+          const name = ctx.packages.find((p) => p.dir === build.dir)?.name;
+          if (name) attrs.package = name;
+        }
         if (build?.dir && users.get(build.dir) === 1 && !anchored.has(build.dir)) {
           entity = packageEntity(ctx, build.dir);
           if (entity) anchored.add(build.dir);

@@ -70,12 +70,21 @@ export function formatSpan(ms: number): string {
   return `${trim(ms / HOUR, 1)}h`;
 }
 
+const two = (n: number) => String(n).padStart(2, '0');
+
 /** "14:03:22" (local time) for feed rows. */
 export function formatClock(ts: string): string {
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return '';
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/** Sentences of lay have times as "2026-12-25T09:16:43.820Z": here they are those of this computer. */
+export function localTimes(text: string): string {
+  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (ts) => {
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? ts : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${formatClock(ts)}`;
+  });
 }
 
 /** "128/h · 2 err · p95 340ms · 3m ago" (connections that are not calls read "3 conn"). */

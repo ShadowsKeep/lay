@@ -1,11 +1,16 @@
 /** Side panel tabs "checks" and "packs", and the empty state. */
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { PackRunInfo, SystemModel } from '../../../src/system/types';
-import { EditorLink } from './bits';
-import { formatReport, mapCounts, type CheckItem, type CheckReport } from './checks';
+import { copyText } from '../components/CopyButton';
+import { PACK_GUIDE, many } from '../util';
+import { EditorLink, likeButton } from './bits';
+import { formatReport, mapLine, unconnected, type CheckItem, type CheckReport } from './checks';
 import { Turn } from '../frame/icons';
 
-export function PackList({ packs, root }: { packs: readonly PackRunInfo[]; root: string }) {
+const SOURCE: Record<string, string> = { builtin: 'built in' };
+
+/** `one`: on the page of a pack, whose heading is its name. */
+export function PackList({ packs, root, one }: { packs: readonly PackRunInfo[]; root: string; one?: boolean }) {
   const rank = (p: PackRunInfo) => (p.error ? 0 : p.applied ? 1 : 2);
   const sorted = [...packs].sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   if (!sorted.length) return <div class="sv-none sv-pad">no pack information in this model</div>;
@@ -15,9 +20,9 @@ export function PackList({ packs, root }: { packs: readonly PackRunInfo[]; root:
         <div key={`${p.name}:${p.origin ?? ''}`} class={`sv-pack${p.applied ? '' : ' sv-pack-off'}${p.error ? ' sv-pack-err' : ''}`}>
           <div class="sv-pack-h">
             <span class="sv-pack-mark">{p.error ? '✗' : p.applied ? '✓' : '·'}</span>
-            <b>{p.name}</b>
+            {one ? null : <b>{p.name}</b>}
             {p.version ? <span class="sv-dim">{p.version}</span> : null}
-            <span class="sv-chip">{p.source}</span>
+            <span class="sv-chip">{SOURCE[p.source] ?? p.source}</span>
             <span class="sv-grow" />
             <span class="sv-dim">{p.applied ? 'applied' : 'not applied'}</span>
           </div>
@@ -25,7 +30,7 @@ export function PackList({ packs, root }: { packs: readonly PackRunInfo[]; root:
           {p.reason ? <div class="sv-pack-reason">{p.reason}</div> : null}
           {p.applied ? (
             <div class="sv-dim">
-              {p.nodes} parts, {p.links} links, {p.issues} problems{p.ms !== undefined ? `, ${p.ms} ms` : ''}
+              {many(p.nodes, 'part')}, {many(p.links, 'link')}, {many(p.issues, 'problem')}{p.ms !== undefined ? `, ${p.ms} ms` : ''}
             </div>
           ) : null}
           {p.origin ? (
@@ -56,19 +61,19 @@ export function ChecksPanel({
   onLink: (id: string) => void;
 }) {
   const [showIsolated, setShowIsolated] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const m = report.map;
+  const [copied, setCopied] = useState('');
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(''), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const row = (it: CheckItem) => {
     const clickable = !!(it.link || it.node);
     return (
       <div key={it.id} class={`sv-check sv-check-${it.outcome}`}>
         <div
           class={`sv-check-h${clickable ? ' sv-clickable' : ''}`}
-          role={clickable ? 'button' : undefined}
-          onClick={() => {
-            if (it.link) onLink(it.link);
-            else if (it.node) onNode(it.node);
-          }}
+          {...(clickable ? likeButton(() => (it.link ? onLink(it.link) : onNode(it.node!))) : {})}
         >
           <span class="sv-check-mark">{OUTCOME_MARK[it.outcome]}</span>
           <span class="sv-check-title">{it.title}</span>
@@ -86,12 +91,7 @@ export function ChecksPanel({
       </div>
     );
   };
-  const copy = () => {
-    navigator.clipboard?.writeText(formatReport(report)).then(
-      () => setCopied(true),
-      () => {},
-    );
-  };
+  const copy = async () => setCopied((await copyText(formatReport(report))) ? 'Copied' : 'Could not copy');
   return (
     <div class="sv-checks">
       <div class="sv-dh">
@@ -101,21 +101,17 @@ export function ChecksPanel({
             {report.counts.pass} pass · {report.counts.fail} fail · {report.counts.warn} warn
           </span>
           <span class="sv-grow" />
-          <button class="btn btn-xs" onClick={copy}>
-            {copied ? 'copied' : 'copy'}
+          <button class="btn btn-xs" onClick={() => void copy()} aria-live="polite">
+            {copied || 'Copy'}
           </button>
         </div>
-        <div class="sv-sub">
-          {m.present
-            ? `user map ${m.files.join(', ')}: ${mapCounts(m)}`
-            : 'no user map (a lay.ts declaring the intended connections turns this into a test)'}
-        </div>
+        <div class="sv-sub">{mapLine(report.map)}</div>
       </div>
       {report.items.map(row)}
       {report.isolated.length ? (
         <>
           <button class="sv-more" onClick={() => setShowIsolated(!showIsolated)}>
-            <Turn open={showIsolated} /> {report.isolated.length} isolated node(s) without runtime connections
+            <Turn open={showIsolated} /> {unconnected(report.isolated.length)}
           </button>
           {showIsolated ? report.isolated.map(row) : null}
         </>
@@ -130,7 +126,7 @@ export function EmptyState({ model }: { model: SystemModel }) {
   const failed = model.packs.filter((p) => p.error);
   return (
     <div class="sv-empty">
-      <h2>{applied.length ? 'Packs ran but found nothing to draw' : 'No packs applied to this repo'}</h2>
+      <h2>{applied.length ? 'The packs found nothing to draw' : 'No pack fits this project'}</h2>
       <p>
         The System view shows how a codebase runs and connects: services, apps, functions, endpoints, screens, data objects and external
         services. That model comes from <b>packs</b>. A pack describes one framework, library or platform (Docker Compose, Expo Router, Next,
@@ -138,9 +134,13 @@ export function EmptyState({ model }: { model: SystemModel }) {
       </p>
       <p>
         Run <code>lay packs</code> to see why each pack did or did not apply. To describe your own stack, write a pack (a JS module or a JSON
-        file in <code>lay-packs/</code>): see <code>docs/PACKS.md</code>.
+        file in <code>lay-packs/</code>):{' '}
+        <a href={PACK_GUIDE} target="_blank" rel="noreferrer">
+          how to write a pack
+        </a>
+        .
       </p>
-      {failed.length ? <p class="sv-errtext">{failed.length} pack(s) failed, see below.</p> : null}
+      {failed.length ? <p class="sv-errtext">{many(failed.length, 'pack')} failed, see below.</p> : null}
       {model.packs.length ? <PackList packs={model.packs} root={model.root} /> : null}
     </div>
   );

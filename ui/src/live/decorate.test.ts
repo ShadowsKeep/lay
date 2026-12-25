@@ -254,7 +254,7 @@ describe('live-only graph', () => {
     expect(merged.links).toHaveLength(m.links.length + 1);
     expect(merged.links.map((l) => l.id)).toEqual([...merged.links.map((l) => l.id)].sort());
     const l = merged.links.find((x) => x.id === loId)!;
-    expect(l).toMatchObject({ pack: 'live', evidence: [], confidence: 'inferred', attrs: { liveOnly: true } });
+    expect(l).toMatchObject({ pack: 'live', evidence: [], confidence: 'declared', attrs: { liveOnly: true } });
     const d = createDecorator({ overlay: withLive() }).link(l)!;
     expect(d.state).toBe('live-only');
     expect(d.label.startsWith('live only · 4/h')).toBe(true);

@@ -5,7 +5,7 @@
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { readArgs } from '../args.js';
 import { Projects } from './projects.js';
 import { Connection } from './protocol.js';
 import { createToolHost } from './tools.js';
@@ -64,7 +64,7 @@ function readLines(input: Readable, signal: AbortSignal | undefined, line: (text
 }
 
 export async function runMcp(options: McpOptions): Promise<number> {
-  const { values } = parseArgs({
+  const { values } = readArgs({
     args: [...options.argv],
     options: { root: { type: 'string' }, config: { type: 'string' }, 'no-local-packs': { type: 'boolean' } },
     strict: true,
@@ -77,6 +77,8 @@ export async function runMcp(options: McpOptions): Promise<number> {
     ...(values.config ? { config: path.resolve(options.cwd, values.config) } : {}),
     localPacks: !values['no-local-packs'],
   });
+  // told where the assistant keeps its log; the tools say it too, so the person hears of it either way
+  for (const problem of projects.problems()) process.stderr.write(`lay mcp: ${problem}\n`);
   const host = createToolHost(projects, {
     cliPath: options.cliPath ?? fileURLToPath(new URL('../cli.js', import.meta.url)),
     // the memory limit lay gave itself carries over; nothing else does

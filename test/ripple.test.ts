@@ -34,7 +34,7 @@ describe('ripple of a function', () => {
     expect(r.fn.name).toBe('settle-invoice');
     expect(r.app?.name).toBe('acme-billing');
     expect(r.wake).toEqual([expect.objectContaining({ kind: 'event', text: 'invoice.created' })]);
-    expect(rippleFor(system, FN('chase-overdue'))!.wake).toEqual([expect.objectContaining({ kind: 'cron', text: '0 9 * * 1-5', words: 'at 09:00, Monday to Friday' })]);
+    expect(rippleFor(system, FN('chase-overdue'))!.wake).toEqual([expect.objectContaining({ kind: 'cron', text: '0 9 * * 1-5', words: 'every Monday to Friday at 09:00' })]);
     expect(rippleFor(system, FN('on-status-change'))!.wake).toEqual([expect.objectContaining({ kind: 'event', text: 'invoice.updated', onlyFields: ['status'] })]);
     expect(rippleFor(system, 'twenty:function:nope/none')).toBeUndefined();
   });

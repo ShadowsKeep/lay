@@ -2,6 +2,7 @@
 import { useReducer, useState } from 'preact/hooks';
 import { api } from '../api';
 import { ErrorBox } from '../components/common';
+import { copy } from '../copy';
 import { FilterField } from '../frame/FilterField';
 import { Icon } from '../frame/icons';
 import { Rows, rowId } from '../frame/Rows';
@@ -65,7 +66,8 @@ export function CyclesPage() {
               if (e.key === 'Enter') showOnCodeMap(r.step.from.id);
               else if (e.key === 'ArrowLeft') setAt(rows.indexOf(rows.slice(0, at).reverse().find((x) => 'number' in x)!));
               else return false;
-            } else if (e.key === 'Enter' || (e.key === 'ArrowRight' && !r.open) || (e.key === 'ArrowLeft' && r.open)) turn(r.number);
+            } else if (e.key === 'ArrowRight' && r.open) pick(at + 1);
+            else if (e.key === 'Enter' || (e.key === 'ArrowRight' && !r.open) || (e.key === 'ArrowLeft' && r.open)) turn(r.number);
             else return false;
             return true;
           }}
@@ -85,6 +87,10 @@ export function CyclesPage() {
                   onClick={() => {
                     setAt(i);
                     turn(r.number);
+                  }}
+                  onContextMenu={(e) => {
+                    setAt(i);
+                    openMenu(e, [{ text: r.open ? 'Collapse' : 'Expand', on: () => turn(r.number) }, '-', { text: 'Copy Names', on: () => void copy(r.names) }]);
                   }}
                 >
                   <span class="tree-turn">

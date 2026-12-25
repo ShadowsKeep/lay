@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SIZES, clampSize, gridOf, readSizes, widthOf } from './sizes';
+import { DEFAULT_SIZES, clampSize, gridOf, panelHeight, readSizes, widthOf } from './sizes';
 
 describe('how wide the window is', () => {
   it('is wide from 1100, middle from 720', () => {
@@ -14,8 +14,8 @@ describe('the columns', () => {
     expect(gridOf('wide', s, false)).toEqual({ columns: '44px min(300px, 33vw) minmax(0, 1fr)', overlay: false });
     expect(gridOf('wide', { ...s, sideOpen: false }, true).columns).toBe('44px minmax(0, 1fr) min(410px, 33vw)');
   });
-  it('have a side bar of 240 in the middle width and no second column', () => {
-    expect(gridOf('middle', s, true)).toEqual({ columns: '44px 240px minmax(0, 1fr)', overlay: false });
+  it('have a side bar that can be dragged in the middle width too, and no second column', () => {
+    expect(gridOf('middle', s, true)).toEqual({ columns: '44px min(300px, 33vw) minmax(0, 1fr)', overlay: false });
     expect(gridOf('middle', { ...s, sideOpen: false }, true).columns).toBe('44px minmax(0, 1fr)');
   });
   it('have no icon bar inside VS Code', () => {
@@ -34,8 +34,17 @@ describe('a drag', () => {
     expect(clampSize('second', 20, 1200)).toBe(240);
     expect(clampSize('panel', 900, 900)).toBe(630);
     expect(clampSize('side', 301.6, 1200)).toBe(302);
+    // the page over the panel keeps room for its tabs, its path and its buttons
+    expect(clampSize('panel', 900, 420)).toBe(220);
+    expect(clampSize('panel', 280, 270)).toBe(90);
     // a window so small that a third of it is under the least size
     expect(clampSize('second', 500, 600)).toBe(240);
+  });
+});
+
+describe('the height of the panel', () => {
+  it('follows the window as a drag does', () => {
+    expect(panelHeight({ ...DEFAULT_SIZES, panel: 300 })).toBe('max(90px, min(300px, 70vh, 100vh - 200px - var(--under, 0px)))');
   });
 });
 

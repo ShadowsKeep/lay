@@ -15,6 +15,8 @@ import { type AttributeSource, Attributes, outsideTree, readRegular } from './at
 import { type Git, GitError } from './git.js';
 import { sparseCheckout } from './sparse.js';
 
+const counted = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+
 export interface TreeFile {
   path: string;
   segments: string[];
@@ -163,15 +165,15 @@ function checkedOut(files: TreeFile[], sha: string, opts: MaterializeOptions): T
   if (!isOutside) return files;
   // one that is there all the same is compared like any other
   const kept = files.filter((f) => !isOutside(f.path) || isThere(path.join(opts.workTop, ...f.segments)));
-  if (kept.length < files.length) opts.warn(`not compared: ${files.length - kept.length} file(s) outside the sparse checkout`);
+  if (kept.length < files.length) opts.warn(`not compared: ${counted(files.length - kept.length, 'file')} outside the sparse checkout`);
   return kept;
 }
 
 /** Write every file of `sha` under the empty folder `dest`. */
 export async function materialize(git: Git, sha: string, dest: string, opts: MaterializeOptions): Promise<void> {
   const { files, symlinks, submodules } = parseTree(await git.output('ls-tree', '-r', '-z', '--full-tree', sha));
-  if (symlinks.length) opts.warn(`skipped ${symlinks.length} symbolic link(s) at this ref: ${symlinks.join(', ')}`);
-  if (submodules.length) opts.warn(`skipped ${submodules.length} submodule(s) at this ref: ${submodules.join(', ')}`);
+  if (symlinks.length) opts.warn(`skipped ${counted(symlinks.length, 'symbolic link')} at this ref: ${symlinks.join(', ')}`);
+  if (submodules.length) opts.warn(`skipped ${counted(submodules.length, 'submodule')} at this ref: ${submodules.join(', ')}`);
 
   const filtered = await filteredFiles(git, files, opts);
   // left out before the blobs are asked for: a partial clone does not have those

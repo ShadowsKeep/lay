@@ -194,4 +194,13 @@ describe('the parts, before they are needed', () => {
     expect(await quiet({ state: 'ready', parts: 0, links: 0 })).toEqual([]);
     expect(await quiet({ state: 'pending' })).toEqual([]);
   });
+
+  it('are asked for when they come later, once', async () => {
+    expect(await quiet({ state: 'pending' })).toEqual([]);
+    answer = { ...answer, parts: { state: 'ready', parts: 2, links: 0 } };
+    await live.loadMeta();
+    await live.loadMeta();
+    await new Promise((r) => setTimeout(r, live.QUIET_MS + 50));
+    expect((await since()).filter((url) => url.includes('system'))).toEqual(['/api/system?wait=0']);
+  });
 });

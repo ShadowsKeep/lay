@@ -27,7 +27,7 @@ import { performance } from 'node:perf_hooks';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
-import { parseArgs } from 'node:util';
+import { readArgs } from './args.js';
 import { isVendorDir } from './analyze/util.js';
 import type { Entity, EntityKind, Evidence, Issue, IssueKind, IssueSeverity, Model, RelationKind, TypecheckInfo } from './model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS, compareIssues, compareStrings, isStructureKind } from './model/types.js';
@@ -50,7 +50,7 @@ import type {
 } from './model/api.js';
 import type { AnalyzeOptions } from './analyze/index.js';
 import { ThreadedAnalyzer } from './analyze/threaded.js';
-import { lowerPriority, memoryCeilingMb } from './guards.js';
+import { lowerPriority, memoryCeilingMb, memorySettingProblem } from './guards.js';
 import { type GitAnalyzeOptions, diffModels } from './diff/index.js';
 import type { LiveCliDeps, LiveCliIO, LiveHandler, LiveListener } from './live/types.js';
 import { LIVE_USAGE } from './live/usage.js';
@@ -72,7 +72,7 @@ import {
 } from './query/index.js';
 import { type RunningServer, DEFAULT_HOST, DEFAULT_PORT, isLoopbackBind, startServer } from './server/index.js';
 import { defaultOutDir, loadModel, loadRules, modelPath, saveModel } from './store/index.js';
-import { OutputRefused, assertOutDir, prepareOutDir, resolveOutDir } from './store/outdir.js';
+import { assertOutDir, prepareOutDir, resolveOutDir } from './store/outdir.js';
 import { SECURITY_USAGE } from './security/usage.js';
 import { loadSystem, saveSystem } from './system/persist.js';
 import { type Project, type ProjectOptions, loadProject, scanSystem } from './system/project.js';
@@ -194,20 +194,23 @@ usage:
   lay scan [dir] [--out <dir>] [--tsconfig <path>] [--exclude <x>]... [--typecheck auto|on|off] [--json]
       analyze dir (default .) and write <out>/model.ndjson; print stats
   lay check [dir] [--since <git-ref>] [--severity error|warn|info] [--format text|md|json]
-            [--fail-on error|warn|none] [--typecheck auto|on|off] [--out <dir>]
+            [--json] [--fail-on error|warn|info|none] [--typecheck auto|on|off] [--out <dir>]
       scan fresh and print broken links grouped by file as file:line:col  severity  kind  message
       (shown: --severity and worse, default info = all) and a summary line; exit 1 when any issue
-      at/above --fail-on (default error) exists; --since: only issues added relative to <git-ref>
+      at/above --fail-on (default error) exists or a rule could not be checked; --since: only issues
+      added relative to <git-ref>; --json is short for --format json
   lay serve [dir] [--port N] [--host H] [--watch] [--open] [--out <dir>] [--diff <git-ref>] [--rescan]
-            [--typecheck auto|on|off]
+            [--tsconfig <path>] [--exclude <x>]... [--config <file>] [--typecheck auto|on|off]
       serve the workbench from the saved scan; scans first if there is none, if it was made with another
       include / exclude / tsconfig, or with --rescan
+      --port: default 4777; when it is in use, the next free one
       --watch: re-analyze changed files incrementally and push updates live
       --host: default 127.0.0.1; another address serves the source to your network, with no password
   lay watch [dir] ...                  same as serve --watch
-  lay diff <git-ref> [dir] [--format text|md|json] [--out <dir>] [--typecheck auto|on|off]
+  lay diff <git-ref> [dir] [--format text|md|json] [--json] [--out <dir>] [--typecheck auto|on|off]
       compare the working tree with <git-ref> (the fresh working-tree model is saved to <out>)
   --typecheck: semantic checks for broken links; auto = on when node_modules exist and <= 2500 files
+  --tsconfig (scan, check, serve, diff): read the project with this file instead of its own tsconfig.json
   lay never writes into the project it reads. <out> is by default
   <LAY_HOME or ~/.lay>/projects/<folder name>-<hash of its path>; LAY_HOME must be absolute and outside git
   repositories. --out names another folder; it must be outside the project and any git repository, and new,
@@ -223,7 +226,7 @@ ${SYSTEM_USAGE}${SECURITY_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
       deps <x> [--kinds k,..]                  what x depends on (outgoing, with evidence)
       callers <x> [--kinds k,..]               what depends on x (incoming, with evidence)
       flow <x> [--in] [--depth N] [--kinds k]  call/render tree (callees, or callers with --in)
-      path <a> <b> [--kinds k,..]              shortest dependency paths from a to b
+      path <a> <b> [--kinds k,..] [--max N]    shortest dependency paths from a to b
       summary <x>                              summary of a chunk/file/symbol
       cycles                                   file-level import cycles
       table [--kind K] [--sort S] [--dir asc|desc] [--limit N] [--offset N] [--parent <x>] [--filter text]
@@ -232,8 +235,9 @@ ${SYSTEM_USAGE}${SECURITY_USAGE}  lay query <cmd> [dir] [--json] [--out <dir>]
     <x> is an exact entity id (e.g. sym:src/api.ts#fetchUser) or a name (best search hit is used)
   lay mcp [--root <dir>] [--config <file>] [--no-local-packs]
       Model Context Protocol server over stdio for AI tools; read-only but for its scan tool (docs/AI.md)
-  lay projects [--json] <dir>...       what the last saved scan of each folder says; scans nothing
+  lay projects <dir>... [--json]       what the last saved scan of each folder says; scans nothing
   lay --version | lay help
+  Exit codes: 0 done, 1 something was found (check, test, security --fail-on), 2 lay could not do it.
 
 ${LIVE_USAGE}`;
 
@@ -245,6 +249,10 @@ ${LIVE_USAGE}`;
 export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<number> {
   const io: CliIO = { ...defaultIO(), ...ioIn };
   const [cmd, ...rest] = argv;
+  if (cmd !== undefined && READS_CODE.has(cmd)) {
+    const problem = memorySettingProblem(process.env);
+    if (problem) io.stderr(`lay: warning: ${problem}\n`);
+  }
   try {
     switch (cmd) {
       case undefined:
@@ -262,17 +270,20 @@ export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<n
       case 'scan':
         return await cmdScan(rest, io);
       case 'check':
-        // "could not run" (2) must not look like "found problems" (1)
-        return await cmdCheck(rest, io).catch((err: unknown) => failed(io, err, 2));
+        return await cmdCheck(rest, io);
       case 'system':
       case 'packs':
       case 'test': {
+        if (wantsHelp(rest)) {
+          io.stdout(USAGE);
+          return 0;
+        }
         const { runSystemCommand } = await import('./system/cli.js');
         return await runSystemCommand(cmd, rest, io);
       }
       case 'security': {
         const { runSecurityCommand } = await import('./security/cli.js');
-        return await runSecurityCommand(rest, io).catch((err: unknown) => failed(io, err, 2));
+        return await runSecurityCommand(rest, io);
       }
       case 'live':
       case 'ingest':
@@ -297,25 +308,21 @@ export async function main(argv: string[], ioIn: Partial<CliIO> = {}): Promise<n
         const { runMcp } = await import('./mcp/index.js');
         return await runMcp({ argv: rest, cwd: io.cwd, env: process.env, input: process.stdin, output: process.stdout, ...(io.signal ? { signal: io.signal } : {}) });
       }
-      case 'projects': {
-        const { summarizeProject } = await import('./projects.js');
-        const folders = rest.filter((arg) => arg !== '--json');
-        io.stdout(JSON.stringify({ projects: await Promise.all(folders.map(summarizeProject)) }) + '\n');
-        return 0;
-      }
+      case 'projects':
+        return await cmdProjects(rest, io);
       default:
         throw new CliError(`unknown command: ${cmd} (run "lay help")`);
     }
   } catch (err) {
-    return failed(io, err, err instanceof OutputRefused ? 2 : 1);
+    // "could not do it" (2) must not look like "found something" (1), whatever the command
+    io.stderr(`lay: ${errorMessage(err)}\n`);
+    if (process.env.LAY_DEBUG && err instanceof Error && err.stack) io.stderr(err.stack + '\n');
+    return 2;
   }
 }
 
-function failed(io: CliIO, err: unknown, code: number): number {
-  io.stderr(`lay: ${errorMessage(err)}\n`);
-  if (process.env.LAY_DEBUG && err instanceof Error && err.stack) io.stderr(err.stack + '\n');
-  return code;
-}
+/** The commands that read the project's code, which LAY_MAX_MEMORY_MB is about. */
+const READS_CODE: ReadonlySet<string> = new Set(['scan', 'check', 'serve', 'watch', 'diff', 'system', 'packs', 'test', 'live']);
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message.split(/\r?\n/)[0] || err.name;
@@ -340,7 +347,16 @@ function resolveRoot(io: CliIO, dir: string | undefined): string {
   return root;
 }
 
-/** The folder a command writes into: outside the project, or it throws OutputRefused (exit 2). */
+/** --tsconfig: a file, or a folder with a tsconfig.json. A wrong name must not quietly read other files. */
+function resolveTsconfig(io: CliIO, value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const given = path.resolve(io.cwd, value);
+  const file = statSync(given, { throwIfNoEntry: false })?.isDirectory() ? path.join(given, 'tsconfig.json') : given;
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new CliError(`--tsconfig: there is no file ${file}`);
+  return file;
+}
+
+/** The folder a command writes into: outside the project, or it throws. */
 function resolveOut(io: CliIO, root: string, out: string | undefined): string {
   return resolveOutDir({ root, out, cwd: io.cwd });
 }
@@ -582,7 +598,8 @@ export function formatScanStats(model: Model, s: ScanStats, extra: readonly stri
   const d = s.diagnostics;
   lines.push(`  diagnostics ${d.info} info · ${d.warn} warn · ${d.error} error`);
   lines.push(`  issues     ${issueCountsText(s.issues)} · typecheck ${typecheckText(s.typecheck)}${s.dependenciesInstalled ? '' : ' · dependencies not installed'}`);
-  const problems = (model.diagnostics ?? []).filter((x) => x.level !== 'info');
+  // what "ignorePackages" left out is said too: it is no problem, but nobody should have to guess it
+  const problems = (model.diagnostics ?? []).filter((x) => x.level !== 'info' || x.message.includes('"ignorePackages"'));
   const rows = problems.slice(0, 20).map((x) => [x.level, x.file ? (x.line ? `${x.file}:${x.line}` : x.file) : '', x.message]);
   lines.push(...alignRows(rows, { indent: '    ' }));
   if (problems.length > 20) lines.push(`    ... ${problems.length - 20} more`);
@@ -595,7 +612,7 @@ async function cmdScan(args: string[], io: CliIO): Promise<number> {
     io.stdout(USAGE);
     return 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = readArgs({
     args,
     allowPositionals: true,
     strict: true,
@@ -615,10 +632,11 @@ async function cmdScan(args: string[], io: CliIO): Promise<number> {
   const typecheck = parseTypecheck(values.typecheck);
   const root = resolveRoot(io, positionals[0]);
   const outDir = resolveOut(io, root, values.out);
+  const tsconfig = resolveTsconfig(io, values.tsconfig);
   const project = openProject(io, root, values.config, values.exclude, packFlags(values));
   const { analyze } = await loadAnalyzer();
   const opts: AnalyzeOptionsV2 = { root, onProgress: (m) => io.stderr(`  ${m}\n`), ...project.analyzeScope };
-  if (values.tsconfig) opts.tsconfig = path.resolve(io.cwd, values.tsconfig);
+  if (tsconfig) opts.tsconfig = tsconfig;
   if (typecheck) opts.typecheck = typecheck;
   const t0 = performance.now();
   const model = await analyze(opts);
@@ -630,7 +648,7 @@ async function cmdScan(args: string[], io: CliIO): Promise<number> {
   const system = await scanAndSaveSystem(io, project, model, outDir);
   if (values.json) io.stdout(JSON.stringify(system ? { ...stats, system } : stats, null, 2) + '\n');
   else {
-    const extra = system ? [`  system     ${system.nodes} nodes · ${system.links} links · ${system.issues} issues (details: lay system) · ${system.file}`] : [];
+    const extra = system ? [`  system     ${plural(system.nodes, 'node')} · ${plural(system.links, 'link')} · ${plural(system.issues, 'issue')} (details: lay system) · ${system.file}`] : [];
     io.stdout(formatScanStats(model, stats, extra));
   }
   return 0;
@@ -1386,7 +1404,7 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
     io.stdout(USAGE);
     return 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = readArgs({
     args,
     allowPositionals: true,
     strict: true,
@@ -1427,7 +1445,8 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
   if (values.config !== undefined) serveOpts.configPath = path.resolve(io.cwd, values.config);
   Object.assign(serveOpts, packFlags(values));
   if (values.diff) serveOpts.diffRef = values.diff;
-  if (values.tsconfig) serveOpts.tsconfig = path.resolve(io.cwd, values.tsconfig);
+  const tsconfig = resolveTsconfig(io, values.tsconfig);
+  if (tsconfig) serveOpts.tsconfig = tsconfig;
   if (values.exclude?.length) serveOpts.exclude = values.exclude;
   if (typecheck) serveOpts.typecheck = typecheck;
   if (!existsSync(path.join(serveOpts.uiDir, 'index.html'))) io.stderr(`note: UI not built (${serveOpts.uiDir}); run npm run build\n`);
@@ -1445,6 +1464,7 @@ async function cmdServe(args: string[], io: CliIO, forceWatch: boolean): Promise
     const session = await runServe(serveOpts);
     parent?.serving();
     const m = session.model();
+    if (port !== 0 && Number(new URL(session.url).port || 80) !== port) io.stderr(`lay: port ${port} is in use, so lay took the next free one\n`);
     io.stdout(`lay ${VERSION} · serving ${m.rootName} at ${session.url}${watch ? ' · watching for changes' : ''}\n`);
     if (!io.signal) io.stdout('press Ctrl+C to stop\n');
     if (values.open) (io.openUrl ?? openInBrowser)(session.url);
@@ -1545,6 +1565,8 @@ export interface CheckReport {
   fixed?: number;
   /** Considered issues at/above --fail-on (shown or not); > 0 means exit code 1. */
   failing: number;
+  /** A rule (or the whole rules file) could not be read, so it was not checked: exit code 1 unless failOn is 'none'. */
+  rulesIncomplete?: true;
   typecheck: TypecheckInfo;
   dependenciesInstalled: boolean;
   hasRules: boolean;
@@ -1564,6 +1586,7 @@ export function buildCheckReport(
     dependenciesInstalled: boolean;
     hasRules: boolean;
     rulesErrors?: readonly string[];
+    rulesIncomplete?: boolean;
     since?: string;
     fixed?: number;
   },
@@ -1580,6 +1603,7 @@ export function buildCheckReport(
     report.fixed = o.fixed ?? 0;
   }
   if (o.rulesErrors?.length) report.rulesErrors = [...o.rulesErrors];
+  if (o.rulesIncomplete) report.rulesIncomplete = true;
   report.issues = considered.filter((i) => atOrAbove(i.severity, o.severity)).sort(compareIssues);
   // Key order: keep `issues` last so the JSON reads summary-first.
   const { issues, ...head } = report;
@@ -1596,10 +1620,10 @@ function checkSummary(r: CheckReport): string {
   const total = c.error + c.warn + c.info;
   const files = new Set(r.issues.map((i) => i.file)).size;
   const parts: string[] = [];
-  const what = r.since !== undefined ? `new since ${r.since}` : 'issues';
+  const what = r.since !== undefined ? `${total} new since ${r.since}` : plural(total, 'issue');
   if (total === 0) parts.push(r.since !== undefined ? `no new issues since ${r.since}` : 'no issues');
   else {
-    parts.push(`${total} ${what}: ${issueCountsText(c)}`);
+    parts.push(`${what}: ${issueCountsText(c)}`);
     const hidden = total - r.issues.length;
     if (hidden > 0) parts.push(`${r.issues.length} shown in ${plural(files, 'file')} (${hidden} below --severity ${r.severity})`);
     else parts.push(`in ${plural(files, 'file')}`);
@@ -1608,9 +1632,13 @@ function checkSummary(r: CheckReport): string {
   parts.push(`typecheck ${typecheckText(r.typecheck)}`);
   if (!r.dependenciesInstalled) parts.push('dependencies not installed');
   if (r.hasRules) parts.push(`rules${r.rulesErrors?.length ? ` (${plural(r.rulesErrors.length, 'error')})` : ''}`);
-  parts.push(r.failOn === 'none' ? 'fail-on none' : r.failing > 0 ? `FAIL: ${r.failing} at/above ${r.failOn}` : `ok: nothing at/above ${r.failOn}`);
+  const failures = [...(r.failing > 0 ? [`${r.failing} at/above ${r.failOn}`] : []), ...(r.rulesIncomplete ? ['not every rule was checked'] : [])];
+  parts.push(r.failOn === 'none' ? 'fail-on none' : failures.length ? `FAIL: ${failures.join(', ')}` : `ok: nothing at/above ${r.failOn}`);
   return parts.join(' · ');
 }
+
+/** A problem with the rules file, on one line. The text names the file itself. */
+const rulesProblem = (e: string): string => e.replace(/\r?\n/g, ' ');
 
 /** Render a check report: text (grouped by file), markdown, or JSON. */
 export function formatCheck(r: CheckReport, format: CheckFormat = 'text'): string {
@@ -1625,7 +1653,7 @@ export function formatCheck(r: CheckReport, format: CheckFormat = 'text'): strin
   if (format === 'md') {
     out.push(`# lay check: ${mdCode(r.rootName)}${r.since !== undefined ? ` (new since ${mdCode(r.since)})` : ''}`, '');
     out.push(checkSummary(r), '');
-    for (const e of r.rulesErrors ?? []) out.push(`> ${RULES_FILE}: ${e.replace(/\r?\n/g, ' ')}`, '');
+    for (const e of r.rulesErrors ?? []) out.push(`> ${rulesProblem(e)}`, '');
     for (const g of groups) {
       out.push(`## ${mdCode(g.file || '.')} (${g.issues.length})`, '');
       for (const i of g.issues) {
@@ -1636,7 +1664,7 @@ export function formatCheck(r: CheckReport, format: CheckFormat = 'text'): strin
     }
     return out.join('\n');
   }
-  for (const e of r.rulesErrors ?? []) out.push(`${RULES_FILE}: ${e.replace(/\r?\n/g, ' ')}`);
+  for (const e of r.rulesErrors ?? []) out.push(rulesProblem(e));
   for (const g of groups) {
     if (out.length) out.push('');
     for (const i of g.issues) out.push(formatIssueLine(i));
@@ -1664,7 +1692,7 @@ async function cmdCheck(args: string[], io: CliIO): Promise<number> {
     io.stdout(USAGE);
     return 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = readArgs({
     args,
     allowPositionals: true,
     strict: true,
@@ -1693,7 +1721,8 @@ async function cmdCheck(args: string[], io: CliIO): Promise<number> {
   const progress = (m: string): void => io.stderr(`  ${m}\n`);
   const project = openProject(io, root, values.config, values.exclude);
   const opts: AnalyzeOptionsV2 = { root, onProgress: progress, ...project.analyzeScope };
-  if (values.tsconfig) opts.tsconfig = path.resolve(io.cwd, values.tsconfig);
+  const tsconfig = resolveTsconfig(io, values.tsconfig);
+  if (tsconfig) opts.tsconfig = tsconfig;
   if (typecheck) opts.typecheck = typecheck;
 
   let base: Model | undefined;
@@ -1733,6 +1762,7 @@ async function cmdCheck(args: string[], io: CliIO): Promise<number> {
     dependenciesInstalled: head.dependenciesInstalled ?? true,
     hasRules: ix.hasRules,
     rulesErrors: ix.rulesErrors(),
+    rulesIncomplete: rules?.incomplete === true,
   };
   if (values.since !== undefined) {
     reportOpts.since = values.since;
@@ -1740,7 +1770,7 @@ async function cmdCheck(args: string[], io: CliIO): Promise<number> {
   }
   const report = buildCheckReport(considered, reportOpts);
   io.stdout(formatCheck(report, format));
-  return report.failing > 0 ? 1 : 0;
+  return report.failOn !== 'none' && (report.failing > 0 || report.rulesIncomplete) ? 1 : 0;
 }
 
 /** `lay query broken`: --severity X = X and worse; a comma list = exactly those. */
@@ -1759,12 +1789,12 @@ function parseIssueKinds(v: string | undefined): IssueKind[] | undefined {
   return ISSUE_KINDS.filter((k) => parts.includes(k));
 }
 
-/** Text for `lay query broken`: summary, then one issue per line (worst first). */
-export function formatIssues(r: IssuesResponse, offset = 0): string {
+/** Text for `lay query broken`: summary, then one issue per line (worst first). `asked`: the severities it was asked for. */
+export function formatIssues(r: IssuesResponse, offset = 0, asked: readonly IssueSeverity[] = SEVERITIES): string {
   const out: string[] = [];
   const kinds = ISSUE_KINDS.filter((k) => (r.byKind[k] ?? 0) > 0).map((k) => `${k} ${r.byKind[k]}`);
-  out.push(`${plural(r.total, 'issue')} · ${issueCountsText(r.counts)}${kinds.length ? ` · ${kinds.join(', ')}` : ''} · typecheck ${typecheckText(r.typecheck)}${r.dependenciesInstalled ? '' : ' · dependencies not installed'}`);
-  for (const e of r.rulesErrors ?? []) out.push(`${RULES_FILE}: ${e.replace(/\r?\n/g, ' ')}`);
+  out.push(`${plural(r.total, 'issue')} · ${SEVERITIES.filter((s) => asked.includes(s)).map((s) => `${r.counts[s]} ${s}`).join(' · ')}${kinds.length ? ` · ${kinds.join(', ')}` : ''} · typecheck ${typecheckText(r.typecheck)}${r.dependenciesInstalled ? '' : ' · dependencies not installed'}`);
+  for (const e of r.rulesErrors ?? []) out.push(rulesProblem(e));
   for (const i of r.issues) out.push(formatIssueLine(i));
   const rest = r.total - offset - r.issues.length;
   if (rest > 0) out.push(`... ${rest} more (--offset ${offset + r.issues.length})`);
@@ -1960,7 +1990,7 @@ async function cmdDiff(args: string[], io: CliIO): Promise<number> {
     io.stdout(USAGE);
     return 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = readArgs({
     args,
     allowPositionals: true,
     strict: true,
@@ -1988,7 +2018,8 @@ async function cmdDiff(args: string[], io: CliIO): Promise<number> {
   const progress = (m: string): void => io.stderr(`  ${m}\n`);
   const project = openProject(io, root, values.config, values.exclude);
   const opts: AnalyzeOptionsV2 = { root, onProgress: progress, ...project.analyzeScope };
-  if (values.tsconfig) opts.tsconfig = path.resolve(io.cwd, values.tsconfig);
+  const tsconfig = resolveTsconfig(io, values.tsconfig);
+  if (tsconfig) opts.tsconfig = tsconfig;
   if (typecheck) opts.typecheck = typecheck;
 
   // The git ref goes first: a mistyped ref fails fast, before a full scan rewrites the saved model.
@@ -2025,6 +2056,19 @@ const QUERY_USAGE: Record<string, string> = {
   cycles: 'cycles [dir]',
   table: 'table [dir] [--kind K] [--sort S]',
   broken: 'broken [dir] [--severity S] [--kind k,..] [--scope <x>] [--filter text] [--limit N] [--offset N]',
+};
+/** What each query takes besides --json and --out. */
+const QUERY_TAKES: Record<string, readonly string[]> = {
+  search: ['kinds', 'limit'],
+  show: ['limit'],
+  deps: ['kinds', 'limit'],
+  callers: ['kinds', 'limit'],
+  flow: ['in', 'depth', 'kinds'],
+  path: ['kinds', 'max'],
+  summary: [],
+  cycles: [],
+  table: ['kind', 'sort', 'dir', 'limit', 'offset', 'parent', 'filter'],
+  broken: ['severity', 'kind', 'scope', 'filter', 'limit', 'offset'],
 };
 
 /** Exact id, else the best search hit (the choice is reported through `note`). */
@@ -2198,6 +2242,33 @@ export function formatTable(t: TableResult, info: { offset: number; sort: string
   return out.join('\n') + '\n';
 }
 
+/** A word for the command line, in quotes when it has a space. */
+const inQuotes = (word: string): string => (/\s/.test(word) ? `'${word}'` : word);
+
+async function cmdProjects(args: string[], io: CliIO): Promise<number> {
+  if (wantsHelp(args)) {
+    io.stdout(USAGE);
+    return 0;
+  }
+  const { values, positionals } = readArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' } } });
+  if (!positionals.length) throw new CliError('usage: lay projects <dir>... [--json]');
+  const { summarizeProject } = await import('./projects.js');
+  const list = await Promise.all(positionals.map((folder) => summarizeProject(path.resolve(io.cwd, folder))));
+  const projects = list.map((p, i) => ({ ...p, folder: positionals[i]! }));
+  if (values.json) {
+    io.stdout(JSON.stringify({ projects }) + '\n');
+    return 0;
+  }
+  const rows = projects.map((p): string[] => {
+    if (p.missing) return [p.folder, 'there is no such folder'];
+    if (!p.counts || p.scannedAt === undefined) return [p.folder, `no saved scan (lay scan ${inQuotes(p.folder)})`];
+    const { nodes, links, errors, warnings } = p.counts;
+    return [p.folder, `scanned ${p.scannedAt.slice(0, 16).replace('T', ' ')} UTC`, `${plural(nodes, 'part')} · ${plural(links, 'connection')} · ${plural(errors, 'error')} · ${plural(warnings, 'warning')}`];
+  });
+  io.stdout(alignRows(rows).join('\n') + '\n');
+  return 0;
+}
+
 async function cmdQuery(args: string[], io: CliIO): Promise<number> {
   const sub = args[0];
   if (sub === undefined || sub === '--help' || sub === '-h' || sub === 'help') {
@@ -2211,7 +2282,7 @@ async function cmdQuery(args: string[], io: CliIO): Promise<number> {
     io.stdout(USAGE);
     return 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = readArgs({
     args: args.slice(1),
     allowPositionals: true,
     strict: true,
@@ -2233,6 +2304,8 @@ async function cmdQuery(args: string[], io: CliIO): Promise<number> {
       scope: { type: 'string' },
     },
   });
+  const other = Object.keys(values).find((name) => name !== 'json' && name !== 'out' && !QUERY_TAKES[sub].includes(name));
+  if (other !== undefined) throw new CliError(`lay query ${sub} does not take --${other} (usage: lay query ${QUERY_USAGE[sub]})`);
   const arity = QUERY_ARITY[sub];
   if (positionals.length < arity) throw new CliError(`usage: lay query ${QUERY_USAGE[sub]}`);
   if (positionals.length > arity + 1) throw new CliError(`too many arguments for "query ${sub}" (usage: lay query ${QUERY_USAGE[sub]})`);
@@ -2240,10 +2313,12 @@ async function cmdQuery(args: string[], io: CliIO): Promise<number> {
   // query only reads, so any folder with a saved model will do
   const outDir = values.out ? path.resolve(io.cwd, values.out) : defaultOutDir(root);
   const model = await loadModel(outDir);
-  if (!model) throw new CliError(`no model at ${modelPath(outDir)}: run "lay scan${positionals[arity] ? ` ${positionals[arity]}` : ''}" first`);
+  // the command that makes this very scan: with the folder and the --out that were asked for
+  const again = ['lay scan', ...(positionals[arity] ? [inQuotes(positionals[arity])] : []), ...(values.out ? ['--out', inQuotes(values.out)] : [])].join(' ');
+  if (!model) throw new CliError(`no model at ${modelPath(outDir)}: run "${again}" first`);
   // query never scans: say which scan the answer comes from (stderr, so --json stays clean)
   const limits = scanLimits(model);
-  if (limits !== undefined) io.stderr(`lay: from the scan saved ${scanAge(model)}${limits && ` (${limits})`}; "lay scan" refreshes it\n`);
+  if (limits !== undefined) io.stderr(`lay: from the scan saved ${scanAge(model)}${limits && ` (${limits})`}; "${again}" refreshes it\n`);
   const ix = new ModelIndex(model, sub === 'broken' ? { rules: await loadRules(root) } : {});
   const json = !!values.json;
   const note = (line: string): void => (json ? io.stderr(line + '\n') : io.stdout(line + '\n'));
@@ -2362,7 +2437,7 @@ async function cmdQuery(args: string[], io: CliIO): Promise<number> {
       const offset = parseIntOption('offset', values.offset, 0, Number.MAX_SAFE_INTEGER) ?? 0;
       opts.offset = offset;
       const r = issuesProjection(ix, opts);
-      emit(r, () => formatIssues(r, offset));
+      emit(r, () => formatIssues(r, offset, sev));
       return 0;
     }
   }

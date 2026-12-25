@@ -6,7 +6,7 @@ import { Icon } from '../frame/icons';
 import { codeIcon } from '../search';
 import { openMenu, selectEntity, useStore } from '../state';
 import { fmtNum } from '../util';
-import { codeMenu, showOnCodeMap } from './code-menu';
+import { codeMenu, hasBox, showOnCodeMap } from './code-menu';
 import { kindWord } from './rows';
 
 export const placeOf = (e: EntitySummary): string => (e.file ? `${e.file}${e.line ? `:${e.line}` : ''}` : '');
@@ -20,14 +20,30 @@ export function CodeIcon({ kind }: { kind: string }) {
   );
 }
 
+/** The first click picks it, and the row may be gone by the second one: that one still goes to the map. */
+function onceMore(id: string, first: MouseEvent): void {
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (e.detail !== 2 || e.timeStamp - first.timeStamp > 600 || !hasBox(id)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      showOnCodeMap(id);
+    },
+    { capture: true, once: true },
+  );
+}
+
 export function Thing({ e, about, count, title }: { e: EntitySummary; /** After the name. */ about?: string; count?: number; title?: string }) {
   const picked = useStore((s) => s.selection?.type === 'entity' && s.selection.id === e.id);
   return (
     <button
       class={`row thing${picked ? ' on' : ''}`}
       title={title ?? [e.name, placeOf(e), about].filter(Boolean).join('\n')}
-      onClick={() => selectEntity(e.id)}
-      onDblClick={() => showOnCodeMap(e.id)}
+      onClick={(ev) => {
+        selectEntity(e.id);
+        if (ev.detail === 1) onceMore(e.id, ev);
+      }}
       onContextMenu={(ev) => openMenu(ev, codeMenu(e))}
     >
       <CodeIcon kind={e.kind} />

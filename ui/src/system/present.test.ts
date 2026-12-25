@@ -17,16 +17,16 @@ describe('edges', () => {
     expect(edgeClass(edge('depends-on'))).toBe('se sek-depends-on');
     expect(edgeClass(edge('http', true))).toBe('se sek-http se-intended se-missing');
     expect(edgeClass(edge('connects', true))).toBe('se sek-connects se-intended se-confirmed');
-    expect(edgeLabel(edge('webhook'), m.styles)).toBe('webhook · inferred');
-    expect(edgeLabel(edge('http', true), m.styles)).toBe('http · map · ✗ missing');
-    expect(edgeLabel(edge('connects', true))).toBe('connects · map · ✓ confirmed');
+    expect(edgeLabel(edge('webhook'), m.styles)).toBe('webhook · worked out');
+    expect(edgeLabel(edge('http', true), m.styles)).toBe('http · in your map, not found');
+    expect(edgeLabel(edge('connects', true))).toBe('connects · in your map, found');
     expect(edgeClass(edge('webhook'), { ...NO_STATE, dimmed: true })).toContain('se-dim');
   });
 
   it('tooltips name both ends and count evidence', () => {
     const t = edgeTooltip(edge('writes'), (id) => idx.byId.get(id)!.name, m.styles);
     expect(t).toContain('intake-shippo → shipment');
-    expect(t).toContain('1 link(s) · 2 evidence site(s)');
+    expect(t).toContain('1 link · 2 places in the code');
     expect(edgeStrokeWidth(edge('writes'))).toBe(1);
   });
 });

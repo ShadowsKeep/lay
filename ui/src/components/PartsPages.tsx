@@ -32,7 +32,7 @@ export function PacksPage({ id }: { id?: string }) {
       <div class="system-view">
         <div class="sv-page">
           <h1 class="sv-page-h">{id}</h1>
-          {one.length ? <PackList packs={one} root={model!.root} /> : <p>This pack is no longer in the scan.</p>}
+          {one.length ? <PackList packs={one} root={model!.root} one /> : <p>This pack is no longer in the scan.</p>}
         </div>
       </div>
     );

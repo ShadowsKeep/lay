@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IssueView } from '../../../src/model/api';
 import type { SystemIssue } from '../../../src/system/types';
-import { insideOf, kindName, narrowed, notChecked, problemFiles, problemKinds, problemsOf, shownProblems, type Problem } from './problems';
+import { insideOf, kindName, missingOf, narrowed, notChecked, type Problem, problemFiles, problemKinds, problemsOf, shownProblems } from './problems';
 
 const code = (file: string, line: number, severity: string, message = 'm', extra = {}) => ({ id: `${file}${line}${message}`, kind: 'unresolved-import', severity, message, file, line, col: 3, text: 'x', scope: `file:${file}`, target: 't', scopeSummary: { id: `file:${file}` }, ...extra }) as unknown as IssueView;
 const part = (file: string, line: number, severity: string, message = 'p') => ({ id: `p${file}${line}`, kind: 'env/undeclared', pack: 'env', severity, message, file, line, col: 1, text: 'y', node: 'n', target: 't' }) as SystemIssue;
@@ -66,12 +66,13 @@ describe('the Problems page', () => {
     // how bad: without the ones of a kind that is off. Kinds: without the ones that are not bad enough
     expect(r.bySeverity).toEqual({ error: 1, warn: 2, info: 2 });
     expect(r.byKind).toEqual([
-      ['unresolved-import', 1],
-      ['import-cycle', 1],
-      ['http/unknown-endpoint', 1],
-      ['call-mismatch', 1],
-      ['env/undeclared', 0],
-      ['orphan-file', 0],
+      ['unresolved-import', 1, 0],
+      ['import-cycle', 1, 0],
+      ['http/unknown-endpoint', 1, 0],
+      ['call-mismatch', 1, 0],
+      // none that is shown, and one that is switched off
+      ['env/undeclared', 0, 1],
+      ['orphan-file', 0, 1],
     ]);
   });
 
@@ -108,6 +109,21 @@ describe('the Problems page', () => {
       'The packages are not installed, so what they contain is not known.',
       'lay.rules.json: no such folder',
     ]);
+    expect(notChecked(null, ['lay.rules.json: rules[1] ("half a rule"): "to" must be a non-empty string (rule skipped)', 'lay.rules.json: rules[0]: is wrong', 'lay.rules.json is not valid JSON: x'])).toEqual([
+      'lay.rules.json: rule 2 ("half a rule"): "to" must be a non-empty string (rule skipped)',
+      'lay.rules.json: rule 1: is wrong',
+      'lay.rules.json is not valid JSON: x',
+    ]);
     expect(notChecked(null, [])).toEqual([]);
+  });
+});
+
+describe('a list with only one half of the problems', () => {
+  it('says which half is still being read, or could not be read', () => {
+    expect(missingOf({ read: true }, { read: true })).toEqual([]);
+    expect(missingOf({ read: false }, { read: true })).toEqual(['Problems in the code are not here yet. Still reading...']);
+    expect(missingOf({ read: true }, { read: false, error: 'the disk is busy' })).toEqual(['Problems between the parts could not be read: the disk is busy']);
+    // an old list stays, and is called that
+    expect(missingOf({ read: true, error: 'the disk is busy' }, { read: true })).toHaveLength(1);
   });
 });

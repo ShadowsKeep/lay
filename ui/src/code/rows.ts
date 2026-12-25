@@ -1,7 +1,7 @@
 /** The rows of the lists about the code. Pure (unit tested). */
 import type { Cycle, EntitySummary, FlowNode } from '../../../src/model/api';
 import type { RelationKind } from '../../../src/model/types';
-import { ENTITY_KINDS, RELATION_KINDS, baseName, fmtNum, parseRelationId, relationLabel } from '../util';
+import { ENTITY_KINDS, RELATION_KINDS, baseName, many, parseRelationId, relationLabel } from '../util';
 
 // ------------------------------------------------------------------ words
 
@@ -11,10 +11,10 @@ const KIND: Record<string, readonly [string, string?]> = {
   interface: ['interface'], type: ['type'], enum: ['enum'], variable: ['variable'], property: ['property', 'properties'], external: ['outside package'],
 };
 const LINK: Record<RelationKind, readonly [string, string?]> = {
-  imports: ['import'], exports: ['export'], calls: ['call'], references: ['reference'], renders: ['render'], extends: ['extends', 'extends'], implements: ['implements', 'implements'],
+  imports: ['import'], exports: ['export'], calls: ['call'], references: ['reference'], renders: ['render'], extends: ['class extended', 'classes extended'], implements: ['interface implemented', 'interfaces implemented'],
 };
 
-export const many = (n: number, one: string, more = `${one}s`): string => `${fmtNum(n)} ${n === 1 ? one : more}`;
+export { many };
 export const kindWord = (kind: string): string => KIND[kind]?.[0] ?? kind;
 export const kindsWord = (kind: string): string => KIND[kind]?.[1] ?? `${kindWord(kind)}s`;
 

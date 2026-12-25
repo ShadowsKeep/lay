@@ -98,6 +98,15 @@ describe('live HTTP API', () => {
     expect((await call(port, 'GET', '/api/live/nothing')).status).toBe(404);
   });
 
+  it('says where on the map a call belongs, or why nowhere', async () => {
+    const { port } = await start();
+    const where = async (o: unknown) => (await call(port, 'GET', `/api/live/where?call=${encodeURIComponent(JSON.stringify(o))}`)).json;
+    const source = { collector: 'node', service: 'web' };
+    expect(await where({ kind: 'http-out', source, method: 'POST', host: 'api', port: 3000, path: '/orders' })).toEqual({ id: 'http|compose:service:web|http:endpoint:api:POST /orders' });
+    expect(await where({ kind: 'function-run', source, attrs: { function: 'nobody-knows' } })).toEqual({ reason: 'unknown-function' });
+    for (const bad of ['', '?call=', '?call=%7B', '?call=%5B%5D', '?call=%7B%22kind%22%3A1%7D']) expect((await call(port, 'GET', `/api/live/where${bad}`)).status, bad).toBe(400);
+  });
+
   it('accepts gzip and never stores query strings or ids', async () => {
     const { port, store } = await start();
     const body = gzipSync(JSON.stringify(envelope([event({ method: 'GET', path: '/orders/12345?token=hunter2' })])));

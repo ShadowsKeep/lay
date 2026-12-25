@@ -20,7 +20,7 @@ interface Slot<T> extends AsyncState<T> {
  * (used for live model updates). `fn` returning null means "nothing to fetch".
  * Stale responses (superseded key/refresh, or unmounted) are ignored.
  */
-export function useAsync<T>(fn: () => Promise<T> | null, key: string, refresh = 0): AsyncState<T> {
+export function useAsync<T>(fn: () => Promise<T> | null, key: string, refresh: number | string = 0): AsyncState<T> {
   const [slot, setSlot] = useState<Slot<T>>({ key, data: undefined, error: null, loading: true });
   const fnRef = useRef(fn);
   fnRef.current = fn;

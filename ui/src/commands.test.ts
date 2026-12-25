@@ -24,11 +24,68 @@ const press = (key: string, mods: { ctrl?: boolean; shift?: boolean; alt?: boole
 beforeEach(() => load());
 afterEach(() => vi.unstubAllGlobals());
 
+describe('with the settings open over the page', () => {
+  const ctrl = (key: string, shift = false) => all.C.keyDown(press(key, { ctrl: true, shift }), {});
+  it('keys do not change what is behind them, and are still not the browser\'s', () => {
+    const { S } = all;
+    S.openPage({ kind: 'map' }, true);
+    ctrl(',');
+    expect(S.store.state.box).toBe('settings');
+    const before = [S.store.state.sizes, S.store.state.main, S.store.state.liveOn];
+    for (const key of ['b', 'j']) expect(ctrl(key), key).toBe(true);
+    for (const key of ['m', 'e', 'g', 'x']) expect(ctrl(key, true), key).toBe(true);
+    expect([S.store.state.sizes, S.store.state.main, S.store.state.liveOn]).toEqual(before);
+    expect(S.store.state.box).toBe('settings');
+  });
+
+  it('Ctrl+W closes them, and Ctrl+P, Ctrl+Shift+P and Ctrl+K Ctrl+S put something else in their place', () => {
+    const { S } = all;
+    const tabs = S.store.state.main;
+    ctrl(',');
+    ctrl('w');
+    expect([S.store.state.box, S.store.state.main]).toEqual([null, tabs]);
+    ctrl(',');
+    ctrl('k');
+    ctrl('s');
+    expect(S.store.state.box).toBe('keys');
+    ctrl('P', true);
+    expect([S.store.state.box, S.store.state.search]).toEqual([null, '>']);
+    ctrl(',');
+    expect([S.store.state.box, S.store.state.search]).toEqual(['settings', null]);
+  });
+});
+
+describe('the list of themes', () => {
+  it('opened by its key a second time goes on, and Escape gives the old theme back', () => {
+    const { S, C } = all;
+    const open = () => (C.keyDown(press('k', { ctrl: true }), {}), C.keyDown(press('t', { ctrl: true }), {}));
+    S.setThemeChoice('dark');
+    open();
+    S.store.state.pick!.items.find((i) => i.text === 'Light')!.look!();
+    open();
+    C.keyDown(press('Escape'), {});
+    expect([S.store.state.pick, S.store.state.theme]).toEqual([null, 'dark']);
+  });
+});
+
+describe('the panel', () => {
+  it('closes with the key of the list that is shown, also where the details have a column of their own', () => {
+    const { S, C } = all;
+    S.openPage({ kind: 'map' }, true);
+    S.togglePanel();
+    C.run('workbench.actions.view.problems');
+    expect(S.store.state.sizes.panelOpen).toBe(false);
+    C.run('workbench.actions.view.problems');
+    expect([S.store.state.sizes.panelOpen, S.panelShown(S.store.state)]).toEqual([true, 'problems']);
+  });
+});
+
 describe('the commands', () => {
   it('have an id, a name and keys of their own', () => {
     const { COMMANDS } = all.C;
     expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length);
     const names = COMMANDS.filter((c) => !c.hidden).map((c) => all.C.nameOf(c));
+    expect(names.filter((n) => /^(\w+): \1\b/.test(n))).toEqual([]);
     expect(new Set(names).size).toBe(names.length);
     const keys = COMMANDS.flatMap((c) => c.keys ?? []);
     expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
@@ -173,7 +230,7 @@ describe('without a folder', () => {
 
   it('those that need its page are not there with one', () => {
     const ids = all.C.findCommands('', []).map((f) => f.command.id);
-    expect(ids.filter((id) => id.startsWith('lay.kit.') || id === 'workbench.action.openWalkthrough')).toEqual([]);
+    expect(ids.filter((id) => id.startsWith('lay.kit.') || id === 'workbench.action.openWalkthrough')).toEqual(['workbench.action.openWalkthrough']);
   });
 });
 

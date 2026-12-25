@@ -2,7 +2,7 @@
  * The temporary folder a ref is written to: outside the project, and removed when the work ends, on process
  * exit and on a signal. A hard kill cannot be caught; what stays then is a copy in the temp folder only.
  */
-import { mkdtempSync, promises as fsp, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, promises as fsp, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gitRepoAround, isFullPath, isHomeWorkTree, isSameOrInside } from '../store/outdir.js';
@@ -60,6 +60,7 @@ export class TempFolder {
     const set = os.tmpdir();
     // a relative one is relative to wherever lay happens to run, which may be another project
     if (!isFullPath(set)) throw new GitError(`the temporary folder ${set} is not an absolute path; set TEMP (or TMPDIR) to a folder outside every project`);
+    if (!existsSync(set)) throw new GitError(`the temporary folder ${set} does not exist; make it, or set TEMP (or TMPDIR) to another folder`);
     const base = realpathSync.native(set);
     if (projects.some((p) => isSameOrInside(base, p))) {
       throw new GitError(`the temporary folder ${base} is inside the scanned project or its repository; set TEMP (or TMPDIR) to a folder outside it`);

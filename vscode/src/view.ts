@@ -25,7 +25,7 @@ function side(title: string, groups: TouchGroup[], total: number): Row {
     const children = g.items.map((i) => row(i.name, i.relation, i.at));
     return { ...row(g.name, g.relation, g.at), ...(children.length > 1 ? { children } : {}) };
   });
-  if (total > groups.length) children.push({ label: `… and ${total - groups.length} more` });
+  if (total > groups.length) children.push({ label: `… and ${total - groups.length} more, on the map`, command: 'lay.showOnMap' });
   return { label: `${title} (${total})`, children };
 }
 
@@ -34,10 +34,10 @@ export function touchRows(response: TouchesResponse): Row[] {
   if (response.issueTotal) {
     const children: Row[] = response.issues.map((i) => {
       const at = { file: response.file, line: i.line };
-      return { label: i.kind.replace(/-/g, ' '), detail: where(at), at };
+      return { label: i.message, detail: where(at), at };
     });
-    if (response.issueTotal > children.length) children.push({ label: `… and ${response.issueTotal - children.length} more` });
-    rows.push({ label: `Issues (${response.issueTotal})`, children });
+    if (response.issueTotal > children.length) children.push({ label: `… and ${response.issueTotal - children.length} more, on the map`, command: 'lay.showOnMap' });
+    rows.push({ label: `Problems (${response.issueTotal})`, children });
   }
   if (response.system === 'pending') rows.push({ label: 'Database and service links: still scanning' });
   if (response.system === 'failed') rows.push({ label: 'Database and service links: the scan failed', command: 'lay.showLog' });

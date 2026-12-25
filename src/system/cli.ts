@@ -5,7 +5,7 @@
  */
 import { statSync } from 'node:fs';
 import * as path from 'node:path';
-import { parseArgs } from 'node:util';
+import { readArgs } from '../args.js';
 import { type IssueSeverity, type Model, compareStrings } from '../model/types.js';
 import { type MapTestReport, mapTestReport } from './packs/map/report.js';
 import { saveSystem } from './persist.js';
@@ -33,8 +33,13 @@ interface Options {
   project: Project;
 }
 
+/** What only `lay test --live` takes (src/live/cli.ts). */
+const LIVE_ONLY = /^--(?:strict|window|since|require-observable|all)(?:=|$)/;
+
 function parseOptions(command: SystemCommand, argv: string[], io: SystemCliIO): Options {
-  const { values, positionals } = parseArgs({
+  const live = command === 'test' ? argv.find((a) => LIVE_ONLY.test(a)) : undefined;
+  if (live !== undefined) throw new Error(`${live.replace(/=.*/, '')} is for the test against live traffic: lay test --live ${live}`);
+  const { values, positionals } = readArgs({
     args: argv,
     allowPositionals: true,
     strict: true,
@@ -123,10 +128,12 @@ function countBy(values: string[]): string {
   );
 }
 
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
 export function formatSystemSummary(system: SystemModel): string {
   const applied = system.packs.filter((p) => p.applied).map((p) => p.name);
   const lines = [
-    `system · ${system.rootName} · ${system.nodes.length} nodes · ${system.links.length} links · ${system.issues.length} issues`,
+    `system · ${system.rootName} · ${count(system.nodes.length, 'node')} · ${count(system.links.length, 'link')} · ${count(system.issues.length, 'issue')}`,
     `packs   ${applied.join(', ') || 'none apply'}`,
     `nodes   ${countBy(system.nodes.map((n) => n.kind))}`,
     `links   ${countBy(system.links.map((l) => l.kind))}`,
@@ -159,7 +166,8 @@ export function formatMapReport(report: MapTestReport, rootName: string): string
     for (const a of f.assertions) {
       const mark = a.status === 'pass' ? '✓' : a.status === 'fail' ? '✗' : '-';
       lines.push(`  ${mark} ${String(a.line).padStart(width)}  ${a.label}`);
-      if (a.message && a.status !== 'pass') lines.push(`    ${' '.repeat(width)}  ${a.message}`);
+      // also for a line that passes: it says which code made it pass, so that a wrong match can be seen
+      if (a.message) lines.push(`    ${' '.repeat(width)}  ${a.message}`);
     }
   }
   const skipped = report.files.reduce((n, f) => n + f.assertions.filter((a) => a.status === 'skip').length, 0);

@@ -10,13 +10,20 @@ import { api } from '../api';
 import { iconPath } from '../frame/icons';
 import { IconButton } from '../frame/TitleRow';
 import { textWidth } from '../measure';
+import { codeMenu } from '../code/code-menu';
+import { kindWord, linksText } from '../code/rows';
+import { item } from '../frame/menus';
 import { codeIcon } from '../search';
+import { anchorTransform, inSight } from '../system/layout';
+import { useGrab, type Transform } from './grab';
 import { codeMap } from './handle';
+import { isStep, nextBox } from './step';
 import { ErrorBox, Loading } from '../components/common';
 import { useActiveRev, useAsync } from '../hooks';
 import { badgeFor, countsLabel } from '../issues';
 import {
   openBroken,
+  openMenu,
   requestFit,
   select,
   setExpanded,
@@ -30,9 +37,9 @@ import {
   errorMessage,
   fmtNum,
   fmtCompact,
-  idTouchesFiles,
+  isStructureKind,
   isSyntheticNode,
-  kindsSummary,
+  many,
   MAP_LIMIT_STEP,
 } from '../util';
 import { EMPTY_OVERLAY, computeDiffOverlay, type DiffOverlay } from './diffOverlay';
@@ -49,7 +56,7 @@ import {
   headerCounts,
   pathFor,
   readLayout,
-  resolveParents,
+  touchedBy,
   type LayoutInput,
   type MapLayout,
   type PEdge,
@@ -58,12 +65,8 @@ import {
 
 const MIN_K = 0.03;
 const MAX_K = 4;
-
-interface Transform {
-  x: number;
-  y: number;
-  k: number;
-}
+/** The zoom buttons and the words of the lines stand below the whole map. */
+const KEY_ROOM = 44;
 
 export function MapView({ active }: { active: boolean }) {
   const rev = useStore((s) => s.dataRev);
@@ -77,6 +80,7 @@ export function MapView({ active }: { active: boolean }) {
   const issuesOnly = useStore((s) => s.mapIssuesOnly);
   const hasDiff = useStore((s) => !!s.meta?.hasDiff);
   const fitToken = useStore((s) => s.fitToken);
+  const showToken = useStore((s) => s.showToken);
   const selection = useStore((s) => s.selection);
   const selAncestors = useStore((s) => s.selAncestors);
   const flash = useStore((s) => s.flash);
@@ -120,6 +124,7 @@ export function MapView({ active }: { active: boolean }) {
   const [layoutGraph, setLayoutGraph] = useState<AggregateGraph | null>(null);
   const [busy, setBusy] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
+  const [attempt, setTry] = useState(0);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -133,7 +138,7 @@ export function MapView({ active }: { active: boolean }) {
     } catch (e) {
       setLayout(gridLayout(input));
       setLayoutGraph(graph);
-      setLayoutError(`graph build failed: ${errorMessage(e)}`);
+      setLayoutError(errorMessage(e));
       setBusy(false);
       return;
     }
@@ -146,7 +151,7 @@ export function MapView({ active }: { active: boolean }) {
           setLayoutError(null);
         } catch (e) {
           setLayout(gridLayout(input));
-          setLayoutError(`layout read failed: ${errorMessage(e)}`);
+          setLayoutError(errorMessage(e));
         }
         setLayoutGraph(graph);
         setBusy(false);
@@ -155,11 +160,11 @@ export function MapView({ active }: { active: boolean }) {
         if (err instanceof LayoutSuperseded || my !== seq.current) return;
         setLayout(gridLayout(input));
         setLayoutGraph(graph);
-        setLayoutError(`ELK layout failed (${errorMessage(err)}): showing grid fallback`);
+        setLayoutError(errorMessage(err));
         setBusy(false);
       },
     );
-  }, [graphKey, extraKey]);
+  }, [graphKey, extraKey, attempt]);
 
   // ---------------------------------------------------------------- viewport
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -171,6 +176,8 @@ export function MapView({ active }: { active: boolean }) {
   /** true until the user pans/zooms: container resizes then keep the graph fitted */
   const autoFit = useRef(true);
   const lastIdsKey = useRef('');
+  /** The box of what is picked, or the closed one that it is in. */
+  const shownId = useRef<string | null>(null);
   const [zoomPct, setZoomPct] = useState(100);
 
   const applyTf = () => {
@@ -192,8 +199,34 @@ export function MapView({ active }: { active: boolean }) {
     }
     pendingFit.current = false;
     autoFit.current = true;
-    tf.current = fitTransform(l.width, l.height, w, h);
+    tf.current = fitTransform(l.width, l.height, w, Math.max(h - KEY_ROOM, h / 2));
     applyTf();
+  };
+  /** Moved by hand: not fitted any more, and never quite out of the window. */
+  const moveTo = (next: Transform) => {
+    const l = layoutRef.current;
+    const { w, h } = size.current;
+    tf.current = l && w && h ? { k: next.k, x: inSight(next.x, l.width * next.k, w), y: inSight(next.y, l.height * next.k, h) } : next;
+    autoFit.current = false;
+    applyTf();
+  };
+  /** The box that was opened or closed, and where it stood. */
+  const turned = useRef<{ id: string; sx: number; sy: number } | null>(null);
+  /** What the map was asked to show, until it has a box. */
+  const wanted = useRef(false);
+  const reveal = (id: string | null): boolean => {
+    const b = layoutRef.current?.nodes.find((n) => n.id === id);
+    const { w, h } = size.current;
+    if (!b || !w || !h) return false;
+    const { x, y, k } = tf.current;
+    const [left, top] = [b.x * k + x, b.y * k + y];
+    // of an open box its name is enough
+    const tall = b.container ? HEADER_H : b.h;
+    if (left >= 0 && left + Math.min(b.w * k, 80) <= w && top >= 0 && top + tall * k <= h - KEY_ROOM) return true;
+    tf.current = anchorTransform({ ...b, h: tall }, left, top, w, h - KEY_ROOM, k);
+    autoFit.current = false;
+    applyTf();
+    return true;
   };
 
   useEffect(() => {
@@ -214,16 +247,38 @@ export function MapView({ active }: { active: boolean }) {
     const idsKey = layout.nodes.map((n) => n.id).sort().join('\n');
     if (idsKey !== lastIdsKey.current) {
       lastIdsKey.current = idsKey;
-      fit();
+      const box = turned.current && layout.nodes.find((n) => n.id === turned.current!.id);
+      const { w, h } = size.current;
+      // the map was moved by hand: it stays, with the box that was opened or closed where it was
+      if (!autoFit.current && box && w && h) {
+        tf.current = anchorTransform(box, turned.current!.sx, turned.current!.sy, w, h, tf.current.k);
+        applyTf();
+      } else fit();
     } else {
       applyTf();
     }
+    turned.current = null;
     hoverCache.current = null;
+    if (wanted.current && reveal(shownId.current)) wanted.current = !selNodeId;
   }, [layout]);
+
+  useEffect(() => {
+    if (!showToken) return;
+    wanted.current = true;
+    if (reveal(shownId.current)) wanted.current = !selNodeId;
+  }, [showToken]);
 
   useEffect(() => {
     if (fitToken) fit();
   }, [fitToken]);
+
+  const zoomToken = useStore((s) => s.zoomToken);
+  const zoomed = useRef(zoomToken.n);
+  useEffect(() => {
+    if (zoomToken.n === zoomed.current) return;
+    zoomed.current = zoomToken.n;
+    zoom(zoomToken.by);
+  }, [zoomToken]);
 
   // wheel zoom (non-passive so preventDefault works)
   useEffect(() => {
@@ -237,62 +292,22 @@ export function MapView({ active }: { active: boolean }) {
       const { x, y, k } = tf.current;
       const unit = e.deltaMode === 1 ? 0.05 : e.deltaMode === 2 ? 0.5 : 0.0015;
       const k2 = Math.min(MAX_K, Math.max(MIN_K, k * Math.exp(-e.deltaY * unit)));
-      tf.current = { k: k2, x: cx - (cx - x) * (k2 / k), y: cy - (cy - y) * (k2 / k) };
-      autoFit.current = false;
-      applyTf();
+      moveTo({ k: k2, x: cx - (cx - x) * (k2 / k), y: cy - (cy - y) * (k2 / k) });
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
   }, [hasSvg]);
 
-  // drag-pan with a movement threshold; the click after a pan is swallowed
-  const drag = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
-  const suppressClick = useRef(false);
-  const onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    suppressClick.current = false;
-    drag.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: tf.current.x, oy: tf.current.y, moved: false };
-  };
-  const onPointerMove = (e: PointerEvent) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const dx = e.clientX - d.sx;
-    const dy = e.clientY - d.sy;
-    if (!d.moved && Math.abs(dx) + Math.abs(dy) > 4) {
-      d.moved = true;
-      try {
-        svgRef.current?.setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-      svgRef.current?.classList.add('panning');
-    }
-    if (d.moved) {
-      tf.current = { ...tf.current, x: d.ox + dx, y: d.oy + dy };
-      autoFit.current = false;
-      applyTf();
-    }
-  };
-  const endDrag = (e: PointerEvent) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    if (d.moved) {
-      suppressClick.current = true;
-      try {
-        svgRef.current?.releasePointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-    }
-    svgRef.current?.classList.remove('panning');
-    drag.current = null;
-  };
-  const onClickCapture = (e: MouseEvent) => {
-    if (suppressClick.current) {
-      suppressClick.current = false;
-      e.stopPropagation();
-      e.preventDefault();
-    }
+  const grab = useGrab({ svg: svgRef, tf, moveTo, min: MIN_K, max: MAX_K, moving: 'panning' });
+
+  /** On a box, what can be done with it. Beside the boxes, what can be done with the map. */
+  const onContextMenu = (e: MouseEvent) => {
+    const id = (e.target as Element).closest('.n')?.getAttribute('data-nid');
+    const node = id ? layout?.nodes.find((n) => n.id === id)?.node : undefined;
+    if (!node) return openMenu(e, [item('lay.map.fit'), '-', item('lay.codeMap.unfold'), item('lay.map.foldAll'), '-', item('lay.reload')]);
+    if (isSyntheticNode(node)) return openMenu(e, []);
+    select({ type: 'entity', id: node.id });
+    openMenu(e, [...(node.expandable ? [{ text: node.expanded ? 'Collapse' : 'Expand', on: () => turn(layout!.nodes.find((n) => n.id === node.id)!) }, '-' as const] : []), ...codeMenu(node)]);
   };
 
   // ---------------------------------------------------------------- hover (direct DOM)
@@ -354,12 +369,12 @@ export function MapView({ active }: { active: boolean }) {
     svgRef.current?.classList.add('hovering');
   };
   const hoverNode = (id: string) => {
-    if (drag.current?.moved) return;
+    if (grab.moved.current) return;
     const adj = adjacency.get(id);
     hoverIds(adj ? adj.nodes : [id], adj ? adj.edges : []);
   };
   const hoverEdge = (e: PEdge) => {
-    if (drag.current?.moved) return;
+    if (grab.moved.current) return;
     hoverIds([e.from, e.to], [e.key]);
   };
 
@@ -371,23 +386,10 @@ export function MapView({ active }: { active: boolean }) {
     selAncId = selAncestors.ancestors.find((a) => visibleIds.has(a)) ?? null;
   }
   const selEdge = selection?.type === 'edge' ? selection : null;
+  shownId.current = selNodeId ?? selAncId;
 
   const flashIds = useMemo(() => {
-    const out = new Set<string>();
-    if (!flash || !layoutGraph) return out;
-    const touched = (layoutGraph.nodes ?? []).filter((n) => idTouchesFiles(n.id, flash.files)).map((n) => n.id);
-    const parents = resolveParents(layoutGraph.nodes ?? []);
-    const covered = new Set<string>();
-    for (const id of touched) {
-      let p = parents.get(id);
-      let guard = 0;
-      while (p && guard++ < 64) {
-        covered.add(p);
-        p = parents.get(p);
-      }
-    }
-    for (const id of touched) if (!covered.has(id)) out.add(id);
-    return out;
+    return flash && layoutGraph ? touchedBy(layoutGraph.nodes ?? [], flash.files) : new Set<string>();
   }, [flash, layoutGraph]);
 
   // ---------------------------------------------------------------- actions
@@ -396,9 +398,7 @@ export function MapView({ active }: { active: boolean }) {
     const [w, h] = [wrapRef.current?.clientWidth ?? 0, wrapRef.current?.clientHeight ?? 0];
     const { x, y, k } = tf.current;
     const k2 = Math.min(MAX_K, Math.max(MIN_K, k * by));
-    tf.current = { k: k2, x: w / 2 - (w / 2 - x) * (k2 / k), y: h / 2 - (h / 2 - y) * (k2 / k) };
-    autoFit.current = false;
-    applyTf();
+    moveTo({ k: k2, x: w / 2 - (w / 2 - x) * (k2 / k), y: h / 2 - (h / 2 - y) * (k2 / k) });
   };
   const expandLevel = () => {
     if (!graph) return;
@@ -411,11 +411,27 @@ export function MapView({ active }: { active: boolean }) {
       codeMap.unfold = undefined;
     };
   });
-  const onNodeDbl = (n: PNode) => {
+  /** Opens or closes a box. */
+  const turn = (n: PNode) => {
     if (!layoutGraph || isSyntheticNode(n.node)) return;
     if (n.node.expandable || n.node.expanded || store.state.expanded.includes(n.id)) {
+      turned.current = { id: n.id, sx: n.x * tf.current.k + tf.current.x, sy: n.y * tf.current.k + tf.current.y };
       toggleExpanded(n.id, descendantsInGraph(layoutGraph, n.id));
     }
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const boxes = layout?.nodes.filter((n) => !isSyntheticNode(n.node)) ?? [];
+    const at = boxes.find((n) => n.id === shownId.current);
+    if (isStep(e.key)) {
+      const to = nextBox(boxes, at?.id, e.key);
+      if (!to) return;
+      select({ type: 'entity', id: to });
+      reveal(to);
+    } else if (e.key === 'Enter' && at) turn(at);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   // ---------------------------------------------------------------- render
@@ -439,11 +455,11 @@ export function MapView({ active }: { active: boolean }) {
           </span>
           {graph.hidden > MAP_LIMIT_STEP ? (
             <button class="btn" onClick={() => store.set({ mapLimit: mapLimit + MAP_LIMIT_STEP })}>
-              show {fmtNum(MAP_LIMIT_STEP)} more
+              Show {fmtNum(MAP_LIMIT_STEP)} More
             </button>
           ) : null}
-          <button class="btn" onClick={() => store.set({ mapLimit: 0 })} title="draw every part: a big project can take a while">
-            show all
+          <button class="btn" onClick={() => store.set({ mapLimit: 0 })} title="Draw every part: a big project can take a while">
+            Show All
           </button>
         </div>
       ) : null}
@@ -453,11 +469,14 @@ export function MapView({ active }: { active: boolean }) {
           <svg
             ref={svgRef}
             class={`map-svg${issuesOnly ? ' issues-only' : ''}`}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-            onClickCapture={onClickCapture}
+            {...grab.on}
+            onClick={() => select(null)}
+            // lower case: in an SVG the other way of writing it is no attribute at all
+            tabindex={0}
+            role="group"
+            aria-label="The code as boxes: go with the arrow keys, open with Enter"
+            onKeyDown={onKeyDown}
+            onContextMenu={onContextMenu}
           >
             <g ref={vpRef}>
               {layout.nodes.filter((n) => n.container).map((n) => (
@@ -470,7 +489,7 @@ export function MapView({ active }: { active: boolean }) {
                   diff={overlay.nodeStatus.get(n.id)}
                   onHover={hoverNode}
                   onLeave={clearHover}
-                  onDbl={onNodeDbl}
+                  onTurn={turn}
                 />
               ))}
               <g class="edges">
@@ -495,7 +514,7 @@ export function MapView({ active }: { active: boolean }) {
                   diff={overlay.nodeStatus.get(n.id)}
                   onHover={hoverNode}
                   onLeave={clearHover}
-                  onDbl={onNodeDbl}
+                  onTurn={turn}
                 />
               ))}
             </g>
@@ -506,7 +525,14 @@ export function MapView({ active }: { active: boolean }) {
             <ErrorBox error={agg.error} what="newest code" />
           </div>
         ) : null}
-        {layoutError ? <div class="map-overlay-msg warn">{layoutError}</div> : null}
+        {layoutError ? (
+          <div class="map-overlay-msg warn" title={layoutError}>
+            The boxes stand in rows: placing them by their links did not work.{' '}
+            <button class="text-link" onClick={() => setTry((n) => n + 1)}>
+              Try Again
+            </button>
+          </div>
+        ) : null}
         {showDiff && diffSt.error ? (
           <div class="map-overlay-msg">
             <ErrorBox error={diffSt.error} what="changes" />
@@ -514,9 +540,9 @@ export function MapView({ active }: { active: boolean }) {
         ) : null}
         {layout?.nodes.length ? (
           <div class="sv-zoom" role="group" aria-label="Zoom">
-            <IconButton name="minus" label="Zoom Out" on={() => zoom(1 / 1.25)} />
+            <IconButton name="minus" label="Zoom Out" hint="-" on={() => zoom(1 / 1.25)} />
             <span class="sv-zoom-n">{zoomPct}%</span>
-            <IconButton name="plus" label="Zoom In" on={() => zoom(1.25)} />
+            <IconButton name="plus" label="Zoom In" hint="=" on={() => zoom(1.25)} />
             <IconButton name="fit" label="Fit to Window" hint="f" on={requestFit} />
           </div>
         ) : null}
@@ -537,7 +563,7 @@ interface NodeProps {
   diff?: 'added' | 'changed';
   onHover: (id: string) => void;
   onLeave: () => void;
-  onDbl: (n: PNode) => void;
+  onTurn: (n: PNode) => void;
 }
 
 function nodeClass(base: string, p: NodeProps): string {
@@ -556,14 +582,15 @@ function nodeClass(base: string, p: NodeProps): string {
 
 function nodeTitle(p: PNode): string {
   const n = p.node;
-  if (isSyntheticNode(n)) return `${n.name || n.id}\nexternal packages (not an entity)`;
+  if (isSyntheticNode(n)) return 'The packages from outside that this code uses';
   const iss = countsLabel(n.issues);
+  const structure = isStructureKind(n.kind);
   return [
-    n.id,
-    `${n.kind}, ${n.files} files, ${n.symbols} symbols, ${n.loc} lines`,
-    `used by ${n.degreeIn}, uses ${n.degreeOut}`,
-    iss ? `problems: ${iss}` : '',
-    n.expandable ? (n.expanded ? 'double-click to collapse' : 'double-click to expand') : '',
+    `${pathOf(n.id) || displayName(n)} (${kindWord(n.kind)})`,
+    n.kind === 'external' ? '' : [structure ? many(n.files, 'file') : '', n.symbols ? (structure ? many(n.symbols, 'thing', 'things') + ' in the code' : `${many(n.symbols, 'thing')} inside`) : '', many(n.loc, 'line')].filter(Boolean).join(', '),
+    `Used by ${n.degreeIn}, uses ${n.degreeOut}`,
+    iss ? `Problems: ${iss}` : '',
+    n.expandable ? (n.expanded ? 'Double-click to close it' : 'Double-click to open it') : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -586,7 +613,7 @@ function Problems({ n, x }: { n: PNode; x: number }) {
       }}
       onDblClick={(e) => e.stopPropagation()}
     >
-      <title>{`${countsLabel(n.node.issues)}\nclick: show the problems in it`}</title>
+      <title>{`${countsLabel(n.node.issues)}\nClick to see them`}</title>
       <rect x={-w} width={w} height={16} rx={8} />
       <text x={-w / 2} y={12} text-anchor="middle">
         {text}
@@ -599,6 +626,27 @@ function Sign({ n }: { n: PNode }) {
   const icon = isSyntheticNode(n.node) ? 'external' : codeIcon(n.node.kind);
   return <path class={`sn-icon ic-${icon}`} d={iconPath(icon)} transform="translate(8,6)" />;
 }
+
+/** The arrow that opens and closes a box. */
+function Turn({ p, at }: { p: NodeProps; at: number }) {
+  return (
+    <g
+      class="n-toggle"
+      transform={`translate(${at},4)`}
+      onClick={(e) => {
+        e.stopPropagation();
+        p.onTurn(p.n);
+      }}
+      onDblClick={(e) => e.stopPropagation()}
+    >
+      <rect width={20} height={20} />
+      <path d={p.n.container ? 'M6 8l4 4 4-4' : 'M8 6l4 4-4 4'} />
+    </g>
+  );
+}
+
+/** What the id of something says about where it is. */
+const pathOf = (id: string): string => /^(?:file|chunk|package|sym):(.*)$/.exec(id)?.[1].replace('#', ' > ') ?? '';
 
 function ContainerNode(p: NodeProps) {
   const { n } = p;
@@ -613,7 +661,7 @@ function ContainerNode(p: NodeProps) {
       }}
       onDblClick={(e) => {
         e.stopPropagation();
-        p.onDbl(n);
+        p.onTurn(n);
       }}
     >
       <title>{nodeTitle(n)}</title>
@@ -627,7 +675,7 @@ function ContainerNode(p: NodeProps) {
       <text class="n-counts" x={NAME_X + textWidth(displayName(n.node)) + 10} y={18.5}>
         {headerCounts(n.node)}
       </text>
-      {isSyntheticNode(n.node) ? null : <path class="n-toggle" d={`M${n.w - 18} 12l4 4 4-4`} />}
+      {isSyntheticNode(n.node) ? null : <Turn p={p} at={n.w - 24} />}
       <Problems n={n} x={n.w - 8} />
     </g>
   );
@@ -646,7 +694,7 @@ function LeafNode(p: NodeProps) {
       }}
       onDblClick={(e) => {
         e.stopPropagation();
-        p.onDbl(n);
+        p.onTurn(n);
       }}
       onMouseEnter={() => p.onHover(n.id)}
       onMouseLeave={p.onLeave}
@@ -657,7 +705,7 @@ function LeafNode(p: NodeProps) {
       <text class="n-title" x={NAME_X} y={18.5}>
         {displayName(n.node)}
       </text>
-      {n.node.expandable && !isSyntheticNode(n.node) ? <path class="n-toggle" d={`M${n.w - 16} 10l4 4-4 4`} /> : null}
+      {n.node.expandable && !isSyntheticNode(n.node) ? <Turn p={p} at={n.w - 22} /> : null}
       <Problems n={n} x={n.w - 6} />
     </g>
   );
@@ -690,11 +738,18 @@ function EdgeView({
   if (agg?.mutual) cls += ' mutual';
   if (st) cls += ` d-${st}`;
   if (sel) cls += ' sel';
+  const ends = `${pathOf(e.from) || 'The project'} → ${pathOf(e.to) || 'outside'}`;
   const title = agg
-    ? `${agg.from} → ${agg.to}\n${kindsSummary(agg.kinds ?? {})}\nweight ${agg.weight} · ${agg.evidenceCount} evidence sites${
-        agg.mutual ? '\nmutual dependency' : ''
-      }${status ? `\ndiff: ${status.status} (${status.before} → ${status.after})` : ''}\nclick: inspect evidence`
-    : `${e.from} → ${e.to}\nremoved since baseline (${status?.before ?? 0} → 0)`;
+    ? [
+        ends,
+        `${linksText(agg.kinds ?? {})}, in ${many(agg.evidenceCount, 'place')} of the code`,
+        agg.mutual ? 'Each of the two uses the other' : '',
+        status ? (status.status === 'added' ? 'New: there was no link before' : `Changed: ${many(status.before, 'link')} before, ${status.after} now`) : '',
+        'Click to see where',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : `${ends}\nGone: ${many(status?.before ?? 0, 'link')} before, none now`;
   return (
     <g class={cls} data-ekey={e.key}>
       {agg?.mutual ? <path class="e-halo" d={full} style={{ strokeWidth: w + 4 }} /> : null}
@@ -725,6 +780,7 @@ function Legend({ mutual, diff }: { mutual: boolean; diff: boolean }) {
       {diff ? (
         <>
           <span class="lg lg-added">Added</span>
+          <span class="lg lg-changed">Changed</span>
           <span class="lg lg-removed">Removed</span>
         </>
       ) : null}

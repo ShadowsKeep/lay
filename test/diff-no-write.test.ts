@@ -329,8 +329,8 @@ describe('a diff leaves the repository byte-identical', () => {
       },
       { onProgress: (m) => warnings.push(m) },
     );
-    expect(warnings).toContain('skipped 1 symbolic link(s) at this ref: link.ts');
-    expect(warnings).toContain('skipped 1 submodule(s) at this ref: module');
+    expect(warnings).toContain('skipped 1 symbolic link at this ref: link.ts');
+    expect(warnings).toContain('skipped 1 submodule at this ref: module');
   });
 
   it('never runs a git from the current folder or the project', async () => {

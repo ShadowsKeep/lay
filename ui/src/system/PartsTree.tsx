@@ -67,7 +67,7 @@ export function PartsTree() {
   };
   const foldAll = () => {
     const next = new Set(turned);
-    for (const r of rows) if (r.depth === 0 && r.open && !next.delete(r.key)) next.add(r.key);
+    for (const r of rows) if (r.open && !next.delete(r.key)) next.add(r.key);
     setTurned(next);
     setAt(-1);
   };

@@ -3,7 +3,7 @@ import { keyFor } from '../commands';
 import { normCounts } from '../issues';
 import { PAGES, PLACES, type PlaceId } from '../pages';
 import { usePartProblems } from '../panel/data';
-import { activePage, clickPlace, openMenu, openPage, placeShown, useStore } from '../state';
+import { activePage, clickPlace, openMenu, openPage, placeShown, sideShown, useStore } from '../state';
 import { fmtCompact, fmtNum } from '../util';
 import { Icon, type IconName } from './icons';
 import { MenuButton } from './Menu';
@@ -33,6 +33,7 @@ export function IconBar() {
   const inCode = useStore((s) => normCounts(s.meta?.issueCounts).error);
   const errors = inCode + usePartProblems().error;
   const place = useStore(placeShown);
+  const side = useStore(sideShown);
   return (
     <nav
       class="icon-bar"
@@ -45,7 +46,7 @@ export function IconBar() {
           name={p.id}
           label={p.label}
           hint={PLACE_COMMAND[p.id] && keyFor(PLACE_COMMAND[p.id]!)}
-          active={known && p.id === place}
+          active={known && side && p.id === place}
           count={p.id === 'problems' ? errors : undefined}
           countText={`${fmtNum(errors)} ${errors === 1 ? 'error' : 'errors'}`}
           on={() => clickPlace(p.id)}

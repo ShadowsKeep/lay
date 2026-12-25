@@ -9,7 +9,7 @@ import { Rows, rowId } from '../frame/Rows';
 import { IconButton } from '../frame/TitleRow';
 import { useAsync } from '../hooks';
 import { nameOfId } from '../issues';
-import { openMenu, selectEntity, store, useStore } from '../state';
+import { openMenu, selectEntity, startCalls, store, useStore } from '../state';
 import { RELATION_KINDS, relationLabel } from '../util';
 import { CodeBelow } from './CodeBelow';
 import { codeMenu, showOnCodeMap } from './code-menu';
@@ -18,9 +18,9 @@ import { callRows, flowFacts, linkTitle, many, sitesOf } from './rows';
 
 /** What holds functions and has seldom calls of its own. */
 const INSIDE: ReadonlySet<string> = new Set(['project', 'package', 'chunk', 'file', 'class']);
+/** What has no code of its own to show. */
+const FOLDERS: ReadonlySet<string> = new Set(['project', 'package', 'chunk', 'external']);
 const DEPTHS = [1, 2, 3, 4, 5, 6, 8, 10];
-
-const startAt = (id: string) => store.set({ flowRoot: id });
 
 export function CallsPage() {
   const rev = useStore((s) => s.dataRev);
@@ -50,7 +50,10 @@ export function CallsPage() {
     setShowCode(true);
     if (rows[i]) selectEntity(rows[i].node.entity.id, { keepFlowRoot: true });
   };
-  const sitesFor = (n: FlowNode) => (n.via ? sitesOf(n.via.evidence) : sitesOf([n.entity]));
+  // more places than came with the calls are asked for when such a row is picked
+  const longer = row?.node.via?.total ? row.node.via.relationId : undefined;
+  const rest = useAsync(() => (longer ? api.relation(longer) : null), longer ?? '', rev);
+  const sitesFor = (n: FlowNode) => (n.via ? sitesOf(rest.data?.relation?.id === n.via.relationId ? rest.data.relation.evidence : n.via.evidence) : FOLDERS.has(n.entity.kind) ? [] : sitesOf([n.entity]));
   const name = root ? (data?.entity.name ?? nameOfId(root)) : '';
   // a component that renders another calls it, in a way
   const only = kinds.every((k) => k === 'calls' || k === 'renders');
@@ -61,7 +64,7 @@ export function CallsPage() {
         <IconButton name="back" label="Show What Calls It" pressed={direction === 'in'} on={() => store.set({ flowDirection: 'in' })} />
         <span class="page-h-text">{!root ? 'Calls' : direction === 'out' ? `What ${name} ${only ? 'calls' : 'uses'}` : `What ${only ? 'calls' : 'uses'} ${name}`}</span>
         {root && picked && picked !== root && picked !== row?.node.entity.id ? (
-          <button class="text-link" onClick={() => startAt(picked)}>
+          <button class="text-link" onClick={() => startCalls(picked)}>
             Start at {nameOfId(picked)}
           </button>
         ) : null}
@@ -118,7 +121,7 @@ export function CallsPage() {
         />
       </header>
       {!root ? (
-        <p class="page-note">Pick a function, a class or a file, in the list of files or with the search, to see what it calls.</p>
+        <p class="page-note">Pick a function, a class or a file, in the list of files or with the search, to see {direction === 'out' ? 'what it calls' : 'what calls it'}.</p>
       ) : error ? (
         <ErrorBox error={error} what="calls" />
       ) : !kinds.length ? (
@@ -132,6 +135,7 @@ export function CallsPage() {
             count={rows.length}
             at={at}
             onAt={pick}
+            names={() => rows.map((r) => r.node.entity.name)}
             onKey={(e) => {
               if (!row) return false;
               if (e.key === 'Enter') showOnCodeMap(row.node.entity.id);
@@ -159,7 +163,7 @@ export function CallsPage() {
                   onDblClick={() => showOnCodeMap(e.id)}
                   onContextMenu={(ev) => {
                     pick(i);
-                    openMenu(ev, [...(e.id === root ? [] : [{ text: 'Start Again from Here', on: () => startAt(e.id) }, '-' as const]), ...codeMenu(e)]);
+                    openMenu(ev, [...(e.id === root ? [] : [{ text: 'Start Again from Here', on: () => startCalls(e.id) }, '-' as const]), ...codeMenu(e)]);
                   }}
                 >
                   <span
@@ -187,7 +191,7 @@ export function CallsPage() {
                       title="There are more steps than are shown. This starts again from here."
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        startAt(e.id);
+                        startCalls(e.id);
                       }}
                     >
                       Show More
@@ -199,7 +203,7 @@ export function CallsPage() {
           >
             {rows.length < 2 && !view.closed.size ? (
             <p class="page-note">
-              {!only ? 'lay found nothing with these kinds of links.' : direction === 'out' ? `lay found no calls from ${name}.` : `lay found no calls to ${name}.`}
+              {!only ? 'lay found nothing with these kinds of links.' : direction === 'out' ? `lay found no calls from ${name} to anything else.` : `lay found no calls to ${name} from anything else.`}
               {only && INSIDE.has(data.entity.kind) ? ' Calls go from function to function: pick one that is inside it.' : ''}
             </p>
           ) : null}

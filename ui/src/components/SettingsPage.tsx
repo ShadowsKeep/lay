@@ -1,16 +1,15 @@
 /** Settings as in VS Code: a search, the list of groups, and each setting with its own control. Saved at once. */
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { COMMANDS, keyDown, nameOf, run } from '../commands';
+import { COMMANDS, keyDown, keysOf, nameOf, run } from '../commands';
 import { desktop } from '../desktop';
 import { Icon } from '../frame/icons';
 import { MenuButton, type MenuItem } from '../frame/Menu';
 import { IconButton } from '../frame/TitleRow';
 import { useFocusBack } from '../frame/use';
-import { keysHere } from '../keys';
 import { GROUPS, SETTINGS, changedJson, findSettings, settingJson, valueOf, type Setting, type SettingId } from '../settings';
 import { host, openPage, setSetting, store, useStore } from '../state';
-import { copyText } from './CopyButton';
+import { copy } from '../copy';
 import { Keys } from './SearchPalette';
 
 const set = (id: SettingId, value: unknown) => setSetting(id, value as never);
@@ -19,6 +18,13 @@ const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 function Control({ s, value, about }: { s: Setting; value: unknown; about: string }) {
   const [bad, setBad] = useState<string | null>(null);
+  // what is being typed stays as it is typed, also when it cannot be saved
+  const [typed, setTyped] = useState<string | null>(null);
+  useEffect(() => {
+    if (typed !== null && !bad && Number(typed) === value) return;
+    setTyped(null);
+    setBad(null);
+  }, [value]);
   if (s.kind === 'choice')
     return (
       <select aria-label={s.name} aria-describedby={about} value={String(value)} onChange={(e) => set(s.id, e.currentTarget.value)}>
@@ -39,8 +45,10 @@ function Control({ s, value, about }: { s: Setting; value: unknown; about: strin
           aria-label={s.name}
           aria-describedby={about}
           aria-invalid={!!bad}
-          value={String(value)}
+          value={typed ?? String(value)}
+          onBlur={() => !bad && setTyped(null)}
           onInput={(e) => {
+            setTyped(e.currentTarget.value);
             const text = e.currentTarget.value.trim();
             const n = Number(text);
             const why = !text || !Number.isInteger(n) ? 'Value must be a whole number.' : n < s.min ? `Value must be greater than or equal to ${s.min}.` : n > s.max ? `Value must be less than or equal to ${s.max}.` : null;
@@ -70,8 +78,8 @@ function One({ s }: { s: Setting }) {
     items: (): MenuItem[] => [
       { text: 'Reset Setting', off: !changed, on: () => setSetting(s.id, undefined) },
       '-',
-      { text: 'Copy Setting ID', on: () => void copyText(s.id) },
-      { text: 'Copy Setting as JSON', on: () => void copyText(settingJson(s.id, value)) },
+      { text: 'Copy Setting ID', on: () => void copy(s.id) },
+      { text: 'Copy Setting as JSON', on: () => void copy(settingJson(s.id, value)) },
     ],
   };
   return (
@@ -112,17 +120,27 @@ export function SettingsList() {
   const inCategory = (c: string) => found.filter((s) => s.category === c);
   useEffect(() => field.current?.focus(), []);
 
+  // the last groups cannot come to the top: the one that was asked for is marked until the person scrolls
+  const jumped = useRef(-1);
   const jump = (category: string) => {
     setAt(category);
     list.current?.querySelector(`#${slug(category)}`)?.scrollIntoView({ block: 'start' });
+    jumped.current = list.current?.scrollTop ?? -1;
   };
   const onScroll = () => {
+    if (list.current!.scrollTop === jumped.current) return;
+    jumped.current = -1;
     const top = list.current!.getBoundingClientRect().top + 24;
     const heads = [...list.current!.querySelectorAll<HTMLElement>('[data-category]')];
     const now = heads.filter((h) => h.getBoundingClientRect().top <= top).at(-1) ?? heads[0];
     if (now) setAt(now.dataset.category!);
   };
   const short = (c: string) => c.split(' › ').pop()!;
+  /** Writes in the search, to be typed on. */
+  const ask = (text: string) => {
+    setQ(text);
+    field.current?.focus();
+  };
 
   return (
     <div
@@ -149,8 +167,8 @@ export function SettingsList() {
             label: 'Filter Settings',
             face: <Icon name="filter" />,
             items: () => [
-              { text: 'Modified', on: () => setQ('@modified ') },
-              { text: 'Setting ID...', on: () => setQ('@id:') },
+              { text: 'Modified', on: () => ask('@modified ') },
+              { text: 'Setting ID...', on: () => ask('@id:') },
             ],
           }}
         />
@@ -166,10 +184,12 @@ export function SettingsList() {
             if (!n) return null;
             const open = !folded.has(g.title);
             const only = g.categories.length === 1;
+            // a group that has settings of its own is a place too, and is not named a second time under itself
+            const own = only || g.categories[0] === g.title;
             return (
               <div key={g.title}>
                 <button
-                  class={`row${only && at === g.categories[0] ? ' on' : ''}`}
+                  class={`row${own && at === g.categories[0] ? ' on' : ''}`}
                   aria-expanded={only ? undefined : open}
                   onClick={() => {
                     if (!only) {
@@ -188,7 +208,7 @@ export function SettingsList() {
                   </span>
                 </button>
                 {open && !only
-                  ? g.categories.map((c) => {
+                  ? g.categories.slice(own ? 1 : 0).map((c) => {
                       const k = inCategory(c).length;
                       return k ? (
                         <button key={c} class={`row deeper${at === c ? ' on' : ''}`} onClick={() => jump(c)}>
@@ -232,7 +252,7 @@ export function KeysList() {
   useEffect(() => field.current?.focus(), []);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const rows = COMMANDS.filter((c) => !c.hidden || c.keys)
-    .map((c) => ({ id: c.id, name: nameOf(c), keys: keysHere(c, host.inEditor) }))
+    .map((c) => ({ id: c.id, name: nameOf(c), keys: keysOf(c) }))
     .filter((r) => words.every((w) => `${r.name} ${r.id} ${r.keys.join(' ')}`.toLowerCase().includes(w)))
     .sort((a, b) => Number(!a.keys.length) - Number(!b.keys.length) || a.name.localeCompare(b.name));
   return (
@@ -289,7 +309,7 @@ function Box({ which }: { which: 'settings' | 'keys' }) {
   if (which === 'settings')
     extra = (
       <>
-        <IconButton name="copy" label="Copy the Changed Settings as JSON" off={!SETTINGS.some((s) => saved[s.id] !== undefined)} on={() => void copyText(changedJson(saved))} />
+        <IconButton name="copy" label="Copy the Changed Settings as JSON" off={!SETTINGS.some((s) => saved[s.id] !== undefined)} on={() => void copy(changedJson(saved))} />
         <IconButton
           name="open"
           label="Move into a Tab"
@@ -316,7 +336,7 @@ function Box({ which }: { which: 'settings' | 'keys' }) {
       >
         <header class="box-h">
           <h1>{title}</h1>
-          {which === 'settings' ? <IconButton name="note" label="Open Keyboard Shortcuts" on={() => run('workbench.action.openGlobalKeybindings')} /> : null}
+          {which === 'settings' ? <IconButton name="keyboard" label="Open Keyboard Shortcuts" on={() => run('workbench.action.openGlobalKeybindings')} /> : null}
           {extra}
           <IconButton name={large ? 'winRestore' : 'winMax'} label={large ? 'Restore' : 'Maximize'} on={() => setLarge(!large)} />
           <IconButton name="close" label="Close" hint="Escape" on={close} />

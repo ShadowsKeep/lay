@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAgo, formatCount, formatDuration, formatRate, formatSpan, statsLabel, windowMs } from './format';
+import { formatAgo, formatCount, formatDuration, formatRate, formatSpan, localTimes, statsLabel, windowMs } from './format';
 import { NOW, ago } from './fixtures';
 import { describeObservation, mergeRecent, nextBackoff, visibleRange } from './stream';
 import { observation } from './fixtures';
@@ -71,6 +71,12 @@ describe('feed helpers', () => {
     const seen: number[] = [];
     for (let i = 0; i < 7; i++) seen.push((ms = nextBackoff(ms)));
     expect(seen).toEqual([1000, 1800, 3240, 5832, 10498, 15000, 15000]);
+  });
+
+  it('puts the times in a sentence of lay into the time of this computer', () => {
+    const at = new Date(2026, 6, 24, 9, 5, 7);
+    expect(localTimes(`3 calls, last at ${at.toISOString()}`)).toBe('3 calls, last at 2026-07-24 09:05:07');
+    expect(localTimes('3 calls in 1h')).toBe('3 calls in 1h');
   });
 
   it('describes each kind of observation', () => {

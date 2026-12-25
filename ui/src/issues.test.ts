@@ -57,8 +57,8 @@ describe('issue counts', () => {
   });
 
   it('labels counts', () => {
-    expect(countsLabel({ error: 1, warn: 2, info: 3 })).toBe('1 error · 2 warn');
-    expect(countsLabel({ error: 2, warn: 0, info: 3 }, true)).toBe('2 errors · 3 info');
+    expect(countsLabel({ error: 1, warn: 2, info: 3 })).toBe('1 error, 2 warnings');
+    expect(countsLabel({ error: 2, warn: 0, info: 3 }, true)).toBe('2 errors, 3 notes');
     expect(countsLabel(undefined)).toBe('');
   });
 });

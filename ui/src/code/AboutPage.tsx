@@ -60,7 +60,7 @@ export function AboutPage() {
       <div class="about-parts">
         <Things title="Used from outside" hint="What others use of this, and how many of them" items={s.publicSurface} about={inFile} count={(x) => x.outsideUsers} />
         <Things title="Used most" hint="With how many others use it" items={s.hotspots} about={inFile} count={(x) => x.fanIn} />
-        <Things title="Needs" items={s.dependsOn} about={(x) => linksText(x.kinds ?? {})} count={(x) => x.weight} />
+        <Things title="Needs" items={(s.dependsOn ?? []).filter((x) => x.entity.kind !== 'external')} about={(x) => linksText(x.kinds ?? {})} count={(x) => x.weight} />
         <Things title="Needed by" items={s.dependedOnBy} about={(x) => linksText(x.kinds ?? {})} count={(x) => x.weight} />
         <Things title="Outside packages" hint="With how often each is used" items={s.externals} count={(x) => x.weight} />
         <Things title="Where it starts" hint="Files that the outside comes in by, such as pages and commands" items={only(s.entryPoints)} about={inFile} />

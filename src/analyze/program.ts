@@ -12,6 +12,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
+import { readJsonFile } from '../text.js';
 import { type Scope, literalPrefix, scopeGlob } from './scope.js';
 import {
   absPosix,
@@ -191,7 +192,7 @@ export function parseTsconfig(configAbs: string, rootAbs: string): { spec: Progr
 
 function readJson(file: string): any {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return readJsonFile(file);
   } catch {
     return undefined;
   }

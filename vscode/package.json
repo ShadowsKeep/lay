@@ -4,6 +4,7 @@
   "description": "See how your apps and code connect, with a file and line behind every link.",
   "version": "0.6.1",
   "publisher": "shadowskeep",
+  "icon": "media/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -47,20 +48,20 @@
       "lay": [
         {
           "id": "lay.touches",
-          "name": "This file"
+          "name": "This File"
         }
       ]
     },
     "commands": [
       {
         "command": "lay.openMap",
-        "title": "Open map",
+        "title": "Open Map",
         "category": "lay",
         "icon": "$(type-hierarchy)"
       },
       {
         "command": "lay.showOnMap",
-        "title": "Show this file on the map",
+        "title": "Show This File on the Map",
         "category": "lay",
         "icon": "$(target)"
       },
@@ -77,7 +78,7 @@
       },
       {
         "command": "lay.showLog",
-        "title": "Show log",
+        "title": "Show Log",
         "category": "lay"
       }
     ],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EntitySummary, IssueView, ModelDiff } from '../../../src/model/api';
-import { changeRows, changeSections, countText } from './view';
+import { changeRows, changeSections, countText, versionName } from './view';
 
 const one = (id: string, kind = 'function'): EntitySummary => ({ id, kind: kind as EntitySummary['kind'], name: id.split(/[/#:]/).pop()!, file: 'src/a.ts', line: 4 });
 const issue = (line: number, severity: string) => ({ id: `i${line}`, kind: 'missing-export', severity, message: `m${line}`, file: 'src/a.ts', line, col: 2, scopeSummary: one('file:src/a.ts', 'file') }) as unknown as IssueView;
@@ -72,6 +72,7 @@ describe('what changed', () => {
     expect(two).toMatchObject({ entity: 'sym:src/a.ts#from', gone: true, was: [{ at: 'src/a.ts:8', text: 'to()' }] });
     expect(of('fixed').rows[0]).toMatchObject({ entity: 'file:src/a.ts', was: [{ at: 'src/a.ts:5' }] });
     expect(of('code').rows[1].entity).toBeUndefined();
+    expect(of('code').rows[1]).toMatchObject({ path: 'src/a.ts:4', was: [{ at: 'src/a.ts:4' }] });
     const without = changeSections({ ...diff, entities: { ...diff.entities, removed: [one('sym:src/a.ts#from')] } });
     expect(without.find((s) => s.id === 'links')!.rows[1].entity).toBeUndefined();
   });
@@ -81,6 +82,20 @@ describe('what changed', () => {
     const rows = changeRows(sections, new Set(['broken', 'links']));
     expect(rows).toHaveLength(6 + 9);
     expect(rows[0]).toMatchObject({ section: { id: 'broken' }, open: false });
+  });
+
+  it('does not call a new note broken: it has a section of its own, when there is one', () => {
+    const noted = changeSections({ ...diff, issues: { added: [issue(3, 'error'), issue(7, 'info')], removed: [] } });
+    expect(noted.slice(0, 3).map((s) => [s.title, s.rows.map((r) => r.text)])).toEqual([['Newly Broken', ['m3']], ['New Notes', ['m7']], ['Fixed', []]]);
+    expect(countText(noted[1])).toBe('1 note');
+  });
+
+  it('names a version as people do', () => {
+    expect(versionName('git:HEAD')).toBe('The last commit');
+    expect(versionName('git:main')).toBe('main');
+    expect(versionName('working tree')).toBe('your files now');
+    expect(versionName('')).toBe('your files now');
+    expect(versionName('v0.6.0')).toBe('v0.6.0');
   });
 
   it('does not say that nothing broke when the older scan did not look', () => {

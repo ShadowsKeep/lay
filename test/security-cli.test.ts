@@ -156,7 +156,7 @@ describe('--online', () => {
 
   it('off without an earlier answer ends with 2', async () => {
     lock({ a: {} });
-    expect(await lay(['--online', 'off'])).toMatchObject({ code: 2, out: 'No answer yet. Run "lay security" to ask.\n', asked: [] });
+    expect(await lay(['--online', 'off'])).toMatchObject({ code: 2, out: 'No answer yet. Run "lay security --online on" to ask.\n', asked: [] });
     expect((await lay([])).err).toContain('--online on');
   });
 });

@@ -5,9 +5,10 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { iconPath } from '../frame/icons';
+import { useStore } from '../state';
 import { IconButton } from '../frame/TitleRow';
 import type { SystemModel } from '../../../src/system/types';
-import { liveEdgeClass, liveNodeClass, liveStrokeWidth, type LinkDecoration, type LiveDecorations } from '../live/decorate';
+import { liveEdgeClass, liveNodeClass, liveStrokeWidth, type LinkDecoration, type LinkLiveState, type LiveDecorations } from '../live/decorate';
 import { LiveNodeBadge } from '../live/LiveBadge';
 import { cutTo, textWidth } from '../measure';
 import { knownPart } from '../search';
@@ -25,24 +26,22 @@ import {
   frameBoxes,
   fitTransform,
   headText,
+  inSight,
   layoutSystem,
   midpoint,
   nodeLabel,
   pathFor,
+  scrolledTo,
+  wordsX,
   type SysLayout,
   type SysPEdge,
   type SysPNode,
 } from './layout';
+import { useGrab, type Transform } from '../map/grab';
 import { edgeClass, edgeLabel, edgeStrokeWidth, edgeTooltip, nodeClass, nodeTooltip, type VisualState } from './present';
 
 const MIN_K = 0.04;
 const MAX_K = 3;
-
-interface Transform {
-  x: number;
-  y: number;
-  k: number;
-}
 
 export interface CanvasProps {
   view: ViewGraph;
@@ -53,12 +52,12 @@ export interface CanvasProps {
   live?: LiveDecorations;
   /** Boxes to bring into view (one node, or a link's two ends); `n` changes on every request. */
   focus?: { ids: string[]; n: number };
-  /** Bump to fit the whole graph. */
+  /** Bump to have the whole graph in the window. */
   fitToken: number;
   onSelect: (sel: Selection | undefined) => void;
   /** Opens or closes a box that holds others. */
   onToggle: (id: string) => void;
-  /** A double click on a box, or Enter. */
+  /** A double click on a box. */
   onOpen?: (id: string) => void;
   /** A right click: on a box, a line, or neither. */
   onMenu?: (e: MouseEvent, on: { node?: string; edge?: ViewEdge }) => void;
@@ -78,8 +77,13 @@ export interface CanvasProps {
   label?: string;
 }
 
+/** The key and the zoom buttons stand below the whole map. */
+const KEY_ROOM = 28;
+
 /** Smallest scale a focus view opens at: below this the labels stop being readable. */
 const READABLE_K = 0.85;
+/** In a narrow window it gets smaller than that, so that nothing is missing at the side. */
+const NARROW_K = 0.6;
 
 interface Laid {
   layout: SysLayout;
@@ -140,6 +144,8 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
   const tf = useRef<Transform>({ x: 0, y: 0, k: 1 });
   /** true until the user pans / zooms / jumps: resizes and relayouts then keep the graph fitted. */
   const autoFit = useRef(true);
+  /** Fit to Window was asked for: all of it is shown, also where its words get small. */
+  const asWhole = useRef(false);
   const pendingFocus = useRef<string[] | null>(null);
   const anchor = useRef<{ id: string; sx: number; sy: number } | null>(null);
   const laidRef = useRef<Laid | null>(null);
@@ -161,12 +167,26 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     if (!l || !w || !h) return;
     autoFit.current = true;
     if (columnsRef.current) {
-      // never smaller than readable: a tall list starts at its top and is scrolled
       const wide = (w - 16) / l.width;
-      const k = Math.min(1, Math.max(READABLE_K, Math.min(wide, (h - 44) / l.height)));
-      const scale = wide < k ? Math.max(0.6, wide) : k;
+      const all = Math.min(1, wide, (h - 64) / l.height);
+      // opened, it is never smaller than readable: a tall list starts at its top and is scrolled
+      const k = Math.min(1, Math.max(READABLE_K, all));
+      const scale = asWhole.current ? Math.max(MIN_K, all) : wide < k ? Math.max(NARROW_K, wide) : k;
       tf.current = { k: scale, x: Math.max(8, (w - l.width * scale) / 2), y: l.height * scale + 44 <= h ? Math.max(20, (h - l.height * scale) / 2) : 20 };
-    } else tf.current = fitTransform(l.width, l.height, w, h);
+    } else tf.current = fitTransform(l.width, l.height, w, Math.max(h - KEY_ROOM, h / 2));
+    applyTf();
+  };
+  const fitAll = () => {
+    asWhole.current = true;
+    fit();
+  };
+  /** Moved by hand: not fitted any more, and never quite out of the window. */
+  const moveTo = (next: Transform) => {
+    const l = laidRef.current?.layout;
+    const { w, h } = viewport();
+    tf.current = l && w && h ? { k: next.k, x: inSight(next.x, l.width * next.k, w), y: inSight(next.y, l.height * next.k, h) } : next;
+    autoFit.current = false;
+    asWhole.current = false;
     applyTf();
   };
   const center = (ids: string[]): boolean => {
@@ -176,8 +196,8 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const { x, y, k } = tf.current;
     const seen = (at: number, size: number, room: number) => at >= 0 && at + size <= room;
     // already in sight and large enough to read: the map stays where it is
-    if (boxes.length && w && h && k >= 0.5 && boxes.every((b) => seen(b.x * k + x, b.w * k, w) && seen(b.y * k + y, b.h * k, h))) return true;
-    const next = frameBoxes(boxes, w, h, Math.min(1.25, Math.max(0.8, tf.current.k)));
+    if (boxes.length && w && h && k >= 0.5 && boxes.every((b) => seen(b.x * k + x, b.w * k, w) && seen(b.y * k + y, b.h * k, h - KEY_ROOM))) return true;
+    const next = frameBoxes(boxes, w, h - KEY_ROOM, Math.min(1.25, Math.max(0.8, tf.current.k)));
     if (!next) return false;
     tf.current = next;
     autoFit.current = false;
@@ -194,7 +214,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const t = tf.current;
     const into = (at: number, size: number, room: number) => (at < 16 ? 16 - at : at + size > room - 16 ? Math.max(16 - at, room - 16 - at - size) : 0);
     const dx = into(box.x * t.k + t.x, box.w * t.k, w);
-    const dy = into(box.y * t.k + t.y, box.h * t.k, h);
+    const dy = into(box.y * t.k + t.y, box.h * t.k, h - KEY_ROOM);
     if (!dx && !dy) return;
     tf.current = { ...t, x: t.x + dx, y: t.y + dy };
     applyTf();
@@ -204,9 +224,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const { w, h } = viewport();
     const { x, y, k } = tf.current;
     const k2 = Math.min(MAX_K, Math.max(MIN_K, k * by));
-    tf.current = { k: k2, x: w / 2 - (w / 2 - x) * (k2 / k), y: h / 2 - (h / 2 - y) * (k2 / k) };
-    autoFit.current = false;
-    applyTf();
+    moveTo({ k: k2, x: w / 2 - (w / 2 - x) * (k2 / k), y: h / 2 - (h / 2 - y) * (k2 / k) });
   };
   const anyVisible = () => {
     const l = laidRef.current?.layout;
@@ -219,6 +237,8 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     if (!laid || !laid.layout.nodes.length) return;
     const first = !hadLayout.current;
     hadLayout.current = true;
+    // the map as a whole, and only from there to what is asked for, when that cannot be read or seen in it
+    if (first) fit();
     if (pendingFocus.current && center(pendingFocus.current)) {
       pendingFocus.current = null;
       anchor.current = null;
@@ -252,8 +272,16 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
   }, [focus?.n]);
 
   useEffect(() => {
-    if (fitToken) fit();
+    if (fitToken) fitAll();
   }, [fitToken]);
+
+  const zoomToken = useStore((s) => s.zoomToken);
+  const zoomed = useRef(zoomToken.n);
+  useEffect(() => {
+    if (zoomToken.n === zoomed.current || page) return;
+    zoomed.current = zoomToken.n;
+    zoom(zoomToken.by);
+  }, [zoomToken]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -281,9 +309,11 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
       // the focus views read like a page: the wheel scrolls, ctrl + wheel (or pinch) zooms
       if (columnsRef.current && !e.ctrlKey && !e.metaKey) {
         const step = e.deltaMode === 1 ? 20 : 1;
-        tf.current = { ...tf.current, x: tf.current.x - e.deltaX * step, y: tf.current.y - e.deltaY * step };
-        autoFit.current = false;
-        applyTf();
+        const l = laidRef.current?.layout;
+        if (!l) return;
+        const { x, y, k } = tf.current;
+        const next = { k, x: scrolledTo(x, e.deltaX * step, l.width * k, el.clientWidth, 8, 8), y: scrolledTo(y, e.deltaY * step, l.height * k, el.clientHeight) };
+        if (next.x !== x || next.y !== y) moveTo(next);
         return;
       }
       const rect = el.getBoundingClientRect();
@@ -292,63 +322,13 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
       const { x, y, k } = tf.current;
       const unit = e.deltaMode === 1 ? 0.05 : e.deltaMode === 2 ? 0.5 : 0.0015;
       const k2 = Math.min(MAX_K, Math.max(MIN_K, k * Math.exp(-e.deltaY * unit)));
-      tf.current = { k: k2, x: cx - (cx - x) * (k2 / k), y: cy - (cy - y) * (k2 / k) };
-      autoFit.current = false;
-      applyTf();
+      moveTo({ k: k2, x: cx - (cx - x) * (k2 / k), y: cy - (cy - y) * (k2 / k) });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // drag-pan with a movement threshold; the click that ends a pan is swallowed
-  const drag = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
-  const suppressClick = useRef(false);
-  const onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    suppressClick.current = false;
-    drag.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: tf.current.x, oy: tf.current.y, moved: false };
-  };
-  const onPointerMove = (e: PointerEvent) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const dx = e.clientX - d.sx;
-    const dy = e.clientY - d.sy;
-    if (!d.moved && Math.abs(dx) + Math.abs(dy) > 4) {
-      d.moved = true;
-      try {
-        svgRef.current?.setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-      svgRef.current?.classList.add('sv-panning');
-    }
-    if (d.moved) {
-      tf.current = { ...tf.current, x: d.ox + dx, y: d.oy + dy };
-      autoFit.current = false;
-      applyTf();
-    }
-  };
-  const endDrag = (e: PointerEvent) => {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    if (d.moved) {
-      suppressClick.current = true;
-      try {
-        svgRef.current?.releasePointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-    }
-    svgRef.current?.classList.remove('sv-panning');
-    drag.current = null;
-  };
-  const onClickCapture = (e: MouseEvent) => {
-    if (suppressClick.current) {
-      suppressClick.current = false;
-      e.stopPropagation();
-      e.preventDefault();
-    }
-  };
+  const grab = useGrab({ svg: svgRef, tf, moveTo, min: MIN_K, max: MAX_K, moving: 'sv-panning' });
 
   // ---------------------------------------------------------------- hover label (screen space)
   function hideTip() {
@@ -356,7 +336,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
   }
   const showTip = (e: SysPEdge, ve: ViewEdge) => {
     const el = tipRef.current;
-    if (!el || drag.current?.moved) return;
+    if (!el || grab.moved.current) return;
     const m = e.labelAt ?? midpoint(e.points);
     let t = tf.current;
     if (page && svgRef.current && wrapRef.current && laidRef.current) {
@@ -420,14 +400,15 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     );
   };
 
+  const beside = (e: SysPEdge, text: string) => ({ x: wordsX(e.labelAt!.x, e.labelRoom, textWidth(text, SMALL) + 8), y: e.labelAt!.y });
   /** The words on a line. Without words of its own a line only says what it does while it is picked, or is one of what is picked. */
   const written: Array<{ x: number; y: number; w: number }> = [];
   const wordsOf = (e: SysPEdge, ve: ViewEdge): { text: string; at: { x: number; y: number } } | undefined => {
-    if (ve.label && e.labelAt) return { text: ve.label, at: e.labelAt };
+    if (ve.label && e.labelAt) return { text: ve.label, at: beside(e, ve.label) };
     if (ve.plain || !highlight || !(highlight.edges.has(e.key) || highlight.near.has(e.key)) || highlight.near.size > MOST_WORDS) return undefined;
     const n = ve.links.length;
     const text = `${linkStyleOf(styles, ve.kind).label}${n > 1 ? ` ×${n}` : ''}`;
-    if (e.labelAt) return { text, at: e.labelAt };
+    if (e.labelAt) return { text, at: beside(e, text) };
     // only where they do not cover a box or other words: the tip and the details say it as well
     const part = flatPart(e.points);
     const w = textWidth(text, SMALL) + 8;
@@ -444,12 +425,8 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
         role="img"
         aria-label={label ?? 'How the parts connect'}
         viewBox={page && layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
-        style={page && layout ? { maxWidth: `${layout.width}px`, minWidth: `${Math.round(layout.width * READABLE_K)}px` } : undefined}
-        onPointerDown={page ? undefined : onPointerDown}
-        onPointerMove={page ? undefined : onPointerMove}
-        onPointerUp={page ? undefined : endDrag}
-        onPointerCancel={page ? undefined : endDrag}
-        onClickCapture={onClickCapture}
+        style={page && layout ? { maxWidth: `${layout.width}px`, minWidth: `${Math.round(layout.width * NARROW_K)}px` } : undefined}
+        {...(page ? {} : grab.on)}
         onClick={() => onSelect(undefined)}
         onContextMenu={onMenu && ((e) => onMenu(e, {}))}
       >
@@ -505,14 +482,14 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
       {page ? null : (
         <div class="sv-zoom" role="group" aria-label="Zoom">
           {layout?.fallback ? <span class="sv-warntext">drawn as a plain grid</span> : null}
-          <IconButton name="minus" label="Zoom Out" on={() => zoom(1 / 1.25)} />
+          <IconButton name="minus" label="Zoom Out" hint="-" on={() => zoom(1 / 1.25)} />
           <span class="sv-zoom-n">{zoomPct}%</span>
-          <IconButton name="plus" label="Zoom In" on={() => zoom(1.25)} />
-          <IconButton name="fit" label="Fit to Window" hint="f" on={fit} />
+          <IconButton name="plus" label="Zoom In" hint="=" on={() => zoom(1.25)} />
+          <IconButton name="fit" label="Fit to Window" hint="f" on={fitAll} />
         </div>
       )}
       {busy ? <div class="sv-progress" role="progressbar" aria-label="Drawing the map" /> : null}
-      {showKey && layout?.edges.length ? <MapKey edges={layout.edges.map(veOf)} live={!!live} /> : null}
+      {showKey && layout?.edges.length ? <MapKey edges={layout.edges.map(veOf)} live={layout.edges.some((e) => WITH_TRAFFIC.has(live?.edges.get(e.key)?.state))} /> : null}
     </div>
   );
 }
@@ -534,6 +511,8 @@ function flatPart(points: SysPEdge['points']): { x: number; y: number; length: n
   }
   return { ...(best ?? midpoint(points)), length };
 }
+
+const WITH_TRAFFIC: ReadonlySet<LinkLiveState | undefined> = new Set<LinkLiveState | undefined>(['observed', 'error', 'live-only']);
 
 /** Only the kinds of line that are on the screen now. */
 function MapKey({ edges, live }: { edges: ViewEdge[]; live: boolean }) {
@@ -623,7 +602,7 @@ function Box({ p, vn, cls, styles, once, onClick, onOpen, onToggle, onMenu }: Bo
       }}
       onContextMenu={onMenu}
     >
-      <title>{vn.title === undefined ? nodeTooltip(vn, styles) : `${vn.node.kind === 'more' ? vn.title : vn.node.name}\n${vn.sub}`}</title>
+      <title>{vn.title === undefined ? nodeTooltip(vn, styles) : `${vn.node.pack === 'focus' ? vn.title : vn.node.name}\n${vn.sub}`}</title>
       <rect class="sn-box" width={p.w} height={p.h} rx={4} />
       {p.container ? <path class="sn-rule" d={`M0 ${HEADER_H}H${p.w}`} /> : null}
       <KindMark styles={styles} kind={vn.node.kind} y={icon} />

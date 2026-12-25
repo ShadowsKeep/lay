@@ -12,7 +12,7 @@ export interface LiveState {
   window: WindowPreset;
   paused: boolean;
   status: LiveStatus;
-  /** Always of the selected window (cleared when the window changes). */
+  /** Of the selected window. After another one was chosen, what is there stays until the answer comes. */
   overlay?: LiveOverlay;
   report?: LiveTestReport;
   /** Newest first, at most RECENT_LIMIT. */
@@ -90,6 +90,8 @@ export function createLiveController(deps: LiveControllerDeps): LiveController {
   let seq = 0;
   let inFlight: AbortController | undefined;
   let lastFetch = -Infinity;
+  /** The window of the overlay. */
+  let shown: WindowPreset | undefined;
   const timers: { poll?: unknown; reconnect?: unknown; refetch?: unknown; tick?: unknown } = {};
   const clear = (name: keyof typeof timers) => {
     if (timers[name] !== undefined) cancel(timers[name]);
@@ -131,6 +133,7 @@ export function createLiveController(deps: LiveControllerDeps): LiveController {
     if (report.status === 'fulfilled') patch.report = report.value;
     if (overlay.status === 'fulfilled') {
       patch.overlay = overlay.value;
+      shown = window;
       patch.error = undefined;
       const wasUnavailable = state.status === 'unavailable';
       if (wasUnavailable) patch.status = 'connecting';
@@ -153,6 +156,7 @@ export function createLiveController(deps: LiveControllerDeps): LiveController {
       return;
     }
     patch.error = e instanceof Error ? e.message : String(e);
+    if (shown !== window) Object.assign(patch, { overlay: undefined, report: undefined });
     set(patch);
   }
 
@@ -249,9 +253,12 @@ export function createLiveController(deps: LiveControllerDeps): LiveController {
     s.onerror = () => {
       if (s !== source) return;
       const gaveUp = s.readyState === CLOSED;
-      open = false;
+      // a browser says this at each new try: only the first one makes the next look come sooner
+      if (open || timers.poll === undefined) {
+        open = false;
+        poll();
+      }
       set({ status: 'reconnecting' });
-      poll();
       // While CONNECTING the browser retries by itself; after CLOSED (non-200) we have to.
       if (gaveUp) {
         disconnect();
@@ -300,7 +307,7 @@ export function createLiveController(deps: LiveControllerDeps): LiveController {
     setWindow(window) {
       if (window === state.window) return;
       abort();
-      set({ window, overlay: undefined, report: undefined, error: undefined, loading: started });
+      set({ window, error: undefined, loading: started });
       // Also while paused: the user asked for this window.
       if (started) void fetchAll();
     },

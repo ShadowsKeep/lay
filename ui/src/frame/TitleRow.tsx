@@ -1,6 +1,6 @@
 /** The one row at the top: menus, back and forward, the search field, what is open around the page and, in lay's own window, its buttons. */
 import { useEffect, useReducer } from 'preact/hooks';
-import { keyFor, nameOf, commandOf, run } from '../commands';
+import { commandOf, keyFor, nameOf, run, secondShown } from '../commands';
 import { askDesktop, desktop, folderName, onDesktop, type Desktop } from '../desktop';
 import { canGoBack, canGoForward, hasDetailsColumn, openSearch, useStore } from '../state';
 import { Icon, type IconName } from './icons';
@@ -47,7 +47,7 @@ export function SearchField() {
 export function LayoutButtons({ over }: { over: boolean }) {
   const side = useStore((s) => (over ? s.sideOver : s.sizes.sideOpen));
   const panel = useStore((s) => s.sizes.panelOpen);
-  const second = useStore((s) => s.sizes.secondOpen);
+  const second = useStore((s) => secondShown(s));
   const has = useStore(hasDetailsColumn);
   return (
     <span class="layout-buttons">

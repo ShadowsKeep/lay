@@ -18,3 +18,6 @@ docs/RESUME.md
 vscode/out/
 vscode/lay/
 vscode/*.vsix
+
+# pictures and results of the page tests
+e2e/out/

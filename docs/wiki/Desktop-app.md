@@ -20,8 +20,8 @@ code-signed, so your system warns you the first time. `SHA256SUMS` on the same p
 
 ### macOS
 
-There is no installer yet. [Build it yourself](https://github.com/ShadowsKeep/lay/blob/main/CONTRIBUTING.md), which gives
-a `.dmg` for your Mac.
+The `.dmg` is built apart from the others and added to a release when it is ready. If the newest release has none,
+[build it yourself](https://github.com/ShadowsKeep/lay/blob/main/CONTRIBUTING.md).
 
 1. Move the app to Applications and try to open it.
 2. Choose "Open Anyway" in System Settings, Privacy & Security.
@@ -46,6 +46,9 @@ The app starts as VS Code does: a **Welcome** page, and no folder open.
    the next free one.
 5. With no folder open, **Packs** at the left has your kits and the ones that come with lay: see
    [Packs and kits](Packs-and-kits). **Connect AI** has the line that connects your AI tool: see [AI access](AI-access).
+
+Closing the last tab brings you back to **Welcome** with the folder still open: go on from there, open another folder, or
+choose **Close Folder**.
 
 `Ctrl+Shift+P` lists everything the app can do. On macOS and Linux the system's own title bar and menu stay above the
 window.

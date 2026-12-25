@@ -10,10 +10,12 @@ import type {
   LiveRecentResponse,
   LiveSourcesResponse,
   LiveTestReport,
+  LiveWhereResponse,
   Observation,
   WINDOW_PRESETS,
   WindowPreset,
 } from '../../../src/live/types';
+import { NO_ANSWER } from '../util';
 
 export const LIVE_WINDOWS: typeof WINDOW_PRESETS = { '15m': 900_000, '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 };
 export const WINDOW_KEYS: readonly WindowPreset[] = ['15m', '1h', '24h', '7d'];
@@ -39,6 +41,8 @@ export interface LiveApi {
   overlay(window: WindowPreset, signal?: AbortSignal): Promise<LiveOverlay>;
   recent(limit?: number, signal?: AbortSignal): Promise<LiveRecentResponse>;
   sources(signal?: AbortSignal): Promise<LiveSourcesResponse>;
+  /** Where on the map this call belongs. */
+  where(call: Observation, signal?: AbortSignal): Promise<LiveWhereResponse>;
   test(window: WindowPreset, signal?: AbortSignal): Promise<LiveTestReport>;
 }
 
@@ -125,8 +129,8 @@ async function getJson(fetchFn: FetchLike, url: string, signal?: AbortSignal): P
   try {
     res = await fetchFn(url, { headers: { Accept: 'application/json' }, signal });
     text = await res.text();
-  } catch (e) {
-    throw new LiveApiError(0, `network error: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    throw new LiveApiError(0, NO_ANSWER);
   }
   let body: unknown;
   let parsed = false;
@@ -164,6 +168,10 @@ export function createLiveApi(fetchFn: FetchLike = (u, i) => fetch(u, i), base: 
     },
     async sources(signal) {
       return normalizeSources(await getJson(fetchFn, `${base}/sources`, signal));
+    },
+    async where(call, signal) {
+      const r = await getJson(fetchFn, `${base}/where?call=${encodeURIComponent(JSON.stringify(call))}`, signal);
+      return isObj(r) ? (r as LiveWhereResponse) : {};
     },
     async test(window, signal) {
       return normalizeReport(await getJson(fetchFn, `${base}/test?${windowQuery(window)}`, signal));

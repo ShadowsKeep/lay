@@ -28,7 +28,7 @@ export const PAGES: Record<PageKind, PageInfo> = {
   map: { place: 'code', title: 'Code map', stays: true },
   table: { place: 'code', title: 'All code' },
   flow: { place: 'code', title: 'Calls' },
-  summary: { place: 'code', title: 'About this' },
+  summary: { place: 'code', title: 'About this project' },
   cycles: { place: 'code', title: 'Import cycles' },
   source: { place: 'code', title: 'Code', subject: 'code' },
   broken: { place: 'problems', title: 'Problems' },
@@ -37,8 +37,8 @@ export const PAGES: Record<PageKind, PageInfo> = {
   packs: { place: 'packs', title: 'Packs', subject: 'pack' },
   ai: { title: 'Connect AI' },
   settings: { title: 'Settings' },
-  // only in lay's own window, without a folder: src/start/
   welcome: { title: 'Welcome' },
+  // only in lay's own window, without a folder: src/start/
   kitImport: { place: 'packs', title: 'Import a Kit' },
   kitExport: { place: 'packs', title: 'Save a Kit' },
 };
@@ -61,7 +61,7 @@ export const PLACES: readonly Place[] = [
 ];
 
 /** Pages that are not built yet, or not there with a project: an address that names one opens this instead, or nothing. */
-export const LATER: Partial<Record<PageKind, PageKind | null>> = { source: 'map', security: null, welcome: null, kitImport: 'packs', kitExport: 'packs' };
+export const LATER: Partial<Record<PageKind, PageKind | null>> = { source: 'map', security: null, kitImport: 'packs', kitExport: 'packs' };
 
 export interface PageRef {
   kind: PageKind;

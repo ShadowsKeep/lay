@@ -10,8 +10,30 @@ import { absPosix, isRecord, parseJsonLenient, readTextFile } from './util.js';
 
 export const CONFIG_FILE = 'lay.config.json';
 
+/** Every setting the file can have. "live" is read by src/live/config.ts. */
+const KNOWN = ['include', 'packInclude', 'exclude', 'maxFiles', 'packs', 'declarativePacks', 'packOptions', 'disable', 'ignorePackages', 'live', 'security'];
+
+/** How many letters have to change to make `b` of `a`. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+function unknownSetting(key: string): string {
+  const [near] = KNOWN.map((name) => ({ name, d: distance(key.toLowerCase(), name.toLowerCase()) })).sort((a, b) => a.d - b.d);
+  return `unknown setting "${key}" (${near!.d <= 2 ? `did you mean "${near!.name}"?` : `known: ${KNOWN.join(', ')}`})`;
+}
+
 /** A package, a scope or a vendor, with "*" for any part of it. */
 const PACKAGE_PATTERN = /^@?[\w.~*!'()-]+(?:\/[\w.~*!'()-]*)?$/;
+
+/** "security" in other letters, or what belongs inside it. */
+const MISPLACED = /^(?:security|never[-_]?send)$/i;
 
 export interface LoadedConfig {
   config: LayConfig;
@@ -61,6 +83,8 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
 
   const config: LayConfig = {};
   const base = path.dirname(file);
+  // "Security" and "neverSend" have words of their own below
+  for (const key of Object.keys(raw)) if (key !== '$schema' && !KNOWN.includes(key) && !MISPLACED.test(key)) warnings.push(`${label}: ${unknownSetting(key)}`);
   for (const key of ['include', 'packInclude', 'packs', 'disable', 'exclude', 'ignorePackages'] as const) {
     if (raw[key] === undefined) continue;
     const list = stringArray(raw[key]);
@@ -77,6 +101,9 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
   if (raw.declarativePacks !== undefined) {
     if (Array.isArray(raw.declarativePacks)) {
       config.declarativePacks = raw.declarativePacks.filter((p): p is DeclarativePack => isRecord(p)) as DeclarativePack[];
+      raw.declarativePacks.forEach((p, i) => {
+        if (!isRecord(p)) warnings.push(`${label}: ignoring declarativePacks[${i}]: a pack is written out here as {"name", "rules"}; the name of a file goes in "packs"`);
+      });
     } else warnings.push(`${label}: ignoring "declarativePacks" (expected an array)`);
   }
   if (raw.packOptions !== undefined) {
@@ -87,7 +114,7 @@ export function loadConfigDetailed(root: string, configPath?: string): LoadedCon
     } else warnings.push(`${label}: ignoring "packOptions" (expected an object)`);
   }
   let broken: string | undefined;
-  const misplaced = Object.keys(raw).find((key) => key !== 'security' && /^(?:security|never[-_]?send)$/i.test(key));
+  const misplaced = Object.keys(raw).find((key) => key !== 'security' && MISPLACED.test(key));
   if (misplaced !== undefined) {
     broken = /^s/i.test(misplaced) ? `${label}: write "${misplaced}" as "security"` : `${label}: "neverSend" belongs inside "security"`;
     warnings.push(broken);

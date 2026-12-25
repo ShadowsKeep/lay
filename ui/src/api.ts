@@ -24,6 +24,7 @@ import type {
   TreeNode,
 } from '../../src/model/api';
 import type { EntityId, EntityKind, IssueKind, IssueSeverity, RelationKind } from '../../src/model/types';
+import { NO_ANSWER } from './util';
 
 export const API_BASE = '/api';
 
@@ -68,8 +69,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { Accept: 'application/json', ...(init?.headers ?? {}) },
     });
-  } catch (e) {
-    throw new ApiRequestError(0, `network error: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    throw new ApiRequestError(0, NO_ANSWER);
   }
   const text = await res.text();
   let body: unknown;
@@ -213,10 +214,10 @@ export const api = {
   source(file: string, line: number, context = 6): Promise<SourceExcerpt> {
     return request(`/source${qs({ file, line, context })}`);
   },
-  /** null when the server has no baseline (404). */
+  /** null when the server has no baseline (an older server answers 404). */
   async diff(): Promise<ModelDiff | null> {
     try {
-      return await request<ModelDiff>('/diff');
+      return await request<ModelDiff | null>('/diff?none=1');
     } catch (e) {
       if (e instanceof ApiRequestError && e.status === 404) return null;
       throw e;

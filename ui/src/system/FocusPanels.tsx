@@ -22,6 +22,7 @@ import {
 } from './focus';
 import { descendantsOf } from './graph';
 import { Turn } from '../frame/icons';
+import { many } from '../util';
 
 interface Ctx {
   facts: Facts;
@@ -30,7 +31,6 @@ interface Ctx {
 }
 
 const nameOf = (f: Facts, id: string) => f.index.byId.get(id)?.name || id;
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 function Ref({ ctx, id, place, label }: { ctx: Ctx; id: string; place: Place; label?: string }) {
   const node = ctx.facts.index.byId.get(id);
@@ -66,7 +66,7 @@ function Some<T>({ items, row }: { items: readonly T[]; row: (item: T) => Compon
       {(cut ? items.slice(0, SHORT) : items).map(row)}
       {cut ? (
         <button class="sv-more" onClick={() => setAll(true)}>
-          show all {items.length}
+          Show all {items.length}
         </button>
       ) : null}
     </>
@@ -106,9 +106,9 @@ export function OverviewPanel({ facts, go, actions }: Ctx) {
           <span class="sv-title-name">{facts.model.rootName || 'system'}</span>
         </div>
         <div class="sv-sub">
-          {count(facts.apps.length, 'app')} · {count(records, 'record type')} · {count(facts.externals.length, 'outside service')}
+          {many(facts.apps.length, 'app')} · {many(records, 'record type')} · {many(facts.externals.length, 'outside service')}
         </div>
-        <p class="sv-hint">Click an app to see what it connects to. Then click a second app to see how the two connect.</p>
+        <p class="sv-hint">Double-click an app to see what it connects to. Then double-click a second app to see how the two connect.</p>
       </header>
       <Section title="Apps" count={rows.length}>
         <Some
@@ -136,7 +136,7 @@ function CompareWith({ ctx, id }: { ctx: Ctx; id: string }) {
   if (!others.length) return null;
   return (
     <label class="sv-compare">
-      <span>compare with</span>
+      <span>Compare with</span>
       <select
         value=""
         onChange={(e) => {
@@ -144,7 +144,7 @@ function CompareWith({ ctx, id }: { ctx: Ctx; id: string }) {
           if (other) ctx.go({ level: 'pair', a: id, b: other });
         }}
       >
-        <option value="">choose an app…</option>
+        <option value="">Choose an app…</option>
         {others.map((x) => (
           <option key={x} value={x}>
             {shortName(ctx.facts, x)}
@@ -407,7 +407,7 @@ export function ListPanel({ facts, go, actions, title, ids }: Ctx & { title: str
         <div class="sv-title">
           <span class="sv-title-name">{title}</span>
         </div>
-        <div class="sv-sub">{ids.length} functions</div>
+        <div class="sv-sub">{many(ids.length, 'function')}</div>
       </header>
       <div class="sv-sec-b">
         {ids.map((id) => (

@@ -1,20 +1,20 @@
-/** The Welcome page, in the form VS Code gives it: what to start with, what was opened before, and what lay knows of it. */
+/** The Welcome page without a project: what to start with, what was opened before, and what lay knows of it. */
 import { useEffect } from 'preact/hooks';
 import { pickRecent, run } from '../commands';
-import { folderName } from '../desktop';
-import { Icon, type IconName } from '../frame/icons';
+import { folderName, within } from '../desktop';
+import { Icon } from '../frame/icons';
 import type { MenuItem } from '../frame/Menu';
 import { useNow } from '../frame/use';
-import { goPlace, openMenu, setSetting, useStore } from '../state';
-import { valueOf } from '../settings';
+import { Card, StartList, WelcomeLook, type StartRow } from '../frame/WelcomeLook';
+import { goPlace, openMenu } from '../state';
 import { copyText } from '../components/CopyButton';
-import { forget, openFolder, openWithSettings, readProjects, useStart } from './data';
+import { forget, openFolder, openWithSettings, readProjects, say, useStart } from './data';
 import { aboutScan, scanCounts, type Known } from './model';
 
 const MOST_RECENT = 5;
 const MOST_SCANS = 3;
 
-const START: ReadonlyArray<readonly [IconName, string, string]> = [
+const START: readonly StartRow[] = [
   ['folder', 'Open Folder...', 'workbench.action.files.openFolder'],
   ['config', 'Open Folder with a Settings File...', 'lay.openWith'],
   ['packs', 'Import a Kit of Packs...', 'lay.kit.import'],
@@ -26,12 +26,9 @@ const menuOf = (p: Known): MenuItem[] => [
   { text: 'Open with a Settings File...', off: p.missing, on: () => void openWithSettings(p.folder) },
   ...(p.config ? [{ text: 'Open without Its Settings File', off: p.missing, on: () => void openFolder({ folder: p.folder, config: null }) }] : []),
   '-',
-  { text: 'Copy Path', on: () => void copyText(p.folder) },
+  { text: 'Copy Path', on: () => void copyText(p.folder).then((ok) => ok || say('Could not copy the path.')) },
   { text: 'Remove from Recently Opened', on: () => void forget(p.folder) },
 ];
-
-/** The folder that holds it. */
-const within = (folder: string) => folder.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
 
 function Recent({ p, now }: { p: Known; now: number }) {
   return (
@@ -82,43 +79,18 @@ function Scan({ p, now }: { p: Known; now: number }) {
   );
 }
 
-function Card({ icon, title, about, on }: { icon: IconName; title: string; about: string; on: () => void }) {
-  return (
-    <button class="wel-card" onClick={on}>
-      <Icon name={icon} size={20} />
-      <span class="wel-card-text">
-        <b>{title}</b>
-        <span class="dim">{about}</span>
-      </span>
-    </button>
-  );
-}
-
 export function Welcome() {
   const { projects } = useStart();
   const now = useNow();
-  const atStart = useStore((s) => valueOf(s.settings, 'workbench.startupEditor') === 'welcomePage');
   useEffect(() => void readProjects(), []);
   const scans = projects.filter((p) => p.counts && !p.missing).slice(0, MOST_SCANS);
   return (
-    <div class="welcome">
-      <div class="wel-body">
-        <header>
-          <h1>lay</h1>
-          <p>See how your apps and code connect</p>
-        </header>
-        <div class="wel-column">
+    <WelcomeLook
+      atStart
+      left={
+        <>
           <h2>Start</h2>
-          <ul>
-            {START.map(([icon, text, id]) => (
-              <li key={id} class="wel-start">
-                <button class="text-link" onClick={() => run(id)}>
-                  <Icon name={icon} />
-                  {text}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <StartList rows={START} />
           <h2>Recent</h2>
           {projects.length ? (
             <ul>
@@ -142,8 +114,10 @@ export function Welcome() {
               to start. You can also drop one on this window.
             </p>
           )}
-        </div>
-        <div class="wel-column">
+        </>
+      }
+      right={
+        <>
           {scans.length ? (
             <>
               <h2>Last Scans</h2>
@@ -155,17 +129,8 @@ export function Welcome() {
           <h2>Get to Know lay</h2>
           <Card icon="note" title="Read the Guide" about="What lay finds, and how to read its map. Opens in your browser" on={() => run('workbench.action.openDocumentationUrl')} />
           <Card icon="packs" title="Add a Language or Framework" about="Packs teach lay about them. Some come with lay" on={() => goPlace('packs')} />
-        </div>
-      </div>
-      <label class="wel-again">
-        <span class="check">
-          <input type="checkbox" checked={atStart} onChange={(e) => setSetting('workbench.startupEditor', e.currentTarget.checked ? undefined : 'none')} />
-          <span class="tick">
-            <Icon name="check" />
-          </span>
-        </span>
-        Show welcome page on startup
-      </label>
-    </div>
+        </>
+      }
+    />
   );
 }

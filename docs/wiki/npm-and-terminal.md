@@ -30,7 +30,9 @@ What lay saved stays in the `.lay` folder of your home folder. Delete that folde
 | `lay live <dir>` | the map, plus a collector for [live traffic](Live-traffic) |
 | `lay kit library` | the packs you can add: see [Packs and kits](Packs-and-kits) |
 | `lay mcp` | the server for [AI tools](AI-access) |
-| `lay help` | everything else |
+| `lay help` | everything else. `lay check --help` and so on works too |
+
+Exit codes, for scripts: **0** done, **1** something was found, **2** lay could not do it.
 
 ## In CI
 

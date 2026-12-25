@@ -237,6 +237,8 @@ interface FileState {
   /** End of what this file has vouched for, and for whom. */
   to?: string;
   services: string[];
+  /** The format it was read with, as long as not one line was of that format: another format starts again. */
+  none?: LogFormat;
 }
 
 function loadStates(raw: string | undefined): FileState[] {
@@ -286,10 +288,15 @@ async function pass(reading: Reading, toEnd: boolean): Promise<void> {
     const hashOf = (n: number): string => createHash('sha256').update(head.subarray(0, n)).digest('hex');
     const states = loadStates(to.getState(STATE_KEY));
     // The longest remembered head that this file still starts with; a shorter file than the offset was rotated.
-    const known = states.filter((s) => s.n > 0 && s.n <= head.length && s.offset <= size && hashOf(s.n) === s.h).sort((a, b) => b.n - a.n || b.offset - a.offset)[0];
+    const known = states.filter((s) => (s.none === undefined || s.none === format) && s.n > 0 && s.n <= head.length && s.offset <= size && hashOf(s.n) === s.h).sort((a, b) => b.n - a.n || b.offset - a.offset)[0];
     let offset = known?.offset ?? 0;
-    if (offset >= size) return;
+    if (offset >= size) {
+      if (known && !total.lines) total.known = true;
+      return;
+    }
+    delete total.known;
 
+    let read = 0;
     let batch: WireObservation[] = [];
     let first = Infinity;
     let last = -Infinity;
@@ -304,6 +311,7 @@ async function pass(reading: Reading, toEnd: boolean): Promise<void> {
       total.lines++;
       const observation = parseLogLine(line, format, parse);
       if (!observation) return false;
+      read++;
       batch.push(observation);
       const time = Date.parse(observation.ts);
       first = Math.min(first, time);
@@ -366,12 +374,15 @@ async function pass(reading: Reading, toEnd: boolean): Promise<void> {
       if (total.from === undefined || earliest < total.from) total.from = earliest;
       if (total.to === undefined || latest > total.to) total.to = latest;
     }
+    total.read += read;
     total.skipped = total.lines - total.accepted;
 
     if (head.length) {
       const state: FileState = { n: head.length, h: hashOf(head.length), offset, services: [...services].sort(compareStrings) };
       if (covered !== undefined) state.to = covered;
-      to.setState(STATE_KEY, JSON.stringify([...states.filter((s) => !(known && s.n === known.n && s.h === known.h)), state].slice(-MAX_FILES)));
+      if (!read && (known ? known.none !== undefined : true)) state.none = format;
+      const old = (s: FileState): boolean => (s.n === state.n && s.h === state.h) || (known !== undefined && s.n === known.n && s.h === known.h);
+      to.setState(STATE_KEY, JSON.stringify([...states.filter((s) => !old(s)), state].slice(-MAX_FILES)));
     }
     await to.save();
   } finally {
@@ -451,7 +462,7 @@ export const importLogFile: ImportLogFile = async (file, format, store, options)
     ...(service ? { service } : {}),
     ...(config ? { config } : {}),
     now: options.now,
-    total: { lines: 0, accepted: 0, skipped: 0 },
+    total: { lines: 0, accepted: 0, skipped: 0, read: 0 },
     to: {
       add: (events) => ingestEnvelope(store, { v: LIVE_VERSION, events }, { now: options.now().toISOString(), live: false, ...(config ? { config } : {}) }).accepted,
       claim: (claim) => store.claim(claim),
@@ -487,7 +498,7 @@ export const logfileSource: LiveSource = {
       ...(service ? { service } : {}),
       config: ctx.config,
       now: () => ctx.now(),
-      total: { lines: 0, accepted: 0, skipped: 0 },
+      total: { lines: 0, accepted: 0, skipped: 0, read: 0 },
       to: {
         add: (events) => {
           sink.observe(events);

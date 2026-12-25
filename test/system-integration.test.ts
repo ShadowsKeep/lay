@@ -90,7 +90,7 @@ describe('lay system / packs / test', () => {
     expect(existsSync(path.join(shop, '.lay'))).toBe(false);
 
     const text = await run(['system', 'shop', '--out', out]);
-    expect(text.out).toMatch(/^system · shop · \d+ nodes · \d+ links · \d+ issues\n/);
+    expect(text.out).toMatch(/^system · shop · \d+ nodes · \d+ links · 1 issue\n/);
     expect(text.out).toMatch(/wrote .*system\.json\n$/);
   });
 

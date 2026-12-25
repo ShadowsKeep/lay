@@ -58,11 +58,11 @@ export function PageNav({ onBack, onAll }: { onBack?: () => void; onAll: () => v
     <div class="rp-nav">
       {onBack ? (
         <button class="sv-ref rp-back" onClick={onBack}>
-          back
+          Back
         </button>
       ) : null}
       <button class="sv-ref rp-back" onClick={onAll}>
-        all functions
+        All functions
       </button>
     </div>
   );
@@ -91,11 +91,20 @@ const routeKey = (n: SystemNode) => {
   const gap = n.name.indexOf(' ');
   return `${n.name.slice(gap + 1)} ${n.name.slice(0, gap)}`;
 };
-const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** "job-2" before "job-10". */
+const compare = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 
 export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject }: FunctionsPageProps) {
-  const [q, setQ] = useState('');
+  const [q, setText] = useState('');
+  /** The row that the arrow keys are at. */
+  const [at, setAt] = useState(-1);
+  const setQ = (text: string) => {
+    setText(text);
+    setAt(-1);
+  };
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => list.current?.querySelector('.rp-pick.on')?.scrollIntoView({ block: 'nearest' }), [at]);
   const names = useMemo(() => nameMap(model), [model]);
 
   useEffect(() => {
@@ -117,7 +126,7 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
     ) : (
       <div class="sv-page">
         <PageNav onBack={onBack} onAll={() => onSelect(undefined)} />
-        <p class="sv-dim">This function is not in the scan any more. Re-scan, or pick another.</p>
+        <p class="sv-dim">This function is not in the scan any more. Scan again, or pick another.</p>
       </div>
     );
   }
@@ -128,9 +137,10 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
   ].filter((g) => g.all.length);
   // the best match's group goes first, so it is the top row and what Enter opens
   if (q.trim() && found[0]?.kind === 'endpoint') groups.reverse();
+  const rows = groups.flatMap((g) => g.all.slice(0, MAX_LISTED));
   return (
-    <div class="sv-page">
-      <h2 class="sv-page-h">Functions and routes</h2>
+    <div class="sv-page" ref={list}>
+      <h1 class="sv-page-h">Functions and routes</h1>
       <p class="sv-dim sv-page-sub">Search by function, route path, app, object or field name.</p>
       <input
         ref={input}
@@ -142,18 +152,22 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
         onInput={(e) => setQ((e.target as HTMLInputElement).value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') setQ('');
-          else if (e.key === 'Enter' && found[0]) onSelect(found[0].id);
+          else if (e.key === 'Enter' && rows.length) onSelect(rows[Math.max(at, 0)].id);
+          else if (e.key === 'ArrowDown') setAt(Math.min(at + 1, rows.length - 1));
+          else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0));
+          else return;
+          e.preventDefault();
         }}
       />
       {groups.map((g) => (
-        <div key={g.key}>
+        <div key={g.key} class="rp-group">
           {groups.length > 1 ? <h3 class="rp-h">{g.title}</h3> : null}
           <ul class="rp-results">
             {g.all.slice(0, MAX_LISTED).map((n) => {
               const r = rippleFor(model, n.id);
               return (
                 <li key={n.id}>
-                  <button class="rp-pick" onClick={() => onSelect(n.id)} title={n.id}>
+                  <button class={`rp-pick${rows[at] === n ? ' on' : ''}`} onClick={() => onSelect(n.id)} title={n.id}>
                     <span class="rp-name">{n.name}</span>
                     <span class="sv-dim rp-app">{r?.app?.name ?? ''}</span>
                     <span class="sv-dim rp-when">{r?.wake[0] ? wakeText(r.wake[0]) : ''}</span>
@@ -306,7 +320,7 @@ function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: stri
       }}
     >
       <PageNav onBack={onBack} onAll={() => onSelect(undefined)} />
-      <h2 class="sv-page-h">{fn.name}</h2>
+      <h1 class="sv-page-h">{fn.name}</h1>
       <div class="sv-dim rp-meta">
         {app ? <span>app: {app.name}</span> : null}
         {fn.file ? (
@@ -339,7 +353,7 @@ function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: stri
 
       {ripple.undetailed.length ? (
         <p class="rp-note">
-          Fields, values and comments are not read for some of this code, so those records are matched as a whole.{twentyRescan ? ' Re-scan to see them.' : ''}
+          Fields, values and comments are not read for some of this code, so those records are matched as a whole.{twentyRescan ? ' Scan again to see them.' : ''}
         </p>
       ) : null}
       {ripple.notFollowed.length ? (
@@ -401,7 +415,7 @@ function Picked(props: RowProps & { action: Action; onClose: () => void }) {
       <div class="rp-head">
         {action.type === 'record' || action.type === 'same' ? <ObjectButton id={id} name={`fields of ${name ?? id}`} onOpen={onOpenObject} /> : <span class="rp-field">{(action.type === 'info' ? action.title : undefined) ?? name}</span>}
         <button class="sv-ref rp-close" onClick={onClose}>
-          close
+          Close
         </button>
       </div>
       {body}

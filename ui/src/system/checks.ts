@@ -14,6 +14,7 @@
  * checks panel, the map's node flags and the "only issues" filter.
  */
 import type { Evidence, PackRunInfo, SystemLink, SystemModel, SystemNode } from '../../../src/system/types';
+import { many } from '../util';
 import {
   MAP_PACK,
   STRUCTURAL_LINK_KINDS,
@@ -150,9 +151,9 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
   // A confirmed link carries the code line that satisfied it too; the map files are the declaring ones.
   const declared = mapNodes.filter((n) => n.id.startsWith(MAP_FILE_PREFIX) && n.file).map((n) => n.file as string);
   const mapFiles = [...(declared.length ? new Set(declared) : files)].sort();
-  const mapLabel = mapFiles.length ? mapFiles.join(', ') : 'user map';
+  const mapLabel = mapFiles.length ? mapFiles.join(', ') : 'lay.ts';
   const map: MapSummary = {
-    present: !!pack || intended.length > 0 || mapNodes.length > 0,
+    present: !!pack?.applied || !!pack?.error || intended.length > 0 || mapNodes.length > 0,
     applied: !!pack?.applied || intended.length > 0 || mapNodes.length > 0,
     pack,
     files: mapFiles,
@@ -169,7 +170,7 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
       rule: 'map/pack-error',
       outcome: 'fail',
       severity: 'error',
-      title: `user map failed to load (${mapLabel})`,
+      title: `${mapLabel} could not be read`,
       detail: pack.error,
       where: pack.origin ? { file: pack.origin } : undefined,
       evidence: [],
@@ -223,8 +224,8 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
       severity: 'error',
       title: `${mapLabel} declares no connections`,
       detail:
-        `${mapNodes.length || pack?.nodes || 0} node(s) declared, 0 connections: a map without connections tests nothing. ` +
-        'Declare the links you expect (from → to, kind) so each one is checked against the code.',
+        `It names ${many(mapNodes.length || pack?.nodes || 0, 'part')} and no connection, so there is nothing to test. ` +
+        'Write down the connections you expect (from → to, kind): each one is then looked for in the code.',
       where: first?.file ? { file: first.file, line: first.line } : pack?.origin ? { file: pack.origin } : undefined,
       node: mapNodes[0]?.id,
       evidence: [],
@@ -336,7 +337,7 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
       outcome: 'fail',
       severity: 'error',
       title: 'no connections found',
-      detail: `${nodes.length} node(s) but 0 links: no pack found anything connecting them`,
+      detail: `${many(nodes.length, 'part')} and no link: no pack found anything that connects them`,
       evidence: [],
     });
   } else if (links.length > 0 && touched.size === 0) {
@@ -346,7 +347,7 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
       outcome: 'warn',
       severity: 'warn',
       title: 'no runtime connections',
-      detail: `${links.length} link(s), all structural (${[...STRUCTURAL_LINK_KINDS].join('/')}): nothing calls, triggers, reads or writes anything`,
+      detail: `${many(links.length, 'link')}, all of the kinds ${[...STRUCTURAL_LINK_KINDS].join(', ')}: nothing calls, triggers, reads or writes anything`,
       evidence: [],
     });
   } else if (links.length > 0) {
@@ -356,7 +357,7 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
       rule: 'system/no-connections',
       outcome: 'pass',
       severity: 'info',
-      title: `${touched.size} node(s) connected by ${runtime} runtime link(s)`,
+      title: `${many(touched.size, 'part')} connected by ${many(runtime, 'link')}`,
       evidence: [],
     });
   }
@@ -375,7 +376,7 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
         outcome: 'warn',
         severity: 'info',
         title: `${n.name || n.id} has no connections`,
-        detail: inside ? `no runtime link on it or its ${inside} descendant(s)` : 'no runtime link to or from it',
+        detail: inside ? `no link to or from it, or the ${many(inside, 'part')} in it` : 'no link to or from it',
         node: n.id,
         where: n.file ? { file: n.file, line: n.line } : undefined,
         evidence: [],
@@ -392,30 +393,35 @@ export function runChecks(model: SystemModel, index: SysIndex = buildIndex(model
   return { map, items, isolated, counts, verdict, nodeFlags };
 }
 
-/** "3 connection(s): 2 confirmed, 1 missing", or the assertion counts when the map pack reported them. */
+/** "3 connections: 2 found, 1 not found", or how its checks went when the map pack reported them. */
 export function mapCounts(m: MapSummary): string {
-  return m.assertions
-    ? `${m.intended} assertion(s): ${m.confirmed} passed, ${m.missing} failed, ${m.unverified} skipped`
-    : `${m.intended} connection(s): ${m.confirmed} confirmed, ${m.missing} missing, ${m.unverified} unverified`;
+  const some = (n: number, word: string) => (n ? [`${n} ${word}`] : []);
+  const [found, missing, open] = m.assertions ? ['passed', 'failed', 'skipped'] : ['found', 'not found', 'not checked'];
+  const parts = [...some(m.confirmed, found), ...some(m.missing, missing), ...some(m.unverified, open)];
+  return `${many(m.intended, m.assertions ? 'check' : 'connection')}${parts.length ? `: ${parts.join(', ')}` : ''}`;
 }
+
+/** The line above the list: what lay.ts says, or what one is for. */
+export function mapLine(m: MapSummary): string {
+  return m.present
+    ? `${m.files.join(', ') || 'lay.ts'}: ${mapCounts(m)}`
+    : 'There is no lay.ts in this project. It says which connections you expect, and this page then tests them.';
+}
+
+export const unconnected = (n: number): string => `${many(n, 'part')} without a connection`;
 
 /** Plain-text report (runner style), e.g. for copying into a bug or a CI log. */
 export function formatReport(report: CheckReport): string {
   const mark: Record<CheckOutcome, string> = { pass: '✓', fail: '✗', warn: '!', skip: '-' };
   const lines: string[] = [];
-  const m = report.map;
-  lines.push(
-    m.present
-      ? `user map: ${m.files.join(', ') || '(no file)'} · ${mapCounts(m)}`
-      : 'user map: none',
-  );
+  lines.push(mapLine(report.map));
   for (const it of report.items) {
     const loc = it.where ? `  [${it.where.file}${it.where.line ? `:${it.where.line}` : ''}]` : '';
     lines.push(`${mark[it.outcome]} ${it.title}${it.detail ? ` — ${it.detail}` : ''}${loc}`);
   }
-  if (report.isolated.length) lines.push(`! ${report.isolated.length} isolated node(s) without runtime connections`);
+  if (report.isolated.length) lines.push(`! ${unconnected(report.isolated.length)}`);
   const c = report.counts;
-  lines.push(`${report.verdict.toUpperCase()}: ${c.pass} passed, ${c.fail} failed, ${c.warn} warnings, ${c.skip} not verified`);
+  lines.push(`${report.verdict.toUpperCase()}: ${c.pass} passed, ${c.fail} failed, ${many(c.warn, 'warning')}, ${c.skip} not checked`);
   return lines.join('\n');
 }
 

@@ -219,7 +219,7 @@ describe('apps in subfolders with no settings at the top', () => {
     });
     const model = await analyze({ root });
     expect(imports(model)).toContain('file:one/src/main.ts -> file:one/src/lib/hello.ts');
-    expect(model.diagnostics.map((d) => d.message)).toContain('tsconfig two/tsconfig.json: ignored "paths" entries without a target: src/*, @/*');
+    expect(model.diagnostics).toContainEqual({ level: 'warn', message: 'ignored "paths" entries without a target: src/*, @/*', file: 'two/tsconfig.json' });
   });
 
   it("does not let a referenced config in a parent folder take another app's files", async () => {

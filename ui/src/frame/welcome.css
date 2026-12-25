@@ -1,0 +1,184 @@
+/* The Welcome page, with a project and without one. Sizes measured in VS Code's Welcome page. */
+
+.welcome {
+  container: welcome / inline-size;
+  min-height: 100%;
+  padding: min(11vh, 100px) 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+.wel-body {
+  width: 100%;
+  max-width: 688px;
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 0 52px;
+}
+.wel-body header {
+  grid-column: 1 / -1;
+  margin-bottom: 18px;
+}
+.welcome h1 {
+  margin: 0 0 6px;
+  color: var(--c-text);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 32px;
+}
+.wel-body header p {
+  margin: 0;
+  color: var(--c-dim);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 25px;
+}
+.welcome h2 {
+  margin: 0 0 5px;
+  color: var(--c-text);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.wel-column > * + h2 {
+  margin-top: 16px;
+}
+.welcome ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wel-start {
+  height: 31px;
+  display: flex;
+  align-items: center;
+}
+.wel-start .text-link {
+  height: 27px;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wel-start .text-link:hover,
+.wel-recent .text-link:hover {
+  text-decoration: underline;
+}
+.wel-recent {
+  height: 24px;
+  display: flex;
+  align-items: center;
+}
+.wel-recent .text-link {
+  flex: 0 1 auto;
+  min-width: 30px;
+  padding: 0 2px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wel-path {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wel-recent .icon-button {
+  width: 20px;
+  height: 20px;
+  opacity: 0;
+}
+.wel-recent:hover .icon-button,
+.wel-recent .icon-button:focus-visible {
+  opacity: 1;
+}
+.wel-none {
+  margin: 0;
+  line-height: 20px;
+}
+.wel-card {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--c-hover);
+  color: var(--c-text);
+  text-align: left;
+  cursor: pointer;
+}
+.wel-card:hover {
+  background: var(--c-active-icon);
+}
+.wel-card > .icon {
+  margin: 0 2px;
+  color: var(--c-link);
+}
+.wel-card-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.wel-card-text b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wel-card-text .dim {
+  font-size: var(--fs-small);
+}
+.wel-found {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-small);
+}
+span.wel-found.tone-warn {
+  color: inherit;
+}
+.wel-found .icon {
+  width: 14px;
+  height: 14px;
+}
+.wel-picture {
+  width: 72px;
+  height: 48px;
+  flex: none;
+}
+.wel-picture line {
+  stroke: var(--c-map-line);
+  stroke-width: 0.8;
+}
+.wel-picture circle {
+  fill: var(--c-dim);
+}
+.wel-picture .app {
+  fill: var(--c-link);
+}
+.wel-picture .bad {
+  fill: var(--c-error);
+}
+.wel-again {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+@container welcome (max-width: 600px) {
+  .wel-body {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 16px;
+  }
+}

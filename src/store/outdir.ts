@@ -296,7 +296,8 @@ export function assertPlainOutput(dir: string): void {
 function assertOutsideProject(dir: string, root: string, what: string, hint: string): void {
   const project = realPath(root);
   if ([dir, realPath(path.join(dir, 'live'))].some((folder) => isSameOrInside(folder, project))) {
-    refuse(`${what} is inside the project lay reads (${project}), and lay never writes into it; ${hint}`);
+    const where = isSameFolder(dir, project) ? 'is the project itself' : `is inside the project lay reads (${project})`;
+    refuse(`${what} ${where}, and lay never writes into it; ${hint}`);
   }
 }
 

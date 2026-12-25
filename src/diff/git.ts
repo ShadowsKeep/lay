@@ -131,13 +131,14 @@ export function gitEnv(dirs: string[]): NodeJS.ProcessEnv {
 }
 
 /** git's own message, plus what lay deliberately ignores when that is why git could not do it. */
-export function explainGitError(message: string, env: NodeJS.ProcessEnv = process.env): string {
+export function explainGitError(message: string, env: NodeJS.ProcessEnv = process.env, root?: string): string {
   let hint: string | undefined;
   if (/safe\.directory/.test(message)) {
     hint = 'git configuration from the environment is ignored: put safe.directory in your user or system gitconfig';
   } else if (/^git rev-parse failed/.test(message) && Object.keys(env).some((k) => /^GIT_(?:DIR|WORK_TREE)$/i.test(k) && env[k])) {
     hint = 'GIT_DIR and GIT_WORK_TREE are ignored by design, so lay only finds a repository through a .git at or above the folder';
   }
+  if (root !== undefined && /not a git repository/.test(message)) message = `${root} is not a git repository, nor in one, so there is no older state to compare with`;
   // on the first line: the command line shows only that one
   return hint ? message.replace(/$/m, ` (${hint})`) : message;
 }
@@ -212,7 +213,7 @@ export class Git {
       child.on('error', (e) => reject(new GitError(`git ${command} failed: ${e.message}`)));
       child.on('close', (code) => {
         if (code === 0) resolve(Buffer.concat(out));
-        else reject(new GitError(explainGitError(`git ${command} failed: ${err.trim() || `exit code ${code}`}`)));
+        else reject(new GitError(explainGitError(`git ${command} failed: ${err.trim() || `exit code ${code}`}`, process.env, this.root)));
       });
     });
   }

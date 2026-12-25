@@ -9,7 +9,7 @@ export interface OpenTab {
 
 export interface TabGroup {
   tabs: OpenTab[];
-  /** -1 when there are none. */
+  /** -1 when none is shown: there are none, or a folder that opens is shown in place of them. */
   active: number;
   /** Keys of the open tabs, the one used last first. */
   recent: string[];
@@ -51,12 +51,23 @@ export function keepIn(g: TabGroup, key: string): TabGroup {
   return { ...g, tabs: g.tabs.map((t, i) => (i === at ? { ...t, preview: false } : t)) };
 }
 
+/** Puts a tab at another place in the row. The page that is shown stays the same. */
+export function moveIn(g: TabGroup, key: string, to: number): TabGroup {
+  const from = indexOf(g, key);
+  const at = Math.max(0, Math.min(to, g.tabs.length - 1));
+  if (from < 0 || at === from) return g;
+  const tabs = g.tabs.filter((_, i) => i !== from);
+  tabs.splice(at, 0, g.tabs[from]);
+  return { ...g, tabs, active: tabs.indexOf(g.tabs[g.active]) };
+}
+
 export function closeIn(g: TabGroup, key: string): TabGroup {
   const at = indexOf(g, key);
   if (at < 0) return g;
   const tabs = g.tabs.filter((_, i) => i !== at);
   if (!tabs.length) return NO_TABS;
   const recent = g.recent.filter((k) => k !== key);
+  if (g.active < 0) return { tabs, active: -1, recent };
   const active = at === g.active ? tabs.findIndex((t) => pageKey(t.page) === recent[0]) : g.active - (at < g.active ? 1 : 0);
   return show(tabs, Math.max(0, active), recent);
 }
@@ -64,7 +75,7 @@ export function closeIn(g: TabGroup, key: string): TabGroup {
 /** Closes the tabs that `stays` says no to. `key`: the tab that is shown when the active one goes. */
 export function onlyIn(g: TabGroup, stays: (at: number) => boolean, key: string): TabGroup {
   const tabs = g.tabs.filter((_, i) => stays(i));
-  const shown = tabs.findIndex((t) => pageKey(t.page) === (stays(g.active) ? pageKey(g.tabs[g.active].page) : key));
+  const shown = tabs.findIndex((t) => pageKey(t.page) === (g.active >= 0 && stays(g.active) ? pageKey(g.tabs[g.active].page) : key));
   return show(tabs, Math.max(0, shown), g.recent);
 }
 
@@ -75,11 +86,11 @@ export function lastIn(g: TabGroup, place: PlaceId): PageRef | undefined {
   return pagesByUse(g).find((p) => PAGES[p.kind].place === place);
 }
 
-/** The place of the active page. Settings and the like have none: then the place used before. */
-export function placeOf(g: TabGroup): PlaceId {
+/** The place of the active page. Settings and the like have none: then the place used before, or `otherwise`. */
+export function placeOf(g: TabGroup, otherwise: PlaceId = 'system'): PlaceId {
   for (const p of pagesByUse(g)) {
     const place = PAGES[p.kind].place;
     if (place) return place;
   }
-  return 'system';
+  return otherwise;
 }

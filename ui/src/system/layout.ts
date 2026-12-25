@@ -32,6 +32,8 @@ export interface SysPEdge {
   ve: ViewEdge;
   /** Where the line's label goes. */
   labelAt?: Point;
+  /** From where to where no box is in the way of the words. */
+  labelRoom?: readonly [number, number];
 }
 
 export interface SysLayout {
@@ -370,6 +372,25 @@ export function fitTransform(w: number, h: number, vw: number, vh: number, maxSc
   const margin = 24;
   const k = Math.max(0.03, Math.min(maxScale, (vw - margin) / w, (vh - margin) / h));
   return { x: (vw - w * k) / 2, y: (vh - h * k) / 2, k };
+}
+
+/** Where the wheel takes a drawing of `size` along one side of a window of `room`: to its ends, with space for the key at the bottom, and no further. */
+export function scrolledTo(at: number, by: number, size: number, room: number, before = 20, after = 44): number {
+  const end = room - after - size;
+  return end >= before ? at : Math.max(Math.min(at, end), Math.min(Math.max(at, before), at - by));
+}
+
+/** Leaves at least a corner of the drawing in the window. */
+export function inSight(at: number, size: number, room: number, least = 48): number {
+  const some = Math.min(least, size);
+  return Math.min(room - some, Math.max(some - size, at));
+}
+
+/** The middle of the words on a line, moved no further than needed to keep them off the boxes at both sides. */
+export function wordsX(x: number, room: readonly [number, number] | undefined, w: number): number {
+  if (!room) return x;
+  const [from, to] = [room[0] + w / 2 + 4, room[1] - w / 2 - 4];
+  return from > to ? (from + to) / 2 : Math.min(to, Math.max(from, x));
 }
 
 /**

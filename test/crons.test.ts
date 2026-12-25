@@ -15,10 +15,10 @@ const CASES: Array<[string, string]> = [
   ['11-59/15 * * * *', 'every 15 minutes, starting at minute 11'],
   ['30 * * * *', 'every hour at minute 30'],
   ['0 3 * * *', 'every day at 03:00'],
-  ['0 9 * * 1-5', 'at 09:00, Monday to Friday'],
-  ['0 0 * * 0', 'at 00:00, Sunday'],
+  ['0 9 * * 1-5', 'every Monday to Friday at 09:00'],
+  ['0 0 * * 0', 'every Sunday at 00:00'],
   ['0 10 1 * *', 'at 10:00 on day 1 of every month'],
-  ['5 4 * * 1,3', 'at 04:05, Monday, Wednesday'],
+  ['5 4 * * 1,3', 'every Monday and Wednesday at 04:05'],
   ['0 0 1 1 *', '0 0 1 1 *'], // not recognised: raw text, never a guess
   ['not a cron', 'not a cron'],
 ];
@@ -42,8 +42,9 @@ describe('cronRows', () => {
       functionId: 'twenty:function:acme-shipping/nightly-sweep',
       schedule: '0 3 * * *',
       words: 'every day at 03:00',
-      reads: ['person'],
-      writes: ['task'],
+      reads: [{ name: 'person' }],
+      writes: [{ name: 'task' }],
+      appId: 'twenty:app:acme-shipping',
     });
     expect(sweep.app).toBe(system.nodes.find((n) => n.id === 'twenty:app:acme-shipping')!.name);
     expect(sweep.site).toMatchObject({ file: 'apps/shipping/src/logic-functions/nightly-sweep.ts', line: 16 });
@@ -84,7 +85,7 @@ describe('cronRows', () => {
     };
     expect(cronRows(model).map((r) => [r.name, r.app, r.schedule, r.words])).toEqual([
       ['job', 'App A', '0 3 * * *', 'every day at 03:00'],
-      ['job', 'App A', '0 9 * * 1-5', 'at 09:00, Monday to Friday'],
+      ['job', 'App A', '0 9 * * 1-5', 'every Monday to Friday at 09:00'],
     ]);
   });
 });

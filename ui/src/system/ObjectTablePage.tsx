@@ -22,7 +22,7 @@ export function ObjectTablePage({ model, objectId, onBack, onAll, onOpenFunction
     return (
       <div class="sv-page">
         <PageNav onBack={onBack} onAll={onAll} />
-        <p class="sv-dim">This object is not in the scan any more. Re-scan, or pick another.</p>
+        <p class="sv-dim">This object is not in the scan any more. Scan again, or pick another.</p>
       </div>
     );
   }
@@ -30,7 +30,7 @@ export function ObjectTablePage({ model, objectId, onBack, onAll, onOpenFunction
   return (
     <div class="sv-page">
       <PageNav onBack={onBack} onAll={onAll} />
-      <h2 class="sv-page-h">Fields of {object.name}</h2>
+      <h1 class="sv-page-h">Fields of {object.name}</h1>
       <p class="sv-dim sv-page-sub">
         What the scanned code does with each field. A dash means nothing in the scanned code, not that the field is unused: the CRM or the database itself may set or read it.
       </p>
@@ -68,7 +68,7 @@ export function ObjectTablePage({ model, objectId, onBack, onAll, onOpenFunction
       ) : (
         <p class="sv-dim">
           No field of this object is named in the scanned code.
-          {object.pack === 'twenty' ? ' If this scan is older than field details, re-scan.' : ' lay does not read field names for this code, so it is listed as a whole record.'}
+          {object.pack === 'twenty' ? ' If this scan is older than field details, scan again.' : ' lay does not read field names for this code, so it is listed as a whole record.'}
         </p>
       )}
       {unnamed.reads.length || unnamed.writes.length ? (

@@ -1,8 +1,9 @@
 /** The window with a project in it. */
 import { Details } from '../code/Details';
 import { Panel } from '../panel/Panel';
-import { hasDetailsColumn, setSizes, store, useStore } from '../state';
+import { everyTabClosed, hasDetailsColumn, setSizes, store, useStore } from '../state';
 import { Edge } from './Edge';
+import { Empty } from './Empty';
 import { Icon } from './icons';
 import { Pages } from './Pages';
 import { PathBar } from './PathBar';
@@ -18,17 +19,22 @@ export function Frame() {
   // what is picked in the code has its details beside the page, or under it when there is no room
   const ofCode = useStore(hasDetailsColumn);
   const secondOpen = useStore((s) => s.sizes.secondOpen);
+  const closed = useStore(everyTabClosed);
   return (
     <Shell
       width={width}
       side={(over) => <SideBar over={over} />}
       main={
         <>
-          <div class="main-top">
-            <TabStrip />
-            <TabActions />
-          </div>
-          <PathBar />
+          {closed ? null : (
+            <>
+              <div class="main-top">
+                <TabStrip />
+                <TabActions />
+              </div>
+              <PathBar />
+            </>
+          )}
           <Pages />
           {ofCode && width !== 'wide' ? <DetailsUnder /> : null}
         </>
