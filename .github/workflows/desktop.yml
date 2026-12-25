@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  # Every other job waits for this one, so on a tag nothing is built or released unless it passes
+  # The other jobs wait for this one and for "pages", so on a tag nothing is built or released unless they pass
   pick:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -65,7 +65,6 @@ jobs:
           npm run typecheck
           npm run build
           npm test
-          npm run test:page
       - id: set
         # A private repository pays a multiple for Windows minutes, so there a push builds Linux only.
         # A run by hand can pick one system; a tag builds both.
@@ -79,8 +78,36 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then ONLY=all; fi
           echo "include=$(jq -c --arg only "${ONLY:-all}" 'map(select($only == "all" or .name == $only))' <<<"$all")" >> "$GITHUB_OUTPUT"
 
+  # The list takes some 35 minutes in one go, so four machines share it
+  pages:
+    name: Every function of the pages (${{ matrix.part }} of 4)
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:page -- --part ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() || cancelled() }}
+        with:
+          name: page-tests-${{ matrix.part }}
+          if-no-files-found: ignore
+          path: e2e/out
+
   build:
-    needs: pick
+    needs: [pick, pages]
+    # without a tag "pages" is skipped, and that is no reason to stop
+    if: ${{ !failure() && !cancelled() }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -149,6 +176,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: installers
+          pattern: lay-desktop-*
           merge-multiple: true
       - name: Create a draft release
         env:

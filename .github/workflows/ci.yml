@@ -58,10 +58,15 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # The list takes some 35 minutes in one go, so four machines share it
   pages:
-    name: Every function of the pages
+    name: Every function of the pages (${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -70,10 +75,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm run test:page
+      - run: npm run test:page -- --part ${{ matrix.part }}/4
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: ${{ failure() || cancelled() }}
         with:
-          name: page-tests
+          name: page-tests-${{ matrix.part }}
           if-no-files-found: ignore
           path: e2e/out
