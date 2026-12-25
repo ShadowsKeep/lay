@@ -106,8 +106,9 @@ jobs:
 
   build:
     needs: [pick, pages]
-    # without a tag "pages" is skipped, and that is no reason to stop
-    if: ${{ !failure() && !cancelled() }}
+    # Without a tag "pages" is skipped, and that is no reason to stop. A job that ran out of time is "cancelled", which
+    # failure() does not see, so the results are named here.
+    if: ${{ !cancelled() && needs.pick.result == 'success' && (needs.pages.result == 'success' || needs.pages.result == 'skipped') }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

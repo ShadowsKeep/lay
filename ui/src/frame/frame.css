@@ -1423,8 +1423,9 @@ body.resizing .edge:active {
 .code-table .c-kind {
   width: 84px;
 }
-/* The room of a heading is that of its words, in any font ("ch"), and of the arrow when the table is sorted by it. */
-.code-table th {
+/* A column has the room of its heading and of a number up to 999,999, in any font ("ch"), and of the arrow when the
+   table is sorted by it. */
+.code-table :is(th, td) {
   --side: 10px;
   --arrow: 0px;
 }
@@ -1432,9 +1433,6 @@ body.resizing .edge:active {
   --arrow: 18px;
 }
 .code-table .num {
-  width: calc(2 * var(--side) + 6ch + var(--arrow));
-}
-.code-table .c-by {
   width: calc(2 * var(--side) + 7ch + var(--arrow));
 }
 .code-table .c-exported {
@@ -1443,14 +1441,14 @@ body.resizing .edge:active {
 .code-table .c-tags {
   width: 96px;
 }
-/* a narrow table keeps the name of the file, and "Uses" only when it is sorted by that */
-@container code-table (width < 77ch) {
-  .code-table .num,
-  .code-table .num > button {
+/* a narrow table has two of the three numbers, so that the name of the file can be read: "Uses" only when it is sorted
+   by that, and then not "Lines" */
+@container code-table (width < 82ch) {
+  .code-table :is(th, td):not(:first-child) {
     --side: 6px;
-    padding-inline: 6px;
   }
-  .code-table table:not(.sort-fanOut) .c-uses {
+  .code-table table:not(.sort-fanOut) .c-uses,
+  .code-table .sort-fanOut .c-lines {
     display: none;
   }
 }
@@ -1473,7 +1471,7 @@ body.resizing .edge:active {
 }
 .code-table th.c-tags,
 .code-table th > button {
-  padding: 0 10px;
+  padding: 0 var(--side);
 }
 .code-table th > button {
   width: 100%;
@@ -1495,7 +1493,7 @@ body.resizing .edge:active {
 }
 .code-table td {
   height: 24px;
-  padding: 0 10px;
+  padding: 0 var(--side);
   overflow: hidden;
   text-overflow: ellipsis;
 }
