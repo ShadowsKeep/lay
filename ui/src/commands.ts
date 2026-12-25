@@ -9,7 +9,7 @@ import { loadMeta } from './live';
 import { PAGES, type PageKind } from './pages';
 import {
   activePage, back, bumpData, canGoBack, canGoForward, clearSelection, closePage, closePages, closeSearch, forward, goPlace, hasDetailsColumn, host, keepPage, openPage, openPick, openSearch,
-  requestFit, resetSizes, setSetting, setSizes, showPanel, stepTab, store, togglePanel, toggleSide, type ThemeChoice, setExpanded,
+  requestFit, resetSizes, setSetting, setSizes, showPanel, sideShown, stepTab, store, togglePanel, toggleSide, type ThemeChoice, setExpanded,
 } from './state';
 import { systemData } from './system/data';
 import { screen } from './system/screen';
@@ -55,7 +55,7 @@ export function reload(): void {
   systemData.refresh();
 }
 
-/** Closes what is open over the page, one thing at a time, and then takes the choice back. */
+/** Closes what is open over the page, one thing at a time, and then takes the choice back where it is shown. */
 function escape(): void {
   const s = now();
   if (s.menuAt) store.set({ menuAt: null });
@@ -64,7 +64,7 @@ function escape(): void {
   else if (s.messagesOpen) store.set({ messagesOpen: false });
   else if (s.sideOver) store.set({ sideOver: false });
   else if (kind() === 'system') screen.get()?.act.escape();
-  else clearSelection();
+  else if (hasDetailsColumn(s)) clearSelection();
 }
 
 export const THEMES: ReadonlyArray<readonly [ThemeChoice, string]> = [
@@ -118,7 +118,7 @@ export const COMMANDS: readonly Command[] = [
   page('cycles', 'Import Cycles'),
   page('ai', PAGES.ai.title, () => true),
 
-  { id: 'workbench.action.toggleSidebarVisibility', category: 'View', title: 'Toggle Primary Side Bar Visibility', keys: ['Ctrl+B'], checked: () => now().sizes.sideOpen, run: toggleSide },
+  { id: 'workbench.action.toggleSidebarVisibility', category: 'View', title: 'Toggle Primary Side Bar Visibility', keys: ['Ctrl+B'], checked: () => sideShown(now()), run: toggleSide },
   { id: 'workbench.action.toggleAuxiliaryBar', category: 'View', title: 'Toggle Secondary Side Bar Visibility', keys: ['Ctrl+Alt+B'], when: () => hasDetailsColumn(now()), checked: () => now().sizes.secondOpen, run: () => setSizes({ secondOpen: !now().sizes.secondOpen }) },
   { id: 'workbench.action.togglePanel', category: 'View', title: 'Toggle Panel Visibility', keys: ['Ctrl+J'], checked: () => now().sizes.panelOpen, run: togglePanel },
   { id: 'workbench.action.toggleMaximizedPanel', category: 'View', title: 'Toggle Maximized Panel', when: () => now().sizes.panelOpen, checked: () => now().panelFull, run: () => store.set({ panelFull: !now().panelFull }) },

@@ -149,6 +149,22 @@ interface Files {
   generated: string[];
   /** Folders with more files than lay looks through. */
   tooMany: string[];
+  /** Folders that cannot be listed. */
+  unreadable: string[];
+  /** Links to folders outside the project that have packages. */
+  linked: string[];
+}
+
+/** Whether a link leads out of the project to a folder that says which packages it needs. One inside it is read where it is. */
+function leadsToPackages(top: string, link: string): boolean {
+  try {
+    const target = fs.realpathSync(path.join(top, link));
+    const way = path.relative(fs.realpathSync(top), target);
+    const outside = path.isAbsolute(way) || way.split(path.sep)[0] === '..';
+    return outside && [...LOCKFILES.keys(), ...MANIFESTS.keys()].some((name) => fs.existsSync(path.join(target, name)));
+  } catch {
+    return false;
+  }
 }
 
 function filesOf(top: string): Files {
@@ -157,6 +173,8 @@ function filesOf(top: string): Files {
   const isGenerated = (folder: string): boolean => GENERATED.has(nameOf(folder));
   const starts: string[] = [];
   const tooMany: string[] = [];
+  const unreadable: string[] = [];
+  const linked: string[] = [];
   const outside: IgnoreRules = {
     file: rules.file,
     dir: (folder) => {
@@ -167,9 +185,15 @@ function filesOf(top: string): Files {
   };
   // judged by the last part: the parts above it are generated folders already
   const inside: IgnoreRules = { file: () => false, dir: (folder) => (!isGenerated(folder) && createIgnore(undefined).dir(nameOf(folder))) || isOtherCheckout(path.join(top, folder)) };
-  const own = walkFiles(top, outside, () => tooMany.push('.'));
-  const generated = starts.flatMap((start) => walkFiles(top, inside, () => tooMany.push(start), start)).filter((file) => LOCKFILES.has(nameOf(file)) || MANIFESTS.has(nameOf(file)) || nameOf(file) === CONFIG_FILE);
-  return { own, generated, tooMany };
+  const skipped = (isInstalled: (folder: string) => boolean) => (folder: string, why: 'link' | 'unreadable'): void => {
+    if (why === 'link') {
+      if (!isInstalled(folder) && leadsToPackages(top, folder)) linked.push(folder);
+    } else if (folder !== '') unreadable.push(folder);
+    else if (fs.existsSync(top)) unreadable.push('.');
+  };
+  const own = walkFiles(top, outside, () => tooMany.push('.'), '', skipped((folder) => rules.dir(folder) && !isGenerated(folder)));
+  const generated = starts.flatMap((start) => walkFiles(top, inside, () => tooMany.push(start), start, skipped(inside.dir))).filter((file) => LOCKFILES.has(nameOf(file)) || MANIFESTS.has(nameOf(file)) || nameOf(file) === CONFIG_FILE);
+  return { own, generated, tooMany, unreadable, linked };
 }
 
 /** Every lockfile lay would look at in this folder, those for generated files included. */
@@ -196,6 +220,10 @@ export function readInstalled(root: string, config: LayConfig): Found {
   const ignored = createIgnore(config.exclude, top);
   const scope = createScope(config.include);
   const inScope = (folder: string): boolean => !ignored.dir(folder) && (!scope || scope.dir(folder));
+
+  for (const [reason, folders] of [['unreadable', files.unreadable], ['linked-folder', files.linked]] as const) {
+    for (const what of folders) notChecked.push({ what, reason: inScope(what) || what.split('/').some((part) => GENERATED.has(part)) ? reason : 'left-out' });
+  }
 
   const locks = new Map<Ecosystem, Map<string, string[]>>([['npm', new Map()], ['php', new Map()]]);
   const manifests = new Map<Ecosystem, Map<string, Manifest | undefined>>([['npm', new Map()], ['php', new Map()]]);

@@ -1050,6 +1050,11 @@ body.resizing .edge:active {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.path-note {
+  flex: none;
+  padding-left: 6px;
+  color: var(--c-warn);
+}
 
 /* ------------------------------------------------------------ pages and details */
 

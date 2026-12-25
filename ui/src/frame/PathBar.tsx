@@ -1,26 +1,28 @@
 /** Where the open page is: the project, then the folders and the file, or the app and the part. */
 import { useEffect } from 'preact/hooks';
-import { api } from '../api';
+import { api, ApiRequestError } from '../api';
 import { PAGES } from '../pages';
-import { activePage, goPlace, hasDetailsColumn, openPage, selectEntity, setSelAncestors, setSystemSelection, store, useStore } from '../state';
+import { activePage, goPlace, hasDetailsColumn, selectEntity, setSelAncestors, store, useStore, type AppState } from '../state';
 import { useSystem } from '../system/data';
 import { placeTitle } from '../system/focus';
+import { showOnMap } from '../system/PartsTree';
 import { useScreen } from '../system/screen';
 import { Icon } from './icons';
 import { codePath, partPath } from './path';
 
-/** The folders around what is picked in the code, for the path and the tree of files. */
-function useAncestors(id: string | undefined): readonly string[] | undefined {
+/** The folders around what is picked in the code, for the path and the tree of files, and whether it is gone. */
+function useAncestors(id: string | undefined): AppState['selAncestors'] | undefined {
   const rev = useStore((s) => s.dataRev);
   const known = useStore((s) => s.selAncestors);
   useEffect(() => {
     if (!id) return;
+    const still = () => store.state.selection?.type === 'entity' && store.state.selection.id === id;
     api.entity(id).then(
-      (d) => store.state.selection?.type === 'entity' && store.state.selection.id === id && setSelAncestors(id, (d.ancestors ?? []).map((a) => a.id)),
-      () => {},
+      (d) => still() && setSelAncestors(id, (d.ancestors ?? []).map((a) => a.id)),
+      (e) => still() && e instanceof ApiRequestError && e.status === 404 && setSelAncestors(id, [], true),
     );
   }, [id, rev]);
-  return known?.id === id ? known?.ancestors : undefined;
+  return known?.id === id ? known : undefined;
 }
 
 export function PathBar() {
@@ -30,7 +32,8 @@ export function PathBar() {
   const place = page && PAGES[page.kind].place;
   const picked = useStore((s) => (s.selection?.type === 'entity' ? s.selection.id : undefined));
   const ofCode = useStore(hasDetailsColumn);
-  const ancestors = useAncestors(ofCode ? picked : undefined);
+  const around = useAncestors(ofCode ? picked : undefined);
+  const refreshing = useStore((s) => s.meta?.refreshing);
   const { index } = useSystem(false);
   const facts = useScreen((s) => (s?.active ? s.facts : undefined));
   const trail = useScreen((s) => s?.trail);
@@ -44,13 +47,10 @@ export function PathBar() {
   const steps = page.kind === 'system' && mapSteps
     ? mapSteps
     : ofCode
-    ? (picked ? codePath(picked, ancestors) : []).map((s) => ({ ...s, on: () => selectEntity(s.id) }))
+    ? (picked ? codePath(picked, around?.ancestors) : []).map((s) => ({ ...s, on: () => selectEntity(s.id) }))
     : (page.id || onMap ? partPath((page.id ?? onMap)!, index) : []).map((s) => ({
         ...s,
-        on: () => {
-          openPage({ kind: 'system' });
-          setSystemSelection(s.id);
-        },
+        on: () => showOnMap(s.id),
       }));
   return (
     <nav class="path-bar" aria-label="Where this is">
@@ -77,6 +77,7 @@ export function PathBar() {
           )}
         </span>
       ))}
+      {ofCode && picked && around?.gone ? <span class="path-note">{refreshing ? 'not known yet: the files are being read again' : 'no longer in the scan'}</span> : null}
     </nav>
   );
 }

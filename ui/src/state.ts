@@ -90,7 +90,7 @@ export interface AppState {
   history: Step[];
   historyIndex: number;
   /** Ancestor ids (nearest first) of the selected entity, once Details has read it. */
-  selAncestors: { id: EntityId; ancestors: EntityId[] } | null;
+  selAncestors: { id: EntityId; ancestors: EntityId[]; /** It is not in the scan now. */ gone?: true } | null;
 
   expanded: EntityId[];
   mapKinds: RelationKind[];
@@ -567,11 +567,11 @@ export function metaArrived(meta: MetaResponse): void {
   if (home) openPage({ kind: home }, true);
 }
 
-export function setSelAncestors(id: EntityId, ancestors: EntityId[]): void {
+export function setSelAncestors(id: EntityId, ancestors: EntityId[], gone = false): void {
   const cur = store.state.selAncestors;
-  if (cur && cur.id === id && cur.ancestors.length === ancestors.length && cur.ancestors.every((a, i) => a === ancestors[i]))
+  if (cur && cur.id === id && !!cur.gone === gone && cur.ancestors.length === ancestors.length && cur.ancestors.every((a, i) => a === ancestors[i]))
     return;
-  store.set({ selAncestors: { id, ancestors } });
+  store.set({ selAncestors: { id, ancestors, ...(gone ? { gone } : {}) } });
 }
 
 export function setExpanded(expanded: EntityId[]): void {
@@ -693,6 +693,11 @@ export function pickedOnMap(): void {
 }
 
 /** The side bar: beside the page, or over it in a narrow window. */
+/** Whether the side bar is there: beside the page, or over it in a narrow window. */
+export function sideShown(s: AppState): boolean {
+  return widthOf(window.innerWidth) === 'narrow' ? s.sideOver : s.sizes.sideOpen;
+}
+
 export function toggleSide(): void {
   const s = store.state;
   if (widthOf(window.innerWidth) === 'narrow') store.set({ sideOver: !s.sideOver });

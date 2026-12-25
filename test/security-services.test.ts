@@ -108,6 +108,26 @@ describe('fetching records', () => {
     expect(second.get('A-3')!.unreadable).toBeUndefined();
   });
 
+  it('fetches one again that 0.6.0 saved without a title', async () => {
+    const { ask, seen } = setup({ records: { 'A-1': osvRecord('A-1', 'a') } });
+    const first = await fetchRecords([at('A-1')], new Map(), ask);
+    const [advisory] = first.get('A-1')!.advisories;
+    seen.length = 0;
+    const second = await fetchRecords([at('A-1')], new Map([['A-1', { ...first.get('A-1')!, advisories: [{ ...advisory, title: '' }] }]]), ask);
+    expect([seen.length, second.get('A-1')!.advisories[0].title]).toEqual([1, 'Something about a']);
+  });
+
+  it('tells how far it is, and counts only what it has to fetch', async () => {
+    const { ask } = setup({ records: { 'A-1': osvRecord('A-1', 'a'), 'A-2': osvRecord('A-2', 'b'), 'A-3': osvRecord('A-3', 'c') } });
+    const first = await fetchRecords([at('A-1')], new Map(), ask);
+    const told: string[] = [];
+    await fetchRecords([at('A-1'), at('A-2'), at('A-3')], first, ask, (read, of) => told.push(`${read}/${of}`));
+    expect(told).toEqual(['0/2', '1/2', '2/2']);
+    told.length = 0;
+    await fetchRecords([at('A-1')], first, ask, (read, of) => told.push(`${read}/${of}`));
+    expect(told).toEqual([]);
+  });
+
   it.each([
     ['no JSON', '<html>'],
     ['another record', osvRecord('A-9', 'a')],

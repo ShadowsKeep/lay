@@ -103,16 +103,21 @@ export async function askOsv(questions: readonly Question[], ask: Ask): Promise<
   return found;
 }
 
-/** The records of `hits`. One of `before` is kept when nothing changed. */
-export async function fetchRecords(hits: readonly Hit[], before: ReadonlyMap<string, OsvRecord>, ask: Ask): Promise<Map<string, OsvRecord>> {
+/** 0.6.0 did not look for a title in the text of a record. */
+const isWhole = (record: OsvRecord): boolean => !record.unreadable && record.advisories.every((a) => a.title !== '');
+
+/** The records of `hits`. One of `before` is kept when nothing changed. `tell`: how many are read, of those that have to be. */
+export async function fetchRecords(hits: readonly Hit[], before: ReadonlyMap<string, OsvRecord>, ask: Ask, tell?: (read: number, of: number) => void): Promise<Map<string, OsvRecord>> {
   const wanted = new Map(hits.map((hit) => [hit.id, hit.modified]));
   const got = new Map<string, OsvRecord>();
-  await forEach([...wanted], async ([id, modified]) => {
+  for (const [id, modified] of wanted) {
     const known = before.get(id);
-    if (known && known.modified === modified && !known.unreadable) {
-      got.set(id, known);
-      return;
-    }
+    if (known && known.modified === modified && isWhole(known)) got.set(id, known);
+  }
+  const missing = [...wanted].filter(([id]) => !got.has(id));
+  let read = 0;
+  if (missing.length > 0) tell?.(0, missing.length);
+  await forEach(missing, async ([id, modified]) => {
     const answer = await fetchText(ADDRESSES.osvRecord(id), { ...ask, maxBytes: 32 * MB }).catch((err: unknown) => {
       // listed and not there: said as unreadable, and asked for again next time
       if (err instanceof DownloadError && err.status === 404) return undefined;
@@ -121,6 +126,7 @@ export async function fetchRecords(hits: readonly Hit[], before: ReadonlyMap<str
     const parsed = answer === undefined || answer === 'unchanged' ? undefined : parseOsv(answer.text);
     if (!parsed || parsed.id !== id) got.set(id, { modified, advisories: [], unreadable: true });
     else got.set(id, { modified, advisories: parsed.advisories, ...(parsed.withdrawn && { withdrawn: true }), ...(parsed.unreadable !== undefined && { unreadable: true }) });
+    tell?.(++read, missing.length);
   });
   return new Map([...wanted.keys()].map((id) => [id, got.get(id)!]));
 }

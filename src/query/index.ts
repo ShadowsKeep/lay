@@ -1380,25 +1380,25 @@ export function findPaths(ix: ModelIndex, from: EntityId, to: EntityId, opts?: {
   }
   if (!dist.has(to)) return result;
 
+  // back from the end, the first by name first; with a list and not calls, because a path can have any number of steps
   const found_: Relation[][] = [];
-  const stack: Relation[] = [];
-  const back = (v: EntityId): void => {
-    if (found_.length >= max) return;
-    if (v === from) {
-      found_.push([...stack].reverse());
-      return;
+  const stepsTo = (v: EntityId) => [...(preds.get(v) ?? [])].sort(([a], [b]) => compareStrings(a, b)).values();
+  const trail: Relation[] = [];
+  const open = [stepsTo(to)];
+  while (open.length > 0 && found_.length < max) {
+    const step = open.at(-1)!.next();
+    if (step.done) {
+      open.pop();
+      trail.pop();
+      continue;
     }
-    const pm = preds.get(v);
-    if (!pm) return;
-    const ordered = [...pm.keys()].sort(compareStrings);
-    for (const u of ordered) {
-      stack.push(pm.get(u)!);
-      back(u);
-      stack.pop();
-      if (found_.length >= max) return;
-    }
-  };
-  back(to);
+    const [u, rel] = step.value;
+    trail.push(rel);
+    if (u === from) {
+      found_.push([...trail].reverse());
+      trail.pop();
+    } else open.push(stepsTo(u));
+  }
   const keyOf = (rels: Relation[]): string => rels.map((r) => r.to).join('\u0000');
   found_.sort((a, b) => compareStrings(keyOf(a), keyOf(b)));
   result.paths = found_.map((rels) => [

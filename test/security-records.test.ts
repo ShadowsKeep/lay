@@ -138,11 +138,32 @@ describe('a record of OSV', () => {
   });
 
   it('has a title of one line, without control characters, of at most 200 characters', () => {
-    const title = (summary: unknown) => npm({ summary }).advisories[0].title;
+    const title = (summary: unknown) => npm({ summary, details: undefined }).advisories[0].title;
     expect(title('  one\r\ntwo\t\u001b[31mthree\u2028four\u202efive\u200b ')).toBe('one two [31mthree four five');
     expect([...title('é'.repeat(500))]).toHaveLength(200);
     expect(title(undefined)).toBe('');
     expect(title({ a: 1 })).toBe('');
+  });
+
+  describe('without a title', () => {
+    const title = (details: unknown, id = 'GHSA-aaaa-bbbb-cccc') => npm({ id, summary: undefined, details }).advisories[0].title;
+    const DRUPAL = 'DRUPAL-CONTRIB-2026-001';
+    it('takes the first paragraph of its text', () => {
+      expect(title('### Impact\r\nThe [parser](https://example.invalid) reads \\_too\\_ far.\n\nUpdate now.')).toBe('Impact The parser reads _too_ far.');
+      expect(title('\n\n***\n\nOne.')).toBe('One.');
+    });
+    it('takes what is wrong from a Drupal module, not what the module does', () => {
+      expect(title("This module enables you to build forms.\n\nThe module doesn't check who asks.\n\nThis vulnerability is mitigated by a role.", DRUPAL)).toBe("The module doesn't check who asks.");
+      expect(title("The module doesn't check who asks.\n\nThis vulnerability is mitigated by a role.", DRUPAL)).toBe("The module doesn't check who asks.");
+      expect(title("The module doesn't check who asks.", DRUPAL)).toBe("The module doesn't check who asks.");
+    });
+    it('cuts a long one between words, and says so', () => {
+      const long = title('word '.repeat(5000));
+      expect([[...long].length <= 200, long.endsWith('word…')]).toEqual([true, true]);
+    });
+    it('has none when there is no text either', () => {
+      expect([title(undefined), title(''), title({ a: 1 }), title(' \n\n ')]).toEqual(['', '', '', '']);
+    });
   });
 
   describe('with a rule about versions that lay cannot read', () => {

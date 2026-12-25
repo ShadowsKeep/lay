@@ -91,11 +91,38 @@ describe('a key', () => {
     expect(all.S.store.state.keyNote).toBe('The key combination (Ctrl+K, Q) is not a command.');
   });
 
+  it('Escape takes back what is picked in the code only where it is shown', () => {
+    const picked = () => all.S.store.state.selection;
+    all.S.openPage({ kind: 'map' });
+    all.S.selectEntity('file:a.ts');
+    for (const kind of ['settings', 'timers', 'packs', 'ai'] as const) {
+      all.S.openPage({ kind });
+      all.C.keyDown(press('Escape'), {});
+      expect(picked(), kind).toEqual({ type: 'entity', id: 'file:a.ts' });
+    }
+    all.S.openPage({ kind: 'broken' });
+    all.C.keyDown(press('Escape'), {});
+    expect(picked()).toBe(null);
+  });
+
   it('leaves VS Code its own', async () => {
     await load('?host=vscode');
     expect(all.C.keyDown(press('b', { ctrl: true }), {})).toBe(false);
     expect(all.C.keyDown(press('/'), {})).toBe(true);
     expect(all.S.store.state.search).toBe('');
+  });
+});
+
+describe('the tick at the side bar', () => {
+  const tick = () => all.C.COMMANDS.find((c) => c.id === 'workbench.action.toggleSidebarVisibility')!.checked!();
+  it('says whether it is there, also in a narrow window, where it lies over the page', () => {
+    expect(tick()).toBe(true);
+    window.innerWidth = 600;
+    expect(tick()).toBe(false);
+    all.S.toggleSide();
+    expect(tick()).toBe(true);
+    all.S.toggleSide();
+    expect([tick(), all.S.store.state.sizes.sideOpen]).toEqual([false, true]);
   });
 });
 

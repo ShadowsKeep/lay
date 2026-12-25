@@ -496,6 +496,34 @@ describe('findPaths', () => {
     expect(findPaths(ix, sym(P.INDEX, 'main'), sym(P.INDEX, 'main')).paths).toEqual([[{ entity: ix.summary(sym(P.INDEX, 'main')) }]]);
     expectNotFound(() => findPaths(ix, 'a', sym(P.INDEX, 'main')), 'a');
   });
+
+  it('goes through any number of steps', () => {
+    const n = 20_000;
+    const file = (i: number) => `file:f${i}.ts`;
+    const chain = new ModelIndex({
+      ...ix.model,
+      entities: Array.from({ length: n }, (_, i) => ({ id: file(i), kind: 'file' as const, name: `f${i}.ts`, file: `f${i}.ts` })),
+      relations: Array.from({ length: n - 1 }, (_, i) => ({ id: `r${i}`, kind: 'imports' as const, from: file(i), to: file(i + 1), evidence: [] })),
+      issues: [],
+    });
+    const { paths } = findPaths(chain, file(0), file(n - 1));
+    expect([paths.length, paths[0]?.length, paths[0]?.at(-1)?.entity.id]).toEqual([1, n, file(n - 1)]);
+  });
+
+  it('gives the first ones by name when there are more than asked for', () => {
+    const file = (name: string) => `file:${name}.ts`;
+    const names = ['a', 'm1', 'm2', 'm3', 'n1', 'n2', 'z'];
+    const steps = [...['m1', 'm2', 'm3'].flatMap((m) => [['a', m], [m, 'n1'], [m, 'n2']]), ['n1', 'z'], ['n2', 'z']];
+    const grid = new ModelIndex({
+      ...ix.model,
+      entities: names.map((name) => ({ id: file(name), kind: 'file' as const, name: `${name}.ts`, file: `${name}.ts` })),
+      relations: steps.map(([from, to]) => ({ id: `${from}-${to}`, kind: 'imports' as const, from: file(from), to: file(to), evidence: [] })),
+      issues: [],
+    });
+    const found = (max: number) => findPaths(grid, file('a'), file('z'), { max }).paths.map((p) => p.map((s) => s.entity.name.replace('.ts', '')).join(' '));
+    expect(found(4)).toEqual(['a m1 n1 z', 'a m1 n2 z', 'a m2 n1 z', 'a m3 n1 z']);
+    expect(found(100)).toEqual(['a m1 n1 z', 'a m1 n2 z', 'a m2 n1 z', 'a m2 n2 z', 'a m3 n1 z', 'a m3 n2 z']);
+  });
 });
 
 describe('summarize', () => {

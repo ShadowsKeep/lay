@@ -141,6 +141,16 @@ describe('ThreadedAnalyzer', () => {
     }
   });
 
+  it('has room for imports many thousands deep, which the compiler follows one inside the other', async () => {
+    const entry = standIn(`const down = (n) => (n === 0 ? 0 : 1 + down(n - 1)); parentPort.postMessage({ type: 'done', id: req.id, result: down(200000) });`);
+    const a = new ThreadedAnalyzer(options, local, { entry });
+    try {
+      expect(await a.init()).toBe(200000);
+    } finally {
+      a.dispose();
+    }
+  });
+
   it('does not start a thread until it is asked for work, and disposing is safe twice', () => {
     const entry = standIn(`parentPort.postMessage({ type: 'done', id: req.id, result: {} });`);
     const a = new ThreadedAnalyzer(options, local, { entry });

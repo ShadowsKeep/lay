@@ -127,7 +127,9 @@ name is sent. A PHP service is asked only when the project has PHP packages.
   first ten without a scope with the number of the others, so you can check them before you say yes.
 - **Not checked** also lists packages that `package.json` or `composer.json` asks for and the lockfile does not have,
   and lockfiles in folders for generated files (`dist`, `build`, `out`, `worktrees`), which lay does not read. Other
-  checkouts there, made by `git worktree`, are not part of the project and are not listed.
+  checkouts there, made by `git worktree`, are not part of the project and are not listed. The same goes for folders lay
+  may not read, and for links to a folder outside the project that has a lockfile, a `package.json` or a
+  `composer.json`: lay does not follow links to folders. Links in `node_modules` are not listed.
 - **Development only** comes from the lockfile. The one of yarn 1 does not say what a package needs beside it (its
   peers), so a package listed there as development only may still be used when your project runs.
 
