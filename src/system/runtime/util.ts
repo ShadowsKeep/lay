@@ -355,8 +355,9 @@ export const MAX_WALK_FILES = 250_000;
 /**
  * Every non-ignored file under root (POSIX relative, sorted). Does not follow symlinked directories.
  * Deterministic: directory entries are sorted, never relying on fs order.
+ * `onSkip` hears of every folder that is not walked for another reason than `ignore`.
  */
-export function walkFiles(rootAbs: string, ignore: IgnoreRules, onLimit?: (n: number) => void, start = ''): string[] {
+export function walkFiles(rootAbs: string, ignore: IgnoreRules, onLimit?: (n: number) => void, start = '', onSkip?: (relDir: string, why: 'link' | 'unreadable') => void): string[] {
   const out: string[] = [];
   const stack: string[] = [start];
   while (stack.length) {
@@ -366,6 +367,7 @@ export function walkFiles(rootAbs: string, ignore: IgnoreRules, onLimit?: (n: nu
     try {
       entries = fs.readdirSync(absDir, { withFileTypes: true });
     } catch {
+      onSkip?.(relDir, 'unreadable');
       continue;
     }
     const dirs: string[] = [];
@@ -378,6 +380,7 @@ export function walkFiles(rootAbs: string, ignore: IgnoreRules, onLimit?: (n: nu
           const st = fs.statSync(path.join(absDir, ent.name));
           isFile = st.isFile();
           isDir = false; // never follow symlinked directories (cycles, huge trees)
+          if (st.isDirectory()) onSkip?.(rel, 'link');
         } catch {
           continue;
         }

@@ -145,6 +145,14 @@ describe('moving around', () => {
     expect([key(), S.store.state.selection]).toEqual(['map', { type: 'entity', id: 'file:a.ts' }]);
   });
 
+  it('knows when what is picked is gone from the scan, and when it is back', () => {
+    const known = () => S.store.state.selAncestors;
+    S.setSelAncestors('file:a.ts', [], true);
+    expect(known()).toEqual({ id: 'file:a.ts', ancestors: [], gone: true });
+    S.setSelAncestors('file:a.ts', []);
+    expect(known()).toEqual({ id: 'file:a.ts', ancestors: [] });
+  });
+
   it('picks what the page is about', () => {
     S.selectEntity('file:a.ts');
     S.openPage({ kind: 'fields', id: 'obj:parcel' });

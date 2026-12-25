@@ -60,7 +60,7 @@ export async function saveSystem(outDir: string, system: SystemModel): Promise<s
   return target;
 }
 
-/** The saved System model, or undefined when there is none (or it is from another format version). */
+/** The saved System model, or undefined when there is none (or it is damaged, or from another format version). */
 export async function loadSystem(outDir: string): Promise<SystemModel | undefined> {
   let text: string;
   try {
@@ -70,6 +70,20 @@ export async function loadSystem(outDir: string): Promise<SystemModel | undefine
     throw err;
   }
   const system = JSON.parse(text) as SystemModel;
-  const whole = [system?.nodes, system?.links, system?.packs, system?.issues].every(Array.isArray);
-  return whole && system.version === SYSTEM_VERSION ? system : undefined;
+  return system?.version === SYSTEM_VERSION && isWhole(system) ? system : undefined;
+}
+
+/** Whether every row has what the pages and tools read from it: one bad row would make all of them fail. */
+function isWhole({ nodes, links, packs, issues, styles }: SystemModel): boolean {
+  const all = (rows: unknown, names: readonly string[]): boolean =>
+    Array.isArray(rows) && rows.every((row: Record<string, unknown> | null) => typeof row === 'object' && !!row && names.every((name) => typeof row[name] === 'string'));
+  return (
+    all(nodes, ['id', 'kind', 'name', 'pack']) &&
+    all(links, ['id', 'kind', 'from', 'to']) &&
+    links.every((l) => Array.isArray(l.evidence)) &&
+    all(packs, ['name']) &&
+    all(issues, ['id', 'kind', 'message', 'file']) &&
+    !!styles?.nodes &&
+    !!styles.links
+  );
 }

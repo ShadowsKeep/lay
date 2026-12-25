@@ -54,7 +54,16 @@ export interface ThreadedOptions {
   rssMb?: () => number;
   /** How often the memory is looked at, in ms. Default 250. */
   pollMs?: number;
+  /** The program waits for the thread. Without it, a program that has nothing else to do ends. */
+  hold?: boolean;
 }
+
+/**
+ * The compiler goes a few calls deeper for every import it follows, so some 1,500 files that import each other in one
+ * line end an ordinary stack. This much was measured to read a line of 10,500 with room to spare, and costs nothing
+ * until it is used.
+ */
+const STACK_MB = 64;
 
 const MB = 1024 * 1024;
 
@@ -132,9 +141,9 @@ export class ThreadedAnalyzer {
     const heapMb = Math.floor(getHeapStatistics().heap_size_limit / MB);
     const worker = new Worker(this.threaded.entry, {
       workerData: { options: plain },
-      resourceLimits: { maxOldGenerationSizeMb: limit !== undefined ? Math.min(heapMb, limit) : heapMb },
+      resourceLimits: { maxOldGenerationSizeMb: limit !== undefined ? Math.min(heapMb, limit) : heapMb, stackSizeMb: STACK_MB },
     });
-    worker.unref();
+    if (!this.threaded.hold) worker.unref();
     worker.on('message', (reply: WorkerReply) => {
       if (reply.type === 'progress') {
         try {

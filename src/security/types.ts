@@ -65,6 +65,7 @@ export type NotCheckedReason =
   | 'generated-folder'
   | 'lockfile-above'
   | 'unreadable'
+  | 'linked-folder'
   | 'unknown-format'
   | 'left-out'
   | 'other-language'

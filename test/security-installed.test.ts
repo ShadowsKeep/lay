@@ -1,5 +1,6 @@
 /** Which lockfiles lay finds, what it says about the rest, and which packages may be sent. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -161,6 +162,57 @@ describe('what is not checked', () => {
     expect(missed({ include: ['packages/a'] })).toEqual(['old/Cargo.lock left-out', 'old/package.json left-out', 'packages/b/package-lock.json left-out']);
     expect(found({ exclude: ['packages/b', 'old'] })).toEqual(['package-lock.json a']);
     expect(missed({ exclude: ['packages/b', 'old'] })).toEqual(['old/Cargo.lock left-out', 'old/package.json left-out', 'packages/b/package-lock.json left-out']);
+  });
+});
+
+describe('a folder lay does not go into', () => {
+  let elsewhere: string;
+  beforeEach(() => void (elsewhere = mkdtempSync(path.join(os.tmpdir(), 'lay-elsewhere-'))));
+  afterEach(() => rmSync(elsewhere, { recursive: true, force: true }));
+  const link = (to: string, from: string): void => {
+    mkdirSync(path.dirname(path.join(root, from)), { recursive: true });
+    symlinkSync(to, path.join(root, from), 'junction');
+  };
+
+  it('is said when it is a link out of the project to a folder with packages', () => {
+    put('package.json', wants('a'));
+    put('package-lock.json', npm({ a: '1.0.0' }));
+    mkdirSync(path.join(elsewhere, 'shared'));
+    mkdirSync(path.join(elsewhere, 'pictures'));
+    writeFileSync(path.join(elsewhere, 'shared', 'composer.lock'), '{}');
+    link(path.join(elsewhere, 'shared'), 'libs/shared');
+    link(path.join(elsewhere, 'shared'), 'dist');
+    link(path.join(elsewhere, 'pictures'), 'pictures');
+    link(path.join(elsewhere, 'shared'), 'node_modules/shared');
+    expect(missed()).toEqual(['dist linked-folder', 'libs/shared linked-folder']);
+    expect(missed({ exclude: ['libs'] })).toEqual(['dist linked-folder', 'libs/shared left-out']);
+    expect(found()).toEqual(['package-lock.json a']);
+  });
+
+  it('is not said when the link stays in the project: that folder is read where it is', () => {
+    put('packages/b/package.json', wants('a'));
+    put('packages/b/package-lock.json', npm({ a: '1.0.0' }));
+    link(path.join(root, 'packages', 'b'), 'apps/b');
+    expect(missed()).toEqual([]);
+    expect(found()).toEqual(['packages/b/package-lock.json a']);
+  });
+
+  it('is said when it cannot be read', () => {
+    put('package.json', wants('a'));
+    put('package-lock.json', npm({ a: '1.0.0' }));
+    for (const folder of ['locked', 'old', 'node_modules/x', 'dist/locked']) mkdirSync(path.join(root, folder), { recursive: true });
+    const real = fs.readdirSync;
+    fs.readdirSync = ((folder: string, how: object) => {
+      if (/locked$|old$|[\\/]x$/.test(folder)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return real(folder, how as never);
+    }) as typeof fs.readdirSync;
+    syncBuiltinESMExports();
+    try {
+      expect(missed({ exclude: ['old'] })).toEqual(['dist/locked unreadable', 'locked unreadable', 'old left-out']);
+    } finally {
+      fs.readdirSync = real;
+      syncBuiltinESMExports();
+    }
   });
 });
 

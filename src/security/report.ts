@@ -61,6 +61,7 @@ function whyNot({ reason, detail }: NotChecked): string {
     'generated-folder': 'is in a folder for generated files (dist, build, out, worktrees), so lay did not read it. Check that folder',
     'lockfile-above': 'has its lockfile above the folder that was checked. Check that folder',
     unreadable: `cannot be read${more}`,
+    'linked-folder': 'is a link to a folder outside this project, and lay does not follow it. Check that folder',
     'unknown-format': `has a format lay does not know${more}`,
     'left-out': 'left out by the settings',
     'other-language': `is a lockfile for ${detail ?? 'another language'}, which lay does not check`,

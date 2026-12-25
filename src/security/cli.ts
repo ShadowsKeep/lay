@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { compareStrings } from '../model/types.js';
 import { projectKey, resolveOutDir } from '../store/outdir.js';
 import { loadConfigDetailed } from '../system/runtime/config.js';
-import { questionsOf, runCheck } from './check.js';
+import { type Tell, questionsOf, runCheck } from './check.js';
 import { readInstalled } from './installed/index.js';
 import type { Fetch } from './net.js';
 import { OLD_DAYS, buildReport, count, firstOf } from './report.js';
@@ -33,6 +33,32 @@ function levelOf(row: ReportRow): number {
   if (row.malware) return 0;
   if (row.exploited) return 1;
   return row.severity === 'critical' || row.severity === 'unrated' ? 2 : row.severity === 'high' ? 3 : LEVELS.length;
+}
+
+/** A check of fewer records is done before anyone wonders. */
+const MANY_RECORDS = 25;
+const TELL_EVERY_MS = 5000;
+
+/** Says what a long check is doing, a line at a time: stderr can be a file. */
+export function progress(say: (line: string) => void, now: () => number = Date.now): Tell {
+  let long = false;
+  let last = 0;
+  return {
+    records(read, of) {
+      if (of < MANY_RECORDS) return;
+      if (read === 0) {
+        say(`Reading ${count(of, 'advisory', 'advisories')}...`);
+        long = true;
+        last = now();
+      } else if (read < of && now() - last >= TELL_EVERY_MS) {
+        say(`  ${read} of ${of}`);
+        last = now();
+      }
+    },
+    fixes() {
+      if (long) say('Looking for versions that fix them...');
+    },
+  };
 }
 
 /** How the command ends, and why, one sentence each. */
@@ -201,7 +227,7 @@ export async function runSecurityCommand(args: string[], io: SecurityIO): Promis
   if (installed.lockfiles.length > 0 && (needed.length === 0 || agreed(settings, needed))) {
     const names = [...new Set(needed.map((id) => SHORT[id]))];
     if (names.length > 0) io.stderr(`Asking ${names.join(', ').replace(/, ([^,]+)$/, ' and $1')} about ${count(questionsOf(installed).length, 'package')}...\n`);
-    check = await runCheck({ installed, ...(check !== undefined && check !== 'damaged' && { before: check }), fetch: io.fetch ?? globalThis.fetch, now: () => new Date() });
+    check = await runCheck({ installed, ...(check !== undefined && check !== 'damaged' && { before: check }), fetch: io.fetch ?? globalThis.fetch, now: () => new Date(), tell: progress((line) => io.stderr(`${line}\n`)) });
     await writeCheck(outDir, check);
   } else if (settings.online === 'off' && needed.length > 0) {
     io.stderr('Asking online is off for this project. To turn it on: lay security --online on\n');

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: lay stopped with "Maximum call stack size exceeded" on a project where some 1,500 files or more import each
+  other in one long line. It reads them now (tried with 10,500), and finds the way from one end to the other.
+- Fixed: a damaged file of saved parts could break the page. lay now reads the parts again.
+- `lay security` names folders it could not look into: those it may not read, and links to a folder outside the project
+  that has packages. With `--fail-on` they count as not checked: check that folder, or name it with `--accept-unchecked`.
+- `lay security` shows what an advisory is about when it has no title, as those of Drupal modules. Before, you saw only
+  its number. A first check with many findings says how far it is.
+- Fixed on the page: one Back is enough after you click a step in the path of a part; Escape no longer drops the picked
+  code on pages that do not show it; the path says when a picked file is no longer in the scan; the check mark at
+  "Toggle Primary Side Bar Visibility" is right in a narrow window.
+
 ## 0.6.0 (2026-12-24)
 
 - A new page that looks and works like VS Code: menus, a bar of icons, a side bar, tabs, a panel and a status bar. The

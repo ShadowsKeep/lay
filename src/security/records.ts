@@ -45,6 +45,26 @@ function titleOf(value: unknown): string {
   return [...line].slice(0, MAX_TITLE).join('');
 }
 
+/**
+ * For a record without a title, as all of Drupal's are: the first paragraph of its text. A Drupal module's says
+ * what the module does, and the second one what is wrong with it.
+ */
+function titleFrom(id: string, details: unknown): string {
+  if (typeof details !== 'string') return '';
+  const paragraphs = details.slice(0, 100 * MAX_TITLE).split(/\n\s*\n/).filter((p) => /\p{L}/u.test(p));
+  const second = id.startsWith('DRUPAL-CONTRIB-') && paragraphs[1] !== undefined && !/^\s*This vulnerability is mitigated/i.test(paragraphs[1]);
+  const text = (paragraphs[second ? 1 : 0] ?? '')
+    .slice(0, 10 * MAX_TITLE)
+    .replace(/[\s\p{C}]+/gu, ' ')
+    .replace(/^ ?#+ /, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\\(?=[^\w\s])/g, '')
+    .replace(/\\_/g, '_')
+    .trim();
+  const letters = [...text];
+  return letters.length <= MAX_TITLE ? text : `${letters.slice(0, MAX_TITLE - 1).join('').replace(/\s+\S*$/, '')}…`;
+}
+
 /** `ids` without its own, and without numbers no other service uses. */
 function aliasesOf(own: string, ids: unknown[]): string[] {
   const shared = ids.filter((id): id is string => typeof id === 'string' && id !== own && SHARED_ID.test(id));
@@ -143,7 +163,7 @@ export function parseOsv(text: string): ParsedRecord {
     aliases,
     severity: severityOf(isRecord(record.database_specific) ? record.database_specific.severity : undefined),
     ...([id, ...aliases].some((a) => a.startsWith('MAL-')) && { malware: true as const }),
-    title: titleOf(record.summary),
+    title: titleOf(record.summary) || titleFrom(id, record.details),
     url: urlOf(id, aliases, OSV_PAGE),
   };
   const advisories: Advisory[] = [];

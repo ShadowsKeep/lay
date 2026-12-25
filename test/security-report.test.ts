@@ -86,7 +86,7 @@ DEVELOPMENT ONLY (1)
              at package-lock.json:10
 
 NOT CHECKED (4)
-  Files lay cannot read: old/yarn.lock:12 (merge conflict)
+  Files and folders lay cannot read: old/yarn.lock:12 (merge conflict)
   From another registry, so not sent: @acme/a
   Languages lay does not check: api/Cargo.lock (Rust)
   With a rule about versions that lay cannot read: old/thing (PKSA-2)
@@ -255,7 +255,7 @@ describe('words that promise too much', () => {
   it('are in none of the texts', () => {
     const reasons: Record<NotCheckedReason, true> = {
       'not-from-registry': true, 'other-registry': true, 'other-source': true, 'never-send': true, version: true, name: true, 'no-lockfile': true, 'not-in-lockfile': true, 'lockfile-above': true,
-      unreadable: true, 'not-locked': true, 'generated-folder': true, 'unknown-format': true, 'left-out': true, 'other-language': true, 'too-many-files': true, 'not-asked': true, 'advisory-rule': true,
+      unreadable: true, 'linked-folder': true, 'not-locked': true, 'generated-folder': true, 'unknown-format': true, 'left-out': true, 'other-language': true, 'too-many-files': true, 'not-asked': true, 'advisory-rule': true,
     };
     const all = example();
     all.installed.notChecked = Object.keys(reasons).flatMap((reason) => [{ what: 'x', reason: reason as NotCheckedReason }, { what: 'y', reason: reason as NotCheckedReason, detail: 'osv', line: 3 }]);

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
+import { progress } from '../src/security/cli.js';
 import type { Fetch } from '../src/security/net.js';
 import type { Report } from '../src/security/types.js';
 import { defaultOutDir } from '../src/store/outdir.js';
@@ -324,6 +325,35 @@ describe('--fail-on', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 8 * 86_400_000 });
     expect(await lay(['--online', 'off', '--fail-on', 'high'])).toMatchObject({ code: 2, err: expect.stringContaining('older than 7 days') as string });
     expect((await lay(['--online', 'off'])).code).toBe(0);
+  });
+});
+
+describe('while it runs', () => {
+  const many = (n: number) => {
+    const names = Array.from({ length: n }, (_, i) => `p${i}`);
+    lock(Object.fromEntries(names.map((name) => [name, {}])));
+    return made({ affected: Object.fromEntries(names.map((name, i) => [`npm/${name}@1.0.0`, [`A-${100 + i}`]])), records: Object.fromEntries(names.map((name, i) => [`A-${100 + i}`, osvRecord(`A-${100 + i}`, name, { fixed: ['1.0.1'] })])) }).fetch;
+  };
+  it('says what takes long, on stderr', async () => {
+    const { err, out } = await lay(['--online', 'on'], { fetch: many(30) });
+    expect(err).toContain('Asking OSV and CISA about 30 packages...\nReading 30 advisories...\nLooking for versions that fix them...\n');
+    expect(out).not.toContain('Reading');
+  });
+
+  it('does not for a few', async () => {
+    const { err } = await lay(['--online', 'on'], { fetch: many(3) });
+    expect(err).not.toMatch(/Reading|Looking/);
+  });
+
+  it('counts every five seconds', () => {
+    let now = 0;
+    const said: string[] = [];
+    const tell = progress((line) => said.push(line), () => now);
+    for (let read = 0; read <= 200; read++) {
+      tell.records(read, 200);
+      now += 100;
+    }
+    expect(said).toEqual(['Reading 200 advisories...', '  50 of 200', '  100 of 200', '  150 of 200']);
   });
 });
 
