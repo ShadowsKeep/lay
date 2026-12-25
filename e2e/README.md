@@ -13,7 +13,8 @@ npm run test:page -- --list               the lines, without trying them
 npm run test:page -- --write              writes them down in LIST.md
 ```
 
-`CHROME` names another browser, `LAY_CLI` another build of lay. A line that fails leaves a picture and the results in
+`CHROME` names another browser, `LAY_CLI` another build of lay. `PAGE_FONT=Verdana` shows the pages in a wide font, as Linux
+does, and `PAGE_SLOW=4` on a computer that is four times slower. A line that fails leaves a picture and the results in
 `e2e/out/`, which stays out of git.
 
 ## Writing a line

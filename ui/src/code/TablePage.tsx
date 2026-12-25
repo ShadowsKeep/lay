@@ -32,8 +32,8 @@ const COLUMNS: readonly Column[] = [
   { key: 'kind', title: 'Kind', cls: 'c-kind' },
   { key: 'file', title: 'File' },
   { key: 'loc', title: 'Lines', cls: 'num', down: true },
-  { key: 'fanIn', title: 'Used by', cls: 'num', hint: 'How many others use it', down: true },
-  { key: 'fanOut', title: 'Uses', cls: 'num', hint: 'How many others it uses', down: true },
+  { key: 'fanIn', title: 'Used by', cls: 'num c-by', hint: 'How many others use it', down: true },
+  { key: 'fanOut', title: 'Uses', cls: 'num c-uses', hint: 'How many others it uses', down: true },
   { key: 'exported', title: 'Exported', cls: 'c-exported', down: true },
   { key: null, title: 'Tags', cls: 'c-tags' },
 ];
@@ -139,7 +139,7 @@ export function TablePage() {
           e.preventDefault();
         }}
       >
-        <table>
+        <table class={`sort-${t.sort}`}>
           <thead>
             <tr>
               {COLUMNS.map((c) => (
@@ -178,7 +178,7 @@ export function TablePage() {
                 </td>
                 <td class="num">{loc === undefined ? '' : fmtNum(loc)}</td>
                 <td class="num">{fmtNum(fanIn)}</td>
-                <td class="num">{fmtNum(fanOut)}</td>
+                <td class="num c-uses">{fmtNum(fanOut)}</td>
                 <td class="c-exported">{e.exported ? <Icon name="check" /> : null}</td>
                 <td class="c-tags dim">{tags?.join(', ')}</td>
               </tr>

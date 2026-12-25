@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1732 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1734 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -108,7 +108,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The lists of the code
 
-`code-3.mjs`, 65 lines
+`code-3.mjs`, 67 lines
 
 
 ### All code
@@ -130,6 +130,8 @@ do not change it by hand. How it works is in [README.md](README.md).
 - going up with the keys keeps the row clear of the headings
 - it can be scrolled to its end, and the headings stay
 - in a narrow window the file name of a row can still be read
+- with the usual font no heading runs into the next one, at any width and by whatever it is sorted
+- with a wide font no heading runs into the next one, at any width and by whatever it is sorted
 - without an answer it says what is wrong in plain words
 - when lay answers again, Reload reads the table
 - closing the last tab of the code goes to the Welcome page, and the project stays open

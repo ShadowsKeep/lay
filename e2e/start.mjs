@@ -105,7 +105,7 @@ const ago = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const dots = { nodes: [{ x: 0, y: 0, app: true, bad: false }, { x: 1, y: 0.5, app: false, bad: true }, { x: 0.5, y: 1, app: false, bad: false }], links: [[0, 1], [0, 2]] };
 export const SHOP = { folder: 'C:\\work\\shop', config: null, scannedAt: ago(3), counts: { nodes: 1240, links: 1, errors: 1, warnings: 4 }, thumb: dots };
 export const BOOKING = { folder: 'C:\\work\\booking', config: 'C:\\work\\booking.lay.json', scannedAt: ago(50), counts: { nodes: 1, links: 3, errors: 0, warnings: 2 }, thumb: dots };
-export const BLOG = { folder: 'C:\\work\\blog', config: null, scannedAt: ago(0), counts: { nodes: 9, links: 8, errors: 0, warnings: 0 }, thumb: dots };
+export const BLOG = { folder: 'C:\\work\\blog', config: null, get scannedAt() { return ago(0); }, counts: { nodes: 9, links: 8, errors: 0, warnings: 0 }, thumb: dots };
 export const MUSEUM = { folder: 'D:\\old\\museum', config: null, missing: true };
 export const RECENT = [SHOP, BOOKING, BLOG, MUSEUM];
 const MANY = [...RECENT, ...['wiki', 'radio', 'garden', 'library'].map((name) => ({ folder: `C:\\work\\${name}`, config: null, scannedAt: ago(200), counts: { nodes: 2, links: 1, errors: 0, warnings: 0 } }))];

@@ -45,7 +45,7 @@ export default function ({ group, check }) {
       await show(p, WEBHOOK, 'parcel-webhook');
       await p.click('.panel .sv-dh a.sv-ed');
       assert.equal(p.asked.length, 1);
-      assert.equal(decodeURIComponent(p.asked[0]), `vscode://file/${server.project.replaceAll('\\', '/')}/apps/shipping/src/logic-functions/parcel-webhook.ts:12`);
+      assert.equal(decodeURIComponent(p.asked[0]), `vscode://file/${server.project.replaceAll('\\', '/').replace(/^\//, '')}/apps/shipping/src/logic-functions/parcel-webhook.ts:12`);
     });
     check('the sign beside a place in the code opens the editor there, and does not unfold the row', async (p) => {
       await show(p, WEBHOOK, 'parcel-webhook');

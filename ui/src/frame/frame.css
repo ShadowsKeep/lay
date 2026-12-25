@@ -1423,21 +1423,38 @@ body.resizing .edge:active {
 .code-table .c-kind {
   width: 84px;
 }
+/* The room of a heading is that of its words, in any font ("ch"), and of the arrow when the table is sorted by it. */
+.code-table th {
+  --side: 10px;
+  --arrow: 0px;
+}
+.code-table th[aria-sort] {
+  --arrow: 18px;
+}
 .code-table .num {
-  width: 74px;
+  width: calc(2 * var(--side) + 6ch + var(--arrow));
+}
+.code-table .c-by {
+  width: calc(2 * var(--side) + 7ch + var(--arrow));
 }
 .code-table .c-exported {
-  width: 78px;
+  width: calc(2 * var(--side) + 8ch + var(--arrow));
 }
 .code-table .c-tags {
   width: 96px;
 }
-@container code-table (width < 560px) {
-  .code-table .num {
-    width: 52px;
+/* a narrow table keeps the name of the file, and "Uses" only when it is sorted by that */
+@container code-table (width < 77ch) {
+  .code-table .num,
+  .code-table .num > button {
+    --side: 6px;
+    padding-inline: 6px;
+  }
+  .code-table table:not(.sort-fanOut) .c-uses {
+    display: none;
   }
 }
-@container code-table (width < 880px) {
+@container code-table (width < 126ch) {
   .code-table .c-kind,
   .code-table .c-exported,
   .code-table .c-tags {
@@ -1764,10 +1781,19 @@ body.resizing .edge:active {
   overflow-x: auto;
 }
 .btn.copy {
-  /* as wide when it says "Copied" */
   min-width: 82px;
   justify-content: center;
   gap: 5px;
+}
+/* as wide as when it says "Copied", in any font */
+.copy-said {
+  display: inline-grid;
+  justify-items: center;
+}
+.copy-said::after {
+  content: 'Copied';
+  height: 0;
+  visibility: hidden;
 }
 /* ------------------------------------------------------------ settings */
 

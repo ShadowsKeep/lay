@@ -45,6 +45,12 @@ export class Page {
     await this.listen();
     await this.size(1400, 900);
     await this.scheme('dark');
+    if (process.env.PAGE_SLOW) await this.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PAGE_SLOW) });
+    if (process.env.PAGE_FONT) await this.font(process.env.PAGE_FONT);
+    // An address of another program (`lay:open`, `vscode:`) is kept, and does not leave the page: where the browser knows
+    // such a program, and on Linux always, it would ask the person first, and that takes the focus, the keys and the clicks.
+    await this.send('Runtime.addBinding', { name: '__goes' });
+    await this.before(`navigation.addEventListener('navigate', (e) => { if (/^https?:/.test(e.destination.url)) return; e.preventDefault(); window.__goes(e.destination.url); })`);
     // what is copied is kept, and nothing asks for leave
     await this.before(`(() => { const kept = []; window.__copied = kept; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => void kept.push(String(t)), readText: async () => kept.at(-1) ?? '' } }); })()`);
   }
@@ -56,6 +62,7 @@ export class Page {
     else if (method === 'Network.responseReceived' && p.response.status >= 400) this.problems.push(`answer ${p.response.status}: ${this.running.get(p.requestId) ?? p.response.url}`);
     else if (method === 'Network.loadingFailed' && !p.canceled && p.type !== 'EventSource' && !/ERR_ABORTED/.test(p.errorText)) this.problems.push(`failed (${p.errorText}): ${this.running.get(p.requestId)}`);
     else if (method === 'Page.frameRequestedNavigation' && !/^https?:/.test(p.url)) this.asked.push(p.url);
+    else if (method === 'Runtime.bindingCalled' && p.name === '__goes') this.asked.push(p.payload);
     else if (method === 'Page.windowOpen') this.opened.push(p.url);
     else if (method === 'Page.javascriptDialogOpening') {
       this.dialogs = [...(this.dialogs ?? []), p.message];
@@ -74,6 +81,12 @@ export class Page {
   /** Code that runs in the page before its own. */
   before(code) {
     return this.send('Page.addScriptToEvaluateOnNewDocument', { source: code });
+  }
+
+  /** Another font than lay's, as on a computer that does not have it: 'Verdana, "DejaVu Sans"' is a wide one. */
+  font(names) {
+    const css = `body, button, input, select, textarea { font-family: ${names} !important }`;
+    return this.before(`document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: ${JSON.stringify(css)} })))`);
   }
 
   /** The page is in lay's own window: `window.layDesktop`. */
@@ -260,6 +273,8 @@ export class Page {
             if (box !== text && scrolls(box)) break;
             const s = getComputedStyle(box);
             const b = box.getBoundingClientRect();
+            // the status bar shows a text whole or not at all
+            if (box.matches('.status-group') && r.top >= b.bottom - 1) break;
             if (['hidden', 'clip'].includes(s.overflowY) && r.bottom > b.bottom + 2 && r.top >= b.top - 2) {
               out.push(`${name(text)} "${text.textContent.trim().slice(0, 50)}" is cut off at the bottom by ${name(box)}`);
               break;

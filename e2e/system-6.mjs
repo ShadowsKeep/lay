@@ -204,10 +204,14 @@ export default function ({ group, check }) {
     });
     check('names in other letters, and with signs of HTML, are shown as they are', async (p) => {
       await answer(p, `(m) => { m.nodes.find((n) => n.name === 'Stripe').name = '<b>Zahlung</b> 支払い & Co'; return m; }`);
+      // and in the answer about this part alone, which comes after the click
+      await p.before(`{ const real = window.fetch; window.fetch = async (...a) => { const res = await real(...a); if (!/\\/api\\/system\\/node\\?/.test(String(a[0]))) return res; window.__alone = true; return new Response((await res.text()).replaceAll('"name":"Stripe"', '"name":"<b>Zahlung</b> 支払い & Co"'), { status: res.status, headers: { 'content-type': 'application/json' } }); }; }`);
       await open(p);
       await p.see('.tree-row :: <b>Zahlung</b> 支払い & Co');
       await pick(p, STRIPE);
-      await p.see('.panel .sv-title-name :: <b>Zahlung</b> 支払い & Co');
+      await p.until('window.__alone');
+      await wait(p, 200);
+      assert.equal(await p.text('.panel .sv-title-name'), '<b>Zahlung</b> 支払い & Co');
     });
     check('a part of a kind that lay does not know has the sign and the name that its pack gave', async (p) => {
       await answer(p, `(m) => { m.nodes.push({ id: 'demo:robot', name: 'picker', kind: 'robot', pack: 'warehouse' }); m.styles.nodes.robot = { glyph: 'RB', label: 'robot', color: '#e0a030' }; return m; }`);

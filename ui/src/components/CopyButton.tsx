@@ -41,7 +41,7 @@ export function CopyButton({ text }: { text: string }) {
   return (
     <button class="btn copy" onClick={() => void copy()} aria-live="polite">
       <Icon name="copy" />
-      {said.text || 'Copy'}
+      <span class="copy-said">{said.text || 'Copy'}</span>
     </button>
   );
 }

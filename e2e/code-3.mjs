@@ -72,8 +72,7 @@ export default function ({ group, check }) {
     check('the filter looks in the names and the files, without minding capitals', async (p) => {
       await table(p);
       await p.fill(FILTER, 'CART.C');
-      await p.until(() => document.querySelectorAll('.code-table tbody tr').length < 20);
-      assert.ok((await names(p)).includes('Cart.cost'));
+      await p.until(() => [...document.querySelectorAll('.code-table tbody .row-text')].map((e) => e.innerText).includes('Cart.cost') && document.querySelectorAll('.code-table tbody tr').length < 20);
       await p.fill(FILTER, 'orders/printer');
       await p.until(() => [...document.querySelectorAll('.code-table tbody .row-text')].map((e) => e.innerText).join() === 'print');
       assert.equal(await count(p), '1');
@@ -207,6 +206,23 @@ export default function ({ group, check }) {
         return name.innerText.length < 25 && name.scrollWidth > name.clientWidth + 1; }).length);
       assert.equal(cut, 0, `of ${cut} of the first 20 rows the end of the path, the file name, is cut off`);
     });
+    for (const font of ['the usual font', 'a wide font'])
+      check(`with ${font} no heading runs into the next one, at any width and by whatever it is sorted`, async (p) => {
+        if (font === 'a wide font') await p.font('Verdana, "DejaVu Sans"');
+        await table(p);
+        const wrong = [];
+        for (const w of [1400, 1100, 900, 620, 400]) {
+          await p.size(w, 500);
+          for (const title of await p.texts('.code-table th > button')) {
+            // in a narrow table "Uses" is there only while it is sorted by it
+            if (!(await p.count(`.code-table th > button :: ${title}`))) continue;
+            await p.click(`.code-table th > button :: ${title}`);
+            const over = await p.js(() => [...document.querySelectorAll('.code-table th')].filter((e) => e.getClientRects().length).filter((e) => { const words = document.createRange(); words.selectNodeContents(e.querySelector('button') ?? e); const [a, b] = [words.getBoundingClientRect(), e.getBoundingClientRect()]; return a.left < b.left - 1 || a.right > b.right + 1; }).map((e) => e.innerText.trim()));
+            wrong.push(...over.map((x) => `${w} px, sorted by ${title}: ${x}`));
+          }
+        }
+        assert.deepEqual(wrong, []);
+      });
     check('without an answer it says what is wrong in plain words', async (p) => {
       await p.before(NET);
       await p.goto(at('cycles'));
