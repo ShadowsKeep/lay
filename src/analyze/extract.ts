@@ -1276,15 +1276,25 @@ export function collectRelations(sf: ts.SourceFile, pass: SymbolPass, env: Extra
     }
     // Unresolved. Only relative and tsconfig-paths specifiers can be broken links (bare third-party
     // specifiers map to ext:<pkg> by name; absolute paths are bundler-specific).
+    // What follows a "?" is for the bundler: "./styles.css?url", "./work?worker".
+    const file = spec.replace(/\?.*$/, '');
     let candidates: string[];
     if (!bare) {
       if (spec.startsWith('/') || spec.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(spec)) return;
-      candidates = [path.resolve(path.dirname(sf.fileName), spec)];
+      candidates = [path.resolve(path.dirname(sf.fileName), file)];
     } else {
-      candidates = aliasCandidates(spec);
+      candidates = aliasCandidates(file);
       if (!candidates.length) return;
       // An alias onto node_modules behaves like a bare package specifier.
       if (candidates.every((c) => toPosix(c).includes('/node_modules/'))) return;
+    }
+    if (file !== spec) {
+      const r = candidates.flatMap((c) => ['', ...PROBE_EXTS].map((e) => env.relOf(c + e))).find((found) => found !== undefined);
+      if (r !== undefined) {
+        if (r !== rel) imports.add(r);
+        addRel('imports', fileId, `file:${r}`, pos, o);
+        return;
+      }
     }
     hasUnresolved = true;
     if (ambientModuleFor(specNode)) return;

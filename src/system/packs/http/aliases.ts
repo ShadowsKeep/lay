@@ -113,9 +113,12 @@ function exportsEntry(exports: unknown, sub: string): string[] {
   return [];
 }
 
-/** `@scope/name` or `@scope/name/sub` of a package of this repo. */
-export function workspaceCandidates(ctx: PackContext, spec: string): string[] {
-  const pkg = ctx.packages.find((p: PackageInfo) => !!p.name && (spec === p.name || spec.startsWith(`${p.name}/`)));
+/** `@scope/name` or `@scope/name/sub` of a package of this repo; of several with that name, the one in the importer's repository. */
+export function workspaceCandidates(ctx: PackContext, fromRel: string, spec: string): string[] {
+  const named = ctx.packages.filter((p: PackageInfo) => !!p.name && (spec === p.name || spec.startsWith(`${p.name}/`)));
+  // "?.": the expo pack bundles this, and a copy of it in a project can meet an older lay
+  const own = named.length > 1 ? ctx.repositoryFor?.(fromRel) : undefined;
+  const pkg = named.find((p) => own !== undefined && ctx.repositoryFor(`${p.dir}/package.json`) === own) ?? named[0];
   if (!pkg?.name) return [];
   const rest = spec.slice(pkg.name.length + 1);
   let targets = exportsEntry(pkg.json.exports, rest ? `./${rest}` : '.');

@@ -5,7 +5,8 @@
  *   (references are NOT passed to createProgram, so cross-project imports resolve to sources).
  * - tsconfig.json of workspace packages (package.json workspaces / pnpm-workspace.yaml) not already used.
  * - No tsconfig at the root: every other tsconfig.json below it is its own project (apps side by
- *   side in one folder), and one inferred Program takes the source files none of them lists.
+ *   side in one folder), and an inferred Program takes the source files none of them lists: one for
+ *   each repository in the folder.
  * All Programs share one SourceFile cache so overlapping programs parse each file once and
  * incremental updates can reuse unchanged SourceFile objects.
  */
@@ -14,6 +15,7 @@ import * as path from 'node:path';
 import ts from 'typescript';
 import { readJsonFile } from '../text.js';
 import { type Scope, literalPrefix, scopeGlob } from './scope.js';
+import { compareStrings } from '../model/types.js';
 import {
   absPosix,
   hasSourceExtension,
@@ -26,7 +28,7 @@ import {
 } from './util.js';
 
 export interface ProgramSpec {
-  /** Stable key: config rel path, or "(inferred)". */
+  /** Stable key: config rel path, "(inferred)", or "(inferred) <folder>" for a repository or an included folder of its own. */
   key: string;
   kind: 'tsconfig' | 'inferred';
   /** Absolute POSIX path of the tsconfig (tsconfig specs only). */
@@ -92,6 +94,23 @@ export function inferredOptions(): ts.CompilerOptions {
     esModuleInterop: true,
     allowSyntheticDefaultImports: true,
   });
+}
+
+/** A program for files no tsconfig lists. */
+function inferredSpec(key: string, rootNames: string[], types: ts.CompilerOptions = {}): ProgramSpec {
+  return { key, kind: 'inferred', rootNames, options: { ...inferredOptions(), ...types }, errors: [], originalAllowJs: true, checkJs: false };
+}
+
+/**
+ * Node's types for the loose files of a repository inside the folder: its own copy, else one from elsewhere
+ * (`lenders`: the folders that have one). They are the same for everybody, and in a folder full of repositories
+ * most are not installed.
+ */
+function nodeTypes(rootAbs: string, dir: string, lenders: string[]): ts.CompilerOptions {
+  const lender = lenders.find((at) => at === dir) ?? lenders.find((at) => at.startsWith(`${dir}/`)) ?? lenders[0];
+  if (lender === undefined) return {};
+  const typesOf = (at: string) => `${rootAbs}/${at ? `${at}/` : ''}node_modules/@types`;
+  return { typeRoots: Array.from(new Set([typesOf(dir), typesOf(lender)])), types: ['node'] };
 }
 
 function stripAbs(message: string, rootAbs: string): string {
@@ -359,9 +378,13 @@ function deepestFirst(a: string, b: string): number {
   return depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-/** Folders below the root with their own tsconfig.json. Walks what walkSourceFiles walks. */
-function nestedConfigDirs(rootAbs: string, excludes: string[]): string[] {
-  const out: string[] = [];
+/**
+ * Folders below the root with their own tsconfig.json, and those that are a repository of their own (a worktree
+ * and a submodule have ".git" as a file). Walks what walkSourceFiles walks. Both deepest first.
+ */
+function nestedProjects(rootAbs: string, excludes: string[]): { configs: string[]; repositories: string[] } {
+  const configs: string[] = [];
+  const repositories: string[] = [];
   const walk = (relDir: string) => {
     let entries: fs.Dirent[];
     try {
@@ -369,15 +392,16 @@ function nestedConfigDirs(rootAbs: string, excludes: string[]): string[] {
     } catch {
       return;
     }
+    if (relDir && entries.some((e) => e.name === '.git')) repositories.push(relDir);
     for (const e of entries) {
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
       if (!e.isDirectory() || isIgnoredDirRel(rel, excludes, rootAbs)) continue;
-      if (fs.existsSync(`${rootAbs}/${rel}/tsconfig.json`)) out.push(rel);
+      if (fs.existsSync(`${rootAbs}/${rel}/tsconfig.json`)) configs.push(rel);
       walk(rel);
     }
   };
   walk('');
-  return out.sort(deepestFirst);
+  return { configs: configs.sort(deepestFirst), repositories: repositories.sort(deepestFirst) };
 }
 
 /**
@@ -508,15 +532,7 @@ function discoverScoped(rootAbs: string, explicitTsconfig: string | undefined, e
 
   const covered = new Set<string>();
   for (const s of specs) for (const f of s.rootNames) covered.add(pathKey(f));
-  const inferred = (dir: string, files: string[]): ProgramSpec => ({
-    key: `(inferred) ${dir || '.'}`,
-    kind: 'inferred',
-    rootNames: files,
-    options: inferredOptions(),
-    errors: [],
-    originalAllowJs: true,
-    checkJs: false,
-  });
+  const inferred = (dir: string, files: string[]): ProgramSpec => inferredSpec(`(inferred) ${dir || '.'}`, files);
   for (const dir of needsInferred) {
     const files = walkSourceFiles(rootAbs, excludes, dir).filter((f) => inScope(f) && !covered.has(pathKey(f)));
     if (!files.length) continue;
@@ -575,23 +591,33 @@ export function discoverPrograms(rootAbs: string, explicitTsconfig: string | und
   }
 
   if (!rootConfig) {
-    for (const dir of nestedConfigDirs(rootAbs, excludes)) addConfig(`${rootAbs}/${dir}/tsconfig.json`, true);
-    // Then infer a program over every source file no config lists.
+    const { configs, repositories } = nestedProjects(rootAbs, excludes);
+    for (const dir of configs) addConfig(`${rootAbs}/${dir}/tsconfig.json`, true);
+    // Then infer a program over the source files no config lists: one for each repository, or a global type of
+    // one would answer for the same name in another.
     const covered = new Set<string>();
     for (const s of specs) for (const f of s.rootNames) covered.add(pathKey(f));
-    const files = walkSourceFiles(rootAbs, excludes).filter((f) => !covered.has(pathKey(f)));
-    if (files.length || !specs.length) {
-      // Files no config lists still see what the apps declare (`declare module`, globals).
-      const ambient = specs.filter((s) => s.nestedDir !== undefined).flatMap((s) => s.rootNames.filter(isDeclarationFile));
-      specs.push({
-        key: '(inferred)',
-        kind: 'inferred',
-        rootNames: Array.from(new Set([...files, ...ambient])),
-        options: inferredOptions(),
-        errors: [],
-        originalAllowJs: true,
-        checkJs: false,
-      });
+    const repositoryOf = (file: string): string => {
+      const rel = pathKey(relativeTo(rootAbs, file) ?? '');
+      return repositories.find((dir) => rel.startsWith(`${pathKey(dir)}/`)) ?? '';
+    };
+    const loose = new Map<string, string[]>();
+    for (const f of walkSourceFiles(rootAbs, excludes)) {
+      if (covered.has(pathKey(f))) continue;
+      const dir = repositoryOf(f);
+      const files = loose.get(dir);
+      if (files) files.push(f);
+      else loose.set(dir, [f]);
+    }
+    if (!loose.size && !specs.length) loose.set('', []);
+    // Files no config lists still see what the apps beside them declare (`declare module`, globals).
+    const ambient = specs.filter((s) => s.nestedDir !== undefined).flatMap((s) => s.rootNames.filter(isDeclarationFile));
+    const lenders = repositories.length
+      ? Array.from(new Set(['', ...configs, ...repositories])).filter((dir) => isDirectory(`${rootAbs}/${dir}/node_modules/@types/node`)).sort(compareStrings)
+      : [];
+    for (const dir of [...loose.keys()].sort(compareStrings)) {
+      const files = [...loose.get(dir)!, ...ambient.filter((f) => repositoryOf(f) === dir)];
+      specs.push(inferredSpec(dir ? `(inferred) ${dir}` : '(inferred)', Array.from(new Set(files)), nodeTypes(rootAbs, dir, lenders)));
     }
   }
   return { specs, packageDirs };
@@ -708,7 +734,8 @@ export interface BuiltProgram {
   program: ts.Program;
 }
 
-export function buildPrograms(specs: ProgramSpec[], cache: SourceFileCache, old?: BuiltProgram[]): BuiltProgram[] {
+/** `built`: called after each one, with how many there are now. */
+export function buildPrograms(specs: ProgramSpec[], cache: SourceFileCache, old?: BuiltProgram[], built?: (count: number) => void): BuiltProgram[] {
   const oldByKey = new Map<string, ts.Program>();
   for (const b of old ?? []) oldByKey.set(b.spec.key, b.program);
   const out: BuiltProgram[] = [];
@@ -723,6 +750,7 @@ export function buildPrograms(specs: ProgramSpec[], cache: SourceFileCache, old?
       oldProgram: oldByKey.get(spec.key),
     });
     out.push({ spec, program });
+    built?.(out.length);
   }
   return out;
 }

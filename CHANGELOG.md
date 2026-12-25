@@ -61,6 +61,22 @@
 - Files with a byte-order mark and files in UTF-16 are read right.
 - A click on what is gone is answered in Changes, and its name and path can be copied.
 
+**A folder that holds several repositories**
+
+- A call to an address lay does not know is no longer linked to the catch-all route (`/api/[...slug]`) of another
+  repository, which fits every call. A route written out is still found there. When the catch-all is meant, name the
+  variable with the address in `packOptions.http.apiEnv`.
+- A variable is no longer linked to the `.env.example` of another repository.
+- Code that no `tsconfig.json` lists no longer takes its global types from another repository, only those of Node.
+- When two repositories have a package of the same name, a call through it follows the caller's own.
+- The line that says what lay is building is short now, and with 20 programs or more lay says how far it is.
+
+**What lay finds**
+
+- `import './styles.css?url'` and other imports with a question mark for the bundler are found.
+- `# REGION=eu-1   # a remark` in an `.env.example` counts as an optional variable.
+- Problems names the framework when two have the same kind: "Unknown route (Next.js)", "Unknown route (Astro)".
+
 **The terminal**
 
 - One rule for exit codes: 0 done, 1 something was found, 2 lay could not do it. Before, some commands gave 1 for a

@@ -226,7 +226,9 @@ export class IncrementalAnalyzer {
     for (const i of nested) claim(i, ownFolder(i));
     for (const i of top) claim(i);
     // What is outside every app is nobody's: the inferred program, not whichever app imported it.
-    for (const i of all) if (built[i].spec.kind === 'inferred') claim(i);
+    const inferred = all.filter((i) => built[i].spec.kind === 'inferred');
+    for (const i of inferred) claim(i, listed(i));
+    for (const i of inferred) claim(i);
     for (const i of nested) claim(i);
     return { owned, relOfAbsKey, countByProgram };
   }
@@ -255,10 +257,16 @@ export class IncrementalAnalyzer {
   private prepare(old?: BuiltProgram[]): RunContext {
     const discovery = discoverPrograms(this.rootAbs, this.options.tsconfig, this.excludes, this.scope);
     this.checkFileLimit(discovery);
-    if (!this.model) this.progress(`building ${discovery.specs.length} program(s): ${discovery.specs.map((s) => s.key).join(', ')}`);
+    const { length } = discovery.specs;
+    const quiet = this.model !== undefined || length < 20;
+    const first = discovery.specs.slice(0, 3).map((s) => s.key).join(', ');
+    if (!this.model) this.progress(`building ${length} ${length === 1 ? 'program' : 'programs'}: ${first}${length > 3 ? ` and ${length - 3} more` : ''}`);
     // Apps found in sub folders are type-checked with 'on' only (see typecheckEligible).
     if (this.mode !== 'on') for (const spec of discovery.specs) spec.shareGlobalTypes = spec.nestedDir !== undefined;
-    const built = buildPrograms(discovery.specs, this.cache, old);
+    // A folder with many apps takes minutes here.
+    const built = buildPrograms(discovery.specs, this.cache, old, (count) => {
+      if (!quiet && count % 10 === 0 && count < length) this.progress(`built ${count} of ${length} programs`);
+    });
     const ownership = this.computeOwnership(built);
     const packages = new PackageIndex(this.rootAbs);
     // A scoped scan of a monorepo still knows the names of its other workspace packages.

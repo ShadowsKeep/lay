@@ -30,7 +30,7 @@ export const EXAMPLE_ENV_FILE = /^(?:\.env(?:\.[\w-]+)*\.(?:example|sample|templ
 const NAME = /^[A-Za-z_]\w*$/;
 const basename = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1);
 
-/** `KEY=value` lines; a `# KEY=value` line documents an optional variable and counts too. */
+/** `KEY=value` lines; a `# KEY=value` line documents an optional variable and counts too, also with a "# remark" behind it. */
 function dotenv(ctx: PackContext, rel: string): Declared[] {
   const out: Declared[] = [];
   const lines = (ctx.readText(rel) ?? '').split(/\r\n|\n|\r/);
@@ -42,7 +42,7 @@ function dotenv(ctx: PackContext, rel: string): Declared[] {
       continue;
     }
     const comment = /^\s*#/.test(line);
-    const m = comment ? /^\s*#\s?([A-Z][A-Z0-9_]+)=\S*\s*$/.exec(line) : /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=(.*)$/.exec(line);
+    const m = comment ? /^\s*#\s?([A-Z][A-Z0-9_]+)=\S*(?:\s+#.*)?\s*$/.exec(line) : /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=(.*)$/.exec(line);
     if (!m) continue;
     out.push({ name: m[1], site: ctx.evidenceAtLine(rel, i + 1, line.indexOf(m[1]) + 1) });
     const value = comment ? '' : m[2].trim();

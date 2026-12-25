@@ -85,6 +85,9 @@ const NAMES: Record<string, string> = {
   'import-cycle': 'Import cycle',
   'orphan-file': 'Unused file',
   'unused-export': 'Unused export',
+  'next/unknown-route': 'Unknown route (Next.js)',
+  'astro/unknown-route': 'Unknown route (Astro)',
+  'expo-router/unknown-route': 'Unknown route (Expo Router)',
   'env/undeclared': 'Undeclared variable',
   'env/unused': 'Unused variable',
   'map/missing-link': 'Link in your map, not found',
@@ -92,8 +95,8 @@ const NAMES: Record<string, string> = {
   'map/undeclared-link': 'Link not in your map',
   'map/ambiguous-ref': 'More than one part fits',
   'map/broken-flow': 'Flow in your map, not found',
-  'map/unparsable': 'Could not be read',
-  'compose/unparsable': 'Could not be read',
+  'map/unparsable': 'Your map, not readable',
+  'compose/unparsable': 'Compose file, not readable',
   'compose/unknown-dependency': 'Service not found',
 };
 

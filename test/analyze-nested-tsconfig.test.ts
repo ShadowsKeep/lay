@@ -369,6 +369,76 @@ describe('apps in subfolders with no settings at the top', () => {
     expect(all(await analyze({ root, typecheck: 'on' }))).toEqual(['a', 'b', 'c', 'd'].map((dir) => `const seen: "${dir}"`));
   });
 
+  describe('that are repositories of their own', () => {
+    /** The same names on both sides, like in two copies of one project. Nothing lists these files. */
+    const loose = (dir: string, git: string): Record<string, string> => ({
+      [`${dir}/${git}`]: 'ref: refs/heads/main\n',
+      [`${dir}/src/device.d.ts`]: 'interface Device {\n  id: number;\n}\n',
+      [`${dir}/src/read.ts`]: 'export function read(device: Device): number {\n  return device.id;\n}\n',
+    });
+    const TWO = { ...loose('desk', '.git/HEAD'), ...loose('kiosk', '.git') };
+    const references = (m: Model) => m.relations.filter((r) => r.kind === 'references').map((r) => `${r.from} -> ${r.to}`).sort();
+    const OWN = ['desk', 'kiosk'].map((dir) => `sym:${dir}/src/read.ts#read -> sym:${dir}/src/device.d.ts#Device`);
+
+    it('keep the global types of files no config lists to themselves', async () => {
+      const root = project({ ...TWO, 'desk/web/tsconfig.json': TSCONFIG, 'desk/web/src/env.d.ts': 'interface FromTheApp {\n  a: 1;\n}\n', 'desk/tools/use.ts': 'export const a = (x: FromTheApp) => x.a;\n', 'kiosk/tools/use.ts': 'export const a = (x: FromTheApp) => x.a;\n' });
+      const model = await analyze({ root });
+      expect(references(model)).toEqual([...OWN, 'sym:desk/tools/use.ts#a -> sym:desk/web/src/env.d.ts#FromTheApp'].sort());
+      expect(model.diagnostics.map((d) => d.message).filter((m) => m.includes('no tsconfig.json')).sort()).toEqual([
+        '3 files in desk have no tsconfig.json: read with the usual settings',
+        '3 files in kiosk have no tsconfig.json: read with the usual settings',
+      ]);
+    });
+
+    /** Node's types, installed in `dir`; what `readFileSync` gives back tells the copies apart. */
+    const node = (dir: string, version = '1.0.0') => ({
+      [`${dir}/node_modules/@types/node/package.json`]: json({ name: '@types/node', version, types: 'index.d.ts' }),
+      [`${dir}/node_modules/@types/node/index.d.ts`]: `declare module 'node:fs' {\n  export function readFileSync(path: string): '${dir}';\n}\ndeclare var process: { exit(code: number): '${dir}' };\n`,
+    });
+    const reads = (dir: string) => ({ [`${dir}/tools/copy.js`]: "import { readFileSync } from 'node:fs';\nexport const text = readFileSync('a');\nprocess.exit(0);\n" });
+    const calls = (m: Model) => m.relations.filter((r) => r.kind === 'calls').map((r) => `${r.from} -> ${r.to}`).sort();
+    const text = (m: Model, dir: string) => m.entities.find((e) => e.id === `sym:${dir}/tools/copy.js#text`)?.signature;
+
+    it("know the modules of Node also where nobody installed anything, by another repository's copy", async () => {
+      const root = project({ ...TWO, ...reads('desk'), ...reads('kiosk'), ...reads('till'), 'till/.git': 'gitdir: x\n', ...node('kiosk'), ...node('till', '2.0.0') });
+      const model = await analyze({ root });
+      expect(calls(model)).toEqual(['desk', 'kiosk', 'till'].flatMap((dir) => [`sym:${dir}/tools/copy.js#text -> ext:node:fs`, `file:${dir}/tools/copy.js -> ext:node`]).sort());
+      // an installed one reads its own, the other the first by name
+      expect(['desk', 'kiosk', 'till'].map((dir) => text(model, dir))).toEqual(['const text: "kiosk"', 'const text: "kiosk"', 'const text: "till"']);
+      expect(references(model)).toEqual(expect.arrayContaining(OWN));
+    });
+
+    it('keep a file of theirs that another repository imports', async () => {
+      const root = project({ ...TWO, 'desk/src/both.ts': "import { read } from '../../kiosk/src/read';\nexport const both = read;\n", 'top.ts': 'export const top = 1;\n' });
+      const model = await analyze({ root });
+      expect(references(model).filter((r) => r.includes('#Device'))).toEqual(OWN);
+      expect(imports(model)).toEqual(['file:desk/src/both.ts -> file:kiosk/src/read.ts']);
+    });
+
+    it('come out the same after an edit as in a fresh scan', async () => {
+      const root = project(TWO);
+      const analyzer = new IncrementalAnalyzer({ root });
+      await analyzer.init();
+      writeTree(root, { 'kiosk/src/read.ts': 'export function read(device: Device): string {\n  return String(device.id);\n}\n', 'kiosk/src/more.ts': 'export const more = (d: Device) => d.id;\n' });
+      const { model } = await analyzer.update(['read.ts', 'more.ts'].map((name) => path.join(root, 'kiosk', 'src', name)));
+      analyzer.dispose();
+      const fresh = await analyze({ root });
+      expect(references(model!)).toEqual(references(fresh));
+      expect(references(fresh)).toContain('sym:kiosk/src/more.ts#more -> sym:kiosk/src/device.d.ts#Device');
+    });
+  });
+
+  it('says how far it is when there are many, without a line for each', async () => {
+    const said: string[] = [];
+    const scan = async (count: number) => {
+      said.length = 0;
+      await analyze({ root: project(Object.assign({}, ...Array.from({ length: count }, (_, i) => app(`app${String(i).padStart(2, '0')}`)))), typecheck: 'off', onProgress: (m) => said.push(m) });
+      return said.filter((m) => /^buil(ding|t) /.test(m));
+    };
+    expect(await scan(2)).toEqual(['building 2 programs: app00/tsconfig.json, app01/tsconfig.json']);
+    expect(await scan(21)).toEqual(['building 21 programs: app00/tsconfig.json, app01/tsconfig.json, app02/tsconfig.json and 18 more', 'built 10 of 21 programs', 'built 20 of 21 programs']);
+  });
+
   it('asks the disk again on the next scan and on the next update', async () => {
     const root = project(app('one', { 'one/src/use.ts': "import { later } from './later';\nexport const y = later;\n" }));
     // The type says whether the build itself found the file.

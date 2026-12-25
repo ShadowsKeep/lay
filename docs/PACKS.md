@@ -209,6 +209,7 @@ the function node's `notFollowed` attribute (a list of names), so the page says 
 | An outside service | `ctx.service(hostOrPackage)` gives the node every pack uses for it |
 | Values | `ctx.staticString(sf, expr)`, `ctx.envVarName(expr)`, `ctx.calleeText(call)` |
 | Packages | `ctx.packages`, `ctx.packageFor(rel)`, `ctx.hasDependency(name)` |
+| Several repositories in one folder | `ctx.repositoryFor(rel)`: the folder of the file's own, `''` for the scanned folder |
 | Evidence | `ctx.evidenceAt(sf, node)`, `ctx.evidenceAtLine(rel, line, col)` |
 | Settings | `ctx.options()` reads `packOptions.<pack name>` |
 

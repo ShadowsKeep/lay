@@ -84,7 +84,17 @@ export class Sources {
     return ts.isStringLiteralLike(a) ? a.text : undefined;
   }
 
+  /** By folder and specifier: the same few imports are asked for again and again. */
+  private readonly modules = new Map<string, string | null>();
+
   resolveModule(fromRel: string, spec: string): string | undefined {
+    const key = `${dirOf(fromRel)}\0${spec}`;
+    let found = this.modules.get(key);
+    if (found === undefined) this.modules.set(key, (found = this.lookUp(fromRel, spec) ?? null));
+    return found ?? undefined;
+  }
+
+  private lookUp(fromRel: string, spec: string): string | undefined {
     const candidates: string[] = [];
     if (spec.startsWith('.')) {
       const joined = joinRel(dirOf(fromRel), spec);
@@ -97,7 +107,7 @@ export class Sources {
         const prefix = dir ? `${dir}/` : '';
         candidates.push(`${prefix}src/${alias[1]}`, `${prefix}${alias[1]}`);
       }
-      candidates.push(...workspaceCandidates(this.ctx, spec));
+      candidates.push(...workspaceCandidates(this.ctx, fromRel, spec));
     }
     for (const c of candidates) {
       if (this.known.has(c)) return c;

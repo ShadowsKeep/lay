@@ -355,13 +355,19 @@ for the page: no test contacts a server.
   `on` they use the first copy found of each version. Two installs of a version are taken to be identical,
   which a patched copy would not be.
   Imports between these folders by package name are linked only for workspace packages and `include`.
-- Without a root tsconfig, one inferred Program over every `.ts .tsx .mts .cts .js .jsx .mjs .cjs` file that
+- Without a root tsconfig, an inferred Program over the `.ts .tsx .mts .cts .js .jsx .mjs .cjs` files that
   none of those Programs lists, with `allowJs`, `jsx: preserve`, `moduleResolution: bundler` and
   `module: esnext`. It also gets those projects' declaration files, so what an app declares is known to
-  the loose files.
+  the loose files. A folder below the root that has its own `.git` (a folder, or the file of a worktree or a
+  submodule) gets an inferred Program of its own, with its own declaration files only: a global type of one
+  repository does not answer for the same name in another. In such a folder these Programs read Node's types,
+  the repository's own copy or, when it is not installed, the one of another.
+- A pack asks `ctx.repositoryFor(file)` for the same border. A call whose server nobody names is not linked to
+  a catch-all route (`/api/[...slug]`) of another repository, which would fit any call; a route written out is,
+  and so is a catch-all when `packOptions.http.apiEnv` names the variable with the address. A variable is not
+  linked to a declaration in another repository, except to one at the top of the folder.
 - With `include` in `lay.config.json`, each listed folder is its own project, with its own tsconfig,
-  references and workspaces. Nothing outside becomes part of the model. Several repositories in one folder can
-  be read this way without sharing resolution settings.
+  references and workspaces. Nothing outside becomes part of the model.
 - Always forced: `noEmit`, `ignoreDeprecations: "6.0"`, `skipLibCheck` and `allowJs`.
 - Never analyzed as model files: anything under `node_modules`, `.git`, `.lay`, `dist`, `build`, `out`,
   `coverage`, `.next`, `.expo`, `.turbo`, `.vercel`, `.twenty`, `.worktrees`, `worktrees`, `.claude`, `tmp`,
@@ -454,6 +460,8 @@ The evidence of a relation is always in the file of its `from` end.
 - Diagnostics: an `info` line per tsconfig or inferred program, and a `warn` for a tsconfig problem, for an
   `include` entry that matches nothing, and for a file that could not be analyzed (the scan goes on). They are
   sorted by file, line and message.
+- An import that ends in a question for the bundler (`./styles.css?url`, `./work?worker`) means the file in
+  front of the question mark.
 
 ### Incremental
 

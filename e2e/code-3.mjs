@@ -103,8 +103,9 @@ export default function ({ group, check }) {
     check('when nothing is found it says so', async (p) => {
       await table(p);
       await p.fill(FILTER, 'zzzzz');
-      await p.see('.code-table .page-note');
-      assert.equal(await count(p), '0');
+      // while the page reads the code it has a note too, and no number yet
+      await p.until(() => [...document.querySelectorAll('.page-h > .dim')].at(-1)?.innerText === '0' && document.querySelector('.code-table .page-note'));
+      assert.match(await p.text('.code-table .page-note'), /zzzzz/);
     });
     check('a kind of which there is none says that, and says nothing about a name', async (p) => {
       await table(p, PRICE_TS);

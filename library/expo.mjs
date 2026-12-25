@@ -562,9 +562,11 @@ function exportsEntry(exports, sub) {
 	}
 	return [];
 }
-/** `@scope/name` or `@scope/name/sub` of a package of this repo. */
-function workspaceCandidates(ctx, spec) {
-	const pkg = ctx.packages.find((p) => !!p.name && (spec === p.name || spec.startsWith(`${p.name}/`)));
+/** `@scope/name` or `@scope/name/sub` of a package of this repo; of several with that name, the one in the importer's repository. */
+function workspaceCandidates(ctx, fromRel, spec) {
+	const named = ctx.packages.filter((p) => !!p.name && (spec === p.name || spec.startsWith(`${p.name}/`)));
+	const own = named.length > 1 ? ctx.repositoryFor?.(fromRel) : void 0;
+	const pkg = named.find((p) => own !== void 0 && ctx.repositoryFor(`${p.dir}/package.json`) === own) ?? named[0];
 	if (!pkg?.name) return [];
 	const rest = spec.slice(pkg.name.length + 1);
 	let targets = exportsEntry(pkg.json.exports, rest ? `./${rest}` : ".");
@@ -639,7 +641,15 @@ var Sources = class {
 		const a = e.arguments[0];
 		return ts.isStringLiteralLike(a) ? a.text : void 0;
 	}
+	/** By folder and specifier: the same few imports are asked for again and again. */
+	modules = /* @__PURE__ */ new Map();
 	resolveModule(fromRel, spec) {
+		const key = `${dirOf(fromRel)}\0${spec}`;
+		let found = this.modules.get(key);
+		if (found === void 0) this.modules.set(key, found = this.lookUp(fromRel, spec) ?? null);
+		return found ?? void 0;
+	}
+	lookUp(fromRel, spec) {
 		const candidates = [];
 		if (spec.startsWith(".")) {
 			const joined = joinRel(dirOf(fromRel), spec);
@@ -652,7 +662,7 @@ var Sources = class {
 				const prefix = dir ? `${dir}/` : "";
 				candidates.push(`${prefix}src/${alias[1]}`, `${prefix}${alias[1]}`);
 			}
-			candidates.push(...workspaceCandidates(this.ctx, spec));
+			candidates.push(...workspaceCandidates(this.ctx, fromRel, spec));
 		}
 		for (const c of candidates) {
 			if (this.known.has(c)) return c;

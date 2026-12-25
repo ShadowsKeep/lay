@@ -56,7 +56,7 @@ const many = (n: number, one: string) => `${fmtNum(n)} ${one}${n === 1 ? '' : 's
 
 export const STAGES = ['Finding files', 'Reading code', 'Finding connections', 'Building the map', 'Opening the map'] as const;
 /** What lay prints when it is at each of them. The last one starts when lay is ready. */
-const STAGE_LINES = [/discovering programs/, /building \d+ program|programs built|typecheck/, /extracted facts|analysis done/, /scanned in|serving |system: /];
+const STAGE_LINES = [/discovering programs/, /building \d+ program|built \d+ of|programs built|typecheck/, /extracted facts|analysis done/, /scanned in|serving |system: /];
 
 export function stageOf(log: readonly string[], phase: Opening['phase']): number {
   if (phase === 'opening') return STAGES.length - 1;

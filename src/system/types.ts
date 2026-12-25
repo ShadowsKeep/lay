@@ -282,6 +282,11 @@ export interface PackContext {
   entityAt(rel: string, line: number): EntityId | undefined;
   /** Nearest package.json at or above the file. */
   packageFor(rel: string): PackageInfo | undefined;
+  /**
+   * The folder of the repository the file is in: the nearest one above it with a ".git", "" when that is the
+   * scanned folder or none. A folder of several repositories is no monorepo: they share nothing by themselves.
+   */
+  repositoryFor(rel: string): string;
   /** True if any package (or the given package dir) declares the dependency. */
   hasDependency(name: string | RegExp, packageDir?: string): boolean;
   /**

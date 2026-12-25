@@ -100,6 +100,9 @@ describe('the Problems page', () => {
     expect(kindName('unresolved-import')).toBe('Import not found');
     expect(kindName('http/unknown-endpoint')).toBe('Unknown endpoint');
     expect(kindName('something-new')).toBe('Something new');
+    // the same rule of two frameworks stands twice in the list of kinds
+    expect(['next/unknown-route', 'astro/unknown-route', 'expo-router/unknown-route'].map(kindName)).toEqual(['Unknown route (Next.js)', 'Unknown route (Astro)', 'Unknown route (Expo Router)']);
+    expect(['map/unparsable', 'compose/unparsable'].map(kindName)).toEqual(['Your map, not readable', 'Compose file, not readable']);
   });
 
   it('says what was not looked for, and why', () => {
