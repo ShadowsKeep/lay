@@ -1,5 +1,6 @@
 /** The pages of the System place that are not the map: functions and routes, fields, timers. */
 import { useWithTraffic } from '../live/useLive';
+import { useLeftMeanwhile } from '../frame/use';
 import type { PageRef } from '../pages';
 import { back, closePage, openPage, useStore } from '../state';
 import { pageKey } from '../tabs';
@@ -19,6 +20,7 @@ export function PartPages({ page }: { page: PageRef }) {
   const { model, asking } = useWithTraffic(parts.model);
   const pending = useStore((s) => s.meta?.parts?.state === 'pending');
   const there = model && partOn(page, model, asking || pending || parts.loading);
+  const quiet = useLeftMeanwhile(there !== 'here', pageKey(page));
   const canGoBack = useStore((s) => s.historyIndex > 0);
   const onBack = canGoBack ? back : undefined;
   return (
@@ -37,7 +39,7 @@ export function PartPages({ page }: { page: PageRef }) {
       ) : page.kind === 'fields' && page.id ? (
         <ObjectTablePage model={model} objectId={page.id} onBack={onBack} onAll={() => openFunction(undefined)} onOpenFunction={openFunction} />
       ) : (
-        <FunctionsPage model={model} selected={page.id} onSelect={openFunction} onBack={onBack} onOpenObject={openFields} />
+        <FunctionsPage model={model} selected={page.id} quiet={quiet} onSelect={openFunction} onBack={onBack} onOpenObject={openFields} />
       )}
     </div>
   );

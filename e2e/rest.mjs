@@ -42,6 +42,8 @@ export const told = (p, path, { change, status, error, wait, times = Infinity } 
   })()`);
 
 const many = (n, folder = 'C:\\work\\') => Array.from({ length: n }, (_, i) => `${folder}shop-${i + 1}`);
+/** Has this the focus? */
+const held = (p, css) => p.js((css) => !!document.activeElement?.matches(css), css);
 const focus = (p, css) => p.js((css) => document.querySelector(css).focus(), css);
 const card = (p, name) => p.click(`.wel-card b :: ${name}`);
 
@@ -945,6 +947,75 @@ export default function ({ group, check }) {
       await p.see('.pages .sv-page');
       await p.type('cel');
       assert.equal(await p.attr('.pal-in input', '.value'), 'parcel');
+    });
+    check('the list of problems keeps the arrow keys when Functions and routes is read', async (p) => {
+      await told(p, '/system', { wait: 'open' });
+      await p.goto('#tab=function', { ready: '' });
+      await p.see('.page-tab.on');
+      await p.press('Ctrl+Shift+M');
+      await p.click('.panel .list .row-text');
+      assert.equal(await held(p, '.panel .list'), true);
+      await p.js(() => window.__open());
+      await p.see('.pages .sv-page');
+      assert.equal(await held(p, '.panel .list'), true);
+    });
+  });
+
+  group('A page that the person opens has the focus', () => {
+    const ways = [
+      ['from the menu Go', async (p) => { await p.click('.menu-button :: Go'); await p.click('.menu-list .menu-text :: Functions and Routes'); }],
+      ['from the search, with the caret in a filter before', async (p) => {
+        await p.click('.side-bar input, .pages input');
+        await p.press('Ctrl+Shift+P');
+        await p.type('functions and routes');
+        await p.see('.pal-row.on :: Go to Functions and Routes');
+        await p.press('Enter');
+      }],
+      ['from the side bar', (p) => p.click('.side-bar .rows .row :: Functions and routes')],
+    ];
+    for (const [how, go] of ways) {
+      check(`Functions and routes, ${how}`, async (p) => {
+        await p.goto('#tab=system');
+        await go(p);
+        await p.see('.pages .rp-search');
+        assert.equal(await held(p, '.rp-search'), true);
+      });
+      check(`Functions and routes, ${how}, also when it has to be read first`, async (p) => {
+        await told(p, '/system', { wait: 'open' });
+        // the code has a filter too, and is there before the parts
+        await p.goto('#tab=table', { ready: '' });
+        await p.see('.pages input');
+        if (how === 'from the side bar') {
+          await p.click('.icon-item[aria-label^="System"]');
+          await p.see('.page-tab.on');
+        }
+        await go(p);
+        await p.see('.page-tab.on :: Functions and routes');
+        await p.js(() => window.__open());
+        await p.see('.pages .rp-search');
+        assert.equal(await held(p, '.rp-search'), true);
+      });
+    }
+    check('Functions and routes, from the find field of the System map', async (p) => {
+      await p.goto('#tab=system');
+      await p.press('Ctrl+F');
+      await p.see('.find-box input');
+      await p.press('Ctrl+Shift+P');
+      await p.type('functions and routes');
+      await p.see('.pal-row.on :: Go to Functions and Routes');
+      await p.press('Enter');
+      await p.see('.pages .rp-search');
+      assert.equal(await held(p, '.rp-search'), true);
+    });
+    check('the page of a function, from Go > Back: Escape goes back from it', async (p) => {
+      await p.goto('#tab=function');
+      await p.click('.rp-pick');
+      await p.see('.page-tab.on :: label-on-parcel');
+      await p.click('.side-bar .rows .row :: Timers');
+      await p.click('.menu-button :: Go');
+      await p.click('.menu-list .menu-text :: Back');
+      await p.see('.page-tab.on :: label-on-parcel');
+      assert.equal(await held(p, '.pages .sv-page'), true);
     });
   });
 

@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1755 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1767 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -193,7 +193,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The problems
 
-`code-4.mjs`, 55 lines
+`code-4.mjs`, 58 lines
 
 
 ### The page
@@ -247,6 +247,9 @@ do not change it by hand. How it works is in [README.md](README.md).
 - a click shows the line beside the list, and picks the code at the right
 - after a change in the file the code beside the list stays, and is that of the file now
 - a problem that is gone takes its code with it, which does not open by itself when the problem comes back
+- a click that comes at once after the code was closed opens the code of its row
+- a filter that hides the picked problem for a moment gives its code back
+- the code of a problem between the parts is that of the file now, also when the parts stay the same
 - on the page All code a click picks its row, and a double click goes to the map
 - the filter and the three signs, and "Clear Filters"
 - Escape empties its filter
@@ -853,7 +856,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## What is left: Welcome, addresses, saved things, answers that are late, wrong or in part, menu key, touch, copying
 
-`rest.mjs`, 137 lines
+`rest.mjs`, 146 lines
 
 
 ### Welcome of an open project
@@ -998,6 +1001,18 @@ do not change it by hand. How it works is in [README.md](README.md).
 - Functions and routes: it leaves an open menu alone
 - the page of a function: it leaves an open menu alone
 - a search that is open keeps the focus when Functions and routes is read
+- the list of problems keeps the arrow keys when Functions and routes is read
+
+### A page that the person opens has the focus
+
+- Functions and routes, from the menu Go
+- Functions and routes, from the menu Go, also when it has to be read first
+- Functions and routes, from the search, with the caret in a filter before
+- Functions and routes, from the search, with the caret in a filter before, also when it has to be read first
+- Functions and routes, from the side bar
+- Functions and routes, from the side bar, also when it has to be read first
+- Functions and routes, from the find field of the System map
+- the page of a function, from Go > Back: Escape goes back from it
 
 ### The keys of a Mac
 

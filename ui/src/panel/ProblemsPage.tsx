@@ -55,7 +55,7 @@ export function ProblemsPage() {
         </p>
       ))}
       {shown.length ? (
-        <ProblemList label="All problems" list={shown} by={b.groupBy} below>
+        <ProblemList label="All problems" list={shown} all={list} by={b.groupBy} below>
           {foot}
         </ProblemList>
       ) : (

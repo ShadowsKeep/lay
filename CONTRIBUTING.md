@@ -46,7 +46,7 @@ for it. It starts when a release is published, tests lay, its pages and the app,
 the installer, so what fails can be run again alone. Try it as often as needed:
 
 ```sh
-gh workflow run macos.yml -f release=v0.7.0   # build that release, and add the installer to it
+gh workflow run macos.yml -f release=v0.7.1   # build that release, and add the installer to it
 gh workflow run macos.yml --ref <branch>      # only test and build a branch
 ```
 

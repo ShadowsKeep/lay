@@ -5,7 +5,7 @@ name: macOS
 #
 # It starts by itself when a release is published. When every step passed, the installer is added to that release.
 # By hand it can be tried as often as needed:
-#   gh workflow run macos.yml -f release=v0.7.0     builds that release and adds the installer to it
+#   gh workflow run macos.yml -f release=v0.7.1     builds that release and adds the installer to it
 #   gh workflow run macos.yml --ref <branch>        only tests and builds the branch
 on:
   workflow_dispatch:
@@ -143,8 +143,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           there=$(gh release view "$RELEASE" --json assets --jq '.assets[].name')
-          if grep -qx SHA256SUMS <<<"$there"; then gh release download "$RELEASE" --pattern SHA256SUMS --output before; else touch before; fi
+          if grep -qx SHA256SUMS <<<"$there"; then
+            gh release download "$RELEASE" --pattern SHA256SUMS --output before
+          else
+            # a try that broke off had taken the old one away: made again from what is on the release
+            gh release download "$RELEASE" --dir all
+            (cd all && sha256sum *) > before
+          fi
           # a second try replaces the installer, so its old line goes
           { grep -v '\.dmg$' before || true; sha256sum *.dmg; } > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$RELEASE" *.dmg SHA256SUMS --clobber
+          # one after the other: what goes wrong with the first leaves the old list there
+          gh release upload "$RELEASE" *.dmg --clobber
+          gh release upload "$RELEASE" SHA256SUMS --clobber

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { serve } from './lib/start.mjs';
 import { told } from './rest.mjs';
 import { CART, INDEX_TS, NAMES, NET, at, choose, hash, menu, net, shop, still, tick, ticked, wait, wheelToEnd } from './code.mjs';
 
@@ -435,6 +436,55 @@ export default function ({ group, check }) {
       assert.equal(await p.count('.panel .list-code'), 0);
       await p.click(row);
       await p.see('.panel .list-code .sv-src-hl');
+    });
+    check('a click that comes at once after the code was closed opens the code of its row', async (p) => {
+      await p.goto(at('map'));
+      await panel(p);
+      await p.click(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.see('.panel .list-code');
+      // before the next picture is drawn, as on a busy computer
+      const other = await p.js(async () => {
+        const row = document.querySelector('.panel .list [aria-level="2"]:not(.on)');
+        [...document.querySelectorAll('.panel .list-code header button')].at(-1).click();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        if (document.querySelector('.panel .list-code')) return 'still open';
+        row.click();
+        return row.innerText;
+      });
+      assert.notEqual(other, 'still open');
+      await p.see('.panel .list-code');
+    });
+    check('a filter that hides the picked problem for a moment gives its code back', async (p) => {
+      await p.goto(at('map'));
+      await panel(p);
+      await p.click(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.see('.panel .list-code');
+      await p.fill('.panel-filter', '!nothingHere');
+      await p.gone(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.gone('.panel .list-code');
+      await p.fill('.panel-filter', '');
+      await p.see(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.see('.panel .list-code');
+      assert.match(await code(p, '.panel'), /nothingHere/);
+    });
+    check('the code of a problem between the parts is that of the file now, also when the parts stay the same', async (p) => {
+      const own = await serve({ ...project, args: ['--watch'] });
+      const file = path.join(own.project, 'lay.ts');
+      try {
+        await p.goto(`${own.url}#tab=map`);
+        await panel(p);
+        await p.fill('.panel-filter', 'hooks.slack');
+        await p.click(`${PANEL} [aria-level="2"] .row-text`);
+        await p.see('.panel .list-code .sv-src-hl');
+        const lines = readFileSync(file, 'utf8').split('\n');
+        const at = await p.js(() => Number(document.querySelector('.panel .list-code .sv-src-hl .sv-src-n').innerText));
+        lines[at] += ' // changed meanwhile';
+        writeFileSync(file, lines.join('\n'));
+        await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code')?.innerText));
+        assert.match(await p.text('.panel .list-code .sv-src-hl'), /hooks\.slack\.com/);
+      } finally {
+        await own.stop();
+      }
     });
     check('on the page All code a click picks its row, and a double click goes to the map', async (p) => {
       await p.goto(at('table'));
