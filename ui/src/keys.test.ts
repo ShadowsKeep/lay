@@ -71,6 +71,27 @@ describe('a key press', () => {
   });
 });
 
+describe('a key press on a Mac', () => {
+  const mac = { mac: true };
+  it('with Option and an arrow goes a word further in a field, and back a page outside of it', () => {
+    expect(on('Alt+LeftArrow', { ...mac, typing: true })).toBeUndefined();
+    expect(on('Alt+LeftArrow', mac)).toEqual({ run: 'back' });
+    expect(keyResult([{ id: 'menus', keys: ['Alt+F10'] }], press('Alt+F10'), { typing: true, over: false, inEditor: false, ...mac })).toEqual({ run: 'menus' });
+    // elsewhere it is Back in a field too, as in VS Code
+    expect(on('Alt+LeftArrow', { typing: true })).toEqual({ run: 'back' });
+    expect(on({ ...press('Ctrl+P'), ctrlKey: false, metaKey: true }, { ...mac, typing: true })).toEqual({ run: 'open' });
+  });
+
+  it('is known by the key when Option makes another sign of it, and only there', () => {
+    const list: Bound[] = [{ id: 'second', keys: ['Ctrl+Alt+B'] }];
+    const e: Press = { key: '\u222b', code: 'KeyB', ctrlKey: false, metaKey: true, altKey: true, shiftKey: false };
+    const at = { typing: false, over: false, inEditor: false };
+    expect(keyResult(list, e, { ...at, ...mac })).toEqual({ run: 'second' });
+    // AltGr with a letter types a sign on many keyboards, and is Ctrl and Alt together
+    expect(keyResult(list, { ...e, key: '\u201d', ctrlKey: true, metaKey: false }, at)).toBeUndefined();
+  });
+});
+
 describe('the keys that are named', () => {
   const close: Bound = { id: 'close', keys: ['Ctrl+F4', 'Ctrl+W'] };
   it('leave out those that a browser keeps for itself, also as the second of two', () => {

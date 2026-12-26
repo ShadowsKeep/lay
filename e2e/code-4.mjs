@@ -1,5 +1,11 @@
 /** The problems: the page, its side bar and the panel. The shop of code.mjs has some of every kind. */
 import assert from 'node:assert/strict';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { sleep } from './lib/browser.mjs';
+import { serve } from './lib/start.mjs';
+import { told } from './rest.mjs';
 import { CART, INDEX_TS, NAMES, NET, at, choose, hash, menu, net, shop, still, tick, ticked, wait, wheelToEnd } from './code.mjs';
 
 export const title = 'The problems';
@@ -8,7 +14,10 @@ export const project = { folder: 'examples/system-demo', prepare: shop, args: ['
 const MAIN = '.main .list';
 const PANEL = '.panel .list';
 const FILTER = '.side-bar [aria-label="Filter the problems"]';
-const problems = async (p, sel) => { await p.goto(at('broken', { sel })); await p.see(`${MAIN} .tree-row`); await p.until(() => /^Problems, 31/.test(document.querySelector('.icon-item[aria-label^="Problems"]')?.getAttribute('aria-label') ?? '')); await wait(p, 100); };
+/** Until the bar at the left counts the problems of the parts too: lay reads the parts after it has started. */
+const counted = (p, ms) => p.until(() => /^Problems, 31/.test(document.querySelector('.icon-item[aria-label^="Problems"]')?.getAttribute('aria-label') ?? ''), { ms, what: 'the number with the problems of the parts' });
+/** Opens it, and waits for both halves of its list: until then its rows move. */
+const problems = async (p, sel) => { await p.goto(at('broken', { sel })); await p.see(`${MAIN} .tree-row`); await counted(p); await p.gone('.main .page-note[role="status"]'); };
 /** Every row that is drawn: "1 cart.ts" for a file, "2 Cannot find …" for a problem in it. */
 const rows = (p, list = MAIN) => p.js((list) => [...document.querySelectorAll(`${list} .tree-row`)].map((e) => `${e.getAttribute('aria-level')} ${e.innerText.replace(/\s+/g, ' ').trim()}`), list);
 const total = (p) => p.text('.main .page-h');
@@ -16,7 +25,8 @@ const problem = (text) => `${MAIN} .row-text :: ${text}`;
 const MISSING = "Cannot find module './missing-file'";
 const NOTHING = "Module './cart/price' has no exported member 'nothingHere'";
 const code = (p, room = '.main') => p.text(`${room} .list-code .sv-src-hl`);
-const panel = async (p) => { await p.press('Ctrl+Shift+M'); await p.see(`${PANEL} .tree-row`); };
+/** The same for the panel. */
+const panel = async (p) => { await p.press('Ctrl+Shift+M'); await p.see(`${PANEL} .tree-row`); await p.gone('.panel .panel-note[role="status"]'); };
 
 export default function ({ group, check }) {
   group('The page', () => {
@@ -25,7 +35,7 @@ export default function ({ group, check }) {
       const badge = () => p.js(() => document.querySelector('.icon-item[aria-label^="Problems"]').getAttribute('aria-label'));
       await p.goto(at('map'));
       await still(p);
-      await wait(p, 1500);
+      await counted(p, 20000);
       const before = await badge();
       await problems(p);
       assert.equal(before, await badge());
@@ -96,7 +106,7 @@ export default function ({ group, check }) {
       await p.until(() => /missing-file/.test(document.querySelector('.main .list-code .sv-src-hl')?.innerText ?? ''));
       await p.press('ArrowDown', { times: 3 });
       await p.until(() => /not-there-01/.test(document.querySelector('.main .list-code .sv-src-hl')?.innerText ?? ''));
-      await p.see('.details h3 :: lacks-many.ts', { ms: 1500 });
+      await p.see('.details h3 :: lacks-many.ts');
     });
     check('Left goes to the file and folds it, Right opens it and goes in, Enter goes to the code', async (p) => {
       await problems(p);
@@ -229,7 +239,7 @@ export default function ({ group, check }) {
       // both answers without what was found: when one of them cannot be read, nobody knows that there are none
       await p.before(`(() => { const ask = window.fetch; window.fetch = async (...a) => { const r = await ask(...a); if (!/\\/api\\/(issues|system)(\\?|$)/.test(String(a[0]?.url ?? a[0]))) return r; return Response.json({ ...(await r.json()), issues: [], total: 0 }, { status: r.status }); }; })()`);
       await p.goto(at('broken'));
-      await p.see('.main .page-note :: No errors or warnings have been found.', { ms: 4000 });
+      await p.see('.main .page-note :: No errors or warnings have been found.');
       assert.equal(await total(p), 'No problems');
     });
     check('without an answer it says what is wrong in plain words, and offers to read it again', async (p) => {
@@ -385,6 +395,141 @@ export default function ({ group, check }) {
       await p.see('.details h3 :: index.ts');
       await p.click('.panel .list-code [aria-label="Close"]');
       await p.gone('.panel .list-code');
+    });
+    check('after a change in the file the code beside the list stays, and is that of the file now', async (p, server) => {
+      const file = path.join(server.project, 'apps/store/src/index.ts');
+      const was = readFileSync(file, 'utf8');
+      try {
+        await p.goto(at('map'));
+        await panel(p);
+        await p.click(`${PANEL} .row-text :: ${NOTHING}`);
+        await p.see('.panel .list-code .sv-src-hl');
+        assert.match(await code(p, '.panel'), /nothingHere/);
+        // read further down in a low panel: it stays there too
+        await p.drag('.edge-panel', 0, 190);
+        const far = () => p.js(() => document.querySelector('.panel .list-code .sv-src').scrollTop);
+        await p.js(() => (document.querySelector('.panel .list-code .sv-src').scrollTop = 9999));
+        const end = await far();
+        assert.ok(end > 100, `the line is still in sight at ${end}`);
+        // the same problem on the same line, and other words behind it
+        writeFileSync(file, was.replace(/^(.*nothingHere.*?);?$/m, '$1; // changed meanwhile'));
+        await p.click('.status-item :: Reload');
+        await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code .sv-src-hl')?.innerText));
+        assert.match(await code(p, '.panel'), /nothingHere/);
+        assert.equal(await far(), end);
+      } finally {
+        writeFileSync(file, was);
+        await p.click('.status-item :: Reload');
+      }
+    });
+    check('a problem that is gone takes its code with it, which does not open by itself when the problem comes back', async (p) => {
+      await told(p, '/issues', { change: (m) => (window.__repaired ? { ...m, issues: m.issues.filter((i) => !i.message.includes('nothingHere')) } : m) });
+      const again = async (repaired) => { await p.js((yes) => (window.__repaired = yes), repaired); await p.click('.status-item :: Reload'); };
+      const row = `${PANEL} .row-text :: ${NOTHING}`;
+      await p.goto(at('map'));
+      await panel(p);
+      await p.click(row);
+      await p.see('.panel .list-code');
+      await again(true);
+      await p.gone(row);
+      await p.gone('.panel .list-code');
+      await again(false);
+      await p.see(row);
+      assert.equal(await p.count('.panel .list-code'), 0);
+      await p.click(row);
+      await p.see('.panel .list-code .sv-src-hl');
+    });
+    check('a click that comes at once after the code was closed opens the code of its row', async (p) => {
+      await p.goto(at('map'));
+      await panel(p);
+      await p.click(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.see('.panel .list-code');
+      // before the next picture is drawn, as on a busy computer
+      const other = await p.js(async () => {
+        const row = document.querySelector('.panel .list [aria-level="2"]:not(.on)');
+        [...document.querySelectorAll('.panel .list-code header button')].at(-1).click();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        if (document.querySelector('.panel .list-code')) return 'still open';
+        row.click();
+        return row.innerText;
+      });
+      assert.notEqual(other, 'still open');
+      await p.see('.panel .list-code');
+    });
+    check('a filter that hides the picked problem for a moment gives its code back', async (p) => {
+      await p.goto(at('map'));
+      await panel(p);
+      await p.click(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.see('.panel .list-code');
+      await p.fill('.panel-filter', '!nothingHere');
+      await p.gone(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.gone('.panel .list-code');
+      await p.fill('.panel-filter', '');
+      await p.see(`${PANEL} .row-text :: ${NOTHING}`);
+      await p.see('.panel .list-code');
+      assert.match(await code(p, '.panel'), /nothingHere/);
+    });
+    // the first is code too, the second is read for the parts alone
+    for (const [name, of, mark] of [['lay.ts', 'hooks.slack', '//'], ['docker-compose.yml', 'mail-box', '#']])
+      check(`the code of a problem between the parts in ${name} is that of the file now, also when the parts stay the same`, async (p) => {
+        const own = await serve({ ...project, args: ['--watch'], prepare: async (to) => { await shop(to); appendFileSync(path.join(to, 'docker-compose.yml'), '  mail:\n    image: mail:1\n    depends_on: [mail-box]\n    # the end\n'); } });
+        try {
+          await p.goto(`${own.url}#tab=map`);
+          await panel(p);
+          await p.fill('.panel-filter', of);
+          await p.click(`${PANEL} [aria-level="2"] .row-text`);
+          await p.see('.panel .list-code .sv-src-hl');
+          const file = path.join(own.project, name);
+          const lines = readFileSync(file, 'utf8').split('\n');
+          lines[await p.js(() => Number(document.querySelector('.panel .list-code .sv-src-hl .sv-src-n').innerText))] += ` ${mark} changed meanwhile`;
+          writeFileSync(file, lines.join('\n'));
+          await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code')?.innerText));
+          assert.ok((await p.text('.panel .list-code .sv-src-hl')).includes(of));
+        } finally {
+          p.serverStops();
+          await own.stop();
+        }
+      });
+    check('without --watch too the code of a problem between the parts is that of the file after Reload', async (p, server) => {
+      const file = path.join(server.project, 'lay.ts');
+      const was = readFileSync(file, 'utf8');
+      try {
+        await p.goto(at('map'));
+        await panel(p);
+        await p.fill('.panel-filter', 'hooks.slack');
+        await p.click(`${PANEL} [aria-level="2"] .row-text`);
+        await p.see('.panel .list-code .sv-src-hl');
+        writeFileSync(file, was.replace(/^(.*hooks\.slack\.com.*)$/m, '$1 // changed meanwhile'));
+        await p.click('.status-item :: Reload');
+        await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code .sv-src-hl')?.innerText));
+      } finally {
+        writeFileSync(file, was);
+        await p.click('.status-item :: Reload');
+      }
+    });
+    check('while the parts cannot be read again, the code of a problem between them stays with its line', async (p) => {
+      const place = mkdtempSync(path.join(tmpdir(), 'lay-page-'));
+      const config = path.join(place, 'mine.json');
+      writeFileSync(config, '{}');
+      const own = await serve({ ...project, args: ['--watch', '--config', config] });
+      try {
+        await p.goto(`${own.url}#tab=map`);
+        await panel(p);
+        await p.fill('.panel-filter', 'hooks.slack');
+        await p.click(`${PANEL} [aria-level="2"] .row-text`);
+        await p.see('.panel .list-code .sv-src-hl');
+        writeFileSync(config, '{');
+        const file = path.join(own.project, 'lay.ts');
+        writeFileSync(file, `\n${readFileSync(file, 'utf8')}`);
+        await p.see('.status-item :: Old parts', { ms: 15000 });
+        // time for an answer that should not come
+        await sleep(500);
+        assert.match(await p.text('.panel .list-code .sv-src-hl'), /hooks\.slack\.com/);
+      } finally {
+        p.serverStops();
+        await own.stop();
+        rmSync(place, { recursive: true, force: true });
+      }
     });
     check('on the page All code a click picks its row, and a double click goes to the map', async (p) => {
       await p.goto(at('table'));

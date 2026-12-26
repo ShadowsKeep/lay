@@ -1,6 +1,6 @@
 /** Settings as in VS Code: a search, the list of groups, and each setting with its own control. Saved at once. */
 import type { ComponentChildren } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { COMMANDS, keyDown, keysOf, nameOf, run } from '../commands';
 import { desktop } from '../desktop';
 import { Icon } from '../frame/icons';
@@ -118,7 +118,7 @@ export function SettingsList() {
   const found = useMemo(() => findSettings(q, saved, !!desktop()), [q, saved]);
   const searching = !!q.trim();
   const inCategory = (c: string) => found.filter((s) => s.category === c);
-  useEffect(() => field.current?.focus(), []);
+  useLayoutEffect(() => field.current?.focus(), []);
 
   // the last groups cannot come to the top: the one that was asked for is marked until the person scrolls
   const jumped = useRef(-1);
@@ -249,7 +249,7 @@ export function SettingsList() {
 export function KeysList() {
   const [q, setQ] = useState('');
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => field.current?.focus(), []);
+  useLayoutEffect(() => field.current?.focus(), []);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const rows = COMMANDS.filter((c) => !c.hidden || c.keys)
     .map((c) => ({ id: c.id, name: nameOf(c), keys: keysOf(c) }))

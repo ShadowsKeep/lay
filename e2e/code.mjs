@@ -185,12 +185,14 @@ export const wait = (p, ms) => p.js((ms) => new Promise((done) => setTimeout(don
 
 /** Waits until the map is drawn and stands still. */
 export async function still(p, least = 1) {
+  await p.settle();
   const where = () => p.js((least) => (document.querySelector('.map .sv-progress') || document.querySelectorAll('.map .n').length < least ? '' : JSON.stringify([...document.querySelectorAll('.map .n-box')].map((e) => e.getBoundingClientRect()))), least);
   for (let i = 0, last = ''; i < 80; i++) {
     const now = await where();
     if (now && now === last) return;
     last = now;
     await wait(p, 90);
+    await p.settle();
   }
   throw new Error('The map does not stand still');
 }
@@ -203,7 +205,7 @@ export const drawn = (p) => p.js(() => [...document.querySelectorAll('.map .n')]
 export const having = (p, cls) => p.js((cls) => [...document.querySelectorAll(`.map .n.${cls}`)].map((e) => e.dataset.nid).sort(), cls);
 /** A point on a box that is really that box: for an open one, its title. */
 export const box = (p, id) =>
-  p.until(
+  p.steady(
     (id) => {
       const g = [...document.querySelectorAll('.map .n')].find((e) => e.dataset.nid === id);
       const r = (g?.querySelector('.n-head') ?? g?.querySelector('.n-box'))?.getBoundingClientRect();
@@ -218,7 +220,7 @@ export const box = (p, id) =>
   );
 /** A point on a line of the map where nothing lies over it. */
 export const line = (p, from, to) =>
-  p.until(
+  p.steady(
     (from, to) => {
       const g = [...document.querySelectorAll('.map .e')].find((e) => e.dataset.ekey.includes(from) && e.dataset.ekey.includes(to) && e.dataset.ekey.indexOf(from) < e.dataset.ekey.lastIndexOf(to));
       const path = g?.querySelector('.e-hit');
@@ -313,10 +315,10 @@ export default function ({ group, check }) {
       await openMap(p);
       const arrow = () => p.js(() => { const r = [...document.querySelectorAll('.map .n')].find((e) => e.dataset.nid === 'chunk:apps').querySelector('.n-toggle').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
       await p.click(await arrow());
-      await p.until((id) => [...document.querySelectorAll('.map .n')].some((e) => e.dataset.nid === id), { args: [STORE], ms: 2500, what: 'what is in the folder' });
+      await p.until((id) => [...document.querySelectorAll('.map .n')].some((e) => e.dataset.nid === id), { args: [STORE], what: 'what is in the folder' });
       await still(p, 5);
       await p.click(await arrow());
-      await p.until(() => document.querySelectorAll('.map .n').length === 3, { ms: 2500 });
+      await p.until(() => document.querySelectorAll('.map .n').length === 3);
     });
     check('a file opens into its classes and functions, and a class into its methods', async (p) => {
       await openMap(p, { open: [...TO_SRC, CART] });
@@ -384,7 +386,7 @@ export default function ({ group, check }) {
     check('two quick double clicks on two boxes both count', async (p) => {
       await openMap(p, { open: [APPS] });
       const [a, b] = [await box(p, SHIPPING), await box(p, WEBSITE)];
-      await p.click(a, { times: 2 });
+      await p.click(a, { times: 2, quick: true });
       await p.click(b, { times: 2 });
       await wait(p, 300);
       await still(p, 6);
@@ -518,6 +520,11 @@ export default function ({ group, check }) {
       assert.equal(await percent(p), 400);
       for (let i = 0; i < 9; i++) await p.wheel(EMPTY, 900);
       assert.equal(await percent(p), 3);
+    });
+    check('the map is at its place and size from the moment that it is drawn', async (p) => {
+      await p.before(`new MutationObserver((_, me) => { const g = document.querySelector('.map .n')?.closest('.map-svg > g'); if (g) me.disconnect(), (window.__first = g.getAttribute('transform')); }).observe(document, { childList: true, subtree: true })`);
+      await openMap(p);
+      assert.equal(await p.js('window.__first'), await p.attr('.map-svg > g', 'transform'));
     });
     check('the buttons: Zoom In, Zoom Out and Fit to Window', async (p) => {
       await openMap(p);

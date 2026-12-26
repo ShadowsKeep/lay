@@ -1,6 +1,6 @@
 /** The list of problems, by file as in VS Code or by kind. A click shows the code, a second one goes there. */
 import type { ComponentChildren } from 'preact';
-import { useMemo, useReducer, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import type { IssueSeverity } from '../../../src/model/types';
 import { CodeBelow } from '../code/CodeBelow';
 import { showOnCodeMap } from '../code/code-menu';
@@ -9,9 +9,10 @@ import { openInEditor } from '../editor';
 import { Rows, rowId } from '../frame/Rows';
 import { Icon, type IconName } from '../frame/icons';
 import { hasDetailsColumn, openMenu, selectEntity, store, useStore } from '../state';
+import { useSystem } from '../system/data';
 import { showOnMap } from '../system/PartsTree';
 import { screen } from '../system/screen';
-import { countsOf, kindName, problemFiles, problemKinds, type Problem } from './problems';
+import { countsOf, kindName, PART, problemFiles, problemKinds, type Problem } from './problems';
 
 export const TONE: Record<IssueSeverity, IconName> = { error: 'error', warn: 'warn', info: 'note' };
 
@@ -40,7 +41,7 @@ const foldedOf = (label: string): Set<string> => {
 const onTheMap = (p: Problem) => p.part && showOnMap(p.part);
 const inTheCode = (p: Problem) => p.entity && showOnCodeMap(p.entity);
 
-export function ProblemList({ label, list, by, below, children }: { label: string; list: readonly Problem[]; by: 'file' | 'kind'; /** The code goes under the list, not beside it. */ below?: boolean; /** After the last row. */ children?: ComponentChildren }) {
+export function ProblemList({ label, list, all, by, below, children }: { label: string; list: readonly Problem[]; /** Also what the filters leave out. */ all: readonly Problem[]; by: 'file' | 'kind'; /** The code goes under the list, not beside it. */ below?: boolean; /** After the last row. */ children?: ComponentChildren }) {
   const root = useStore((s) => s.meta?.root) ?? '';
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const folded = foldedOf(label);
@@ -50,6 +51,20 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
   const groups = useMemo(() => groupsOf(list, by), [list, by]);
   const rows: Array<{ group: Group; problem?: Problem }> = groups.flatMap((group) => [{ group }, ...(folded.has(group.key) ? [] : group.items.map((problem) => ({ group, problem })))]);
   const n = countsOf(list);
+  // each scan makes the list anew: the problem in it now, for as long as it is there
+  const shown = picked && list.find((p) => p.id === picked.id);
+  // one that is gone does not open again by itself when it comes back; one that a filter hides does
+  const gone = !!picked && !shown && !all.some((p) => p.id === picked.id);
+  useLayoutEffect(() => {
+    if (gone) setPicked(undefined);
+  }, [gone]);
+  // Its code is read again when it is found anew. One between the parts comes after those in the code, and its line is only
+  // right from then on: what counts is a new scan of the parts, or a new answer, once it is here.
+  const { model, loading } = useSystem(false);
+  const scanned = useStore((s) => s.meta?.parts?.generatedAt);
+  const read = useMemo(() => ({}), [model, scanned]);
+  const parts = useRef(read);
+  if (!loading) parts.current = read;
   const keyOf = (row: (typeof rows)[number] | undefined): string => (row ? (row.problem ? `problem ${row.problem.id}` : `group ${row.group.key}`) : '');
   const at = mark ? rows.findIndex((r) => keyOf(r) === mark) : -1;
   const setAt = (i: number) => setMark(keyOf(rows[i]));
@@ -164,7 +179,7 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
       >
         {children}
       </Rows>
-      {picked && list.includes(picked) ? <CodeBelow of={picked.id} sites={[picked]} onClose={() => setPicked(undefined)} /> : null}
+      {shown ? <CodeBelow of={shown.id} sites={[shown]} from={shown.id.startsWith(PART) ? parts.current : shown} onClose={() => setPicked(undefined)} /> : null}
       <p class="sr" role="status">
         {n.error} errors, {n.warn} warnings, {n.info} notes
       </p>

@@ -1,6 +1,5 @@
 /** The window around the pages: tabs, icon bar and side bar. window-2.mjs has its sizes, window-3.mjs the server, VS Code and the keyboard, window-4.mjs the rest of its bars. */
 import assert from 'node:assert/strict';
-import { sleep } from './lib/browser.mjs';
 
 export const title = 'The window: tabs, back and forward, icon bar, side bar';
 export const project = { folder: 'examples/system-demo' };
@@ -219,7 +218,7 @@ export default function ({ group, check }) {
       await p.js(() => document.querySelector('.tab-strip').scrollTo(0, 0));
       await p.mouse('mouseMoved', 340, 55);
       await p.mouse('mouseWheel', 340, 55, { deltaX: 0, deltaY: 3000 });
-      await sleep(250);
+      await p.until(() => { const s = document.querySelector('.tab-strip'); return s.scrollLeft >= s.scrollWidth - s.clientWidth - 2; }, { what: 'the end of the tabs' });
       now = await strip();
       assert.ok(Math.abs(now.left - now.most) < 2, `the wheel went to ${now.left} of ${now.most}`);
       await p.click('[aria-label="More Actions..."]');

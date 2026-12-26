@@ -15,21 +15,46 @@ const basket = (name = 'fillBasket', more = '') => `import { pay } from './check
 const mailer = (was) => `${was.trimEnd()}\n  mailer:\n    image: axllent/mailpit\n`;
 
 const status = (id) => `.status-item[data-id=${id}]`;
+const pause = () => new Promise((done) => setTimeout(done, 100));
+/** What lay knows of the folder now, as one text to compare, and whether it is done with reading. */
+async function known(server) {
+  const { revision, counts, issueCounts, parts } = await (await fetch(`${server.url}api/meta`)).json();
+  return { revision, ready: parts.state === 'ready', all: JSON.stringify([counts, issueCounts, parts.parts, parts.links]) };
+}
+/** Until lay is done with reading, and knows what is asked. */
+async function hasRead(server, is = () => true) {
+  for (const end = Date.now() + 30_000; Date.now() < end; await pause()) {
+    const now = await known(server);
+    if (now.ready && is(now)) return now;
+  }
+  throw new Error('Waited 30 s for lay to read the files that were put back');
+}
 /** Changes files for as long as `what` takes, and puts them back. */
 async function changing(server, files, what) {
   const at = files.map((file) => path.join(server.project, file));
-  const was = at.map((file) => (existsSync(file) ? readFileSync(file, 'utf8') : undefined));
+  const textOf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : undefined);
+  const was = at.map(textOf);
+  const before = await hasRead(server);
+  let wrong;
   try {
     await what({
       write: (text, i = 0) => writeFileSync(at[i], typeof text === 'function' ? text(was[i]) : text),
       remove: (i = 0) => rmSync(at[i]),
     });
-  } finally {
-    const seen = server.said().length;
-    at.forEach((file, i) => (was[i] === undefined ? rmSync(file, { force: true }) : writeFileSync(file, was[i])));
-    // the next line starts when this is read
-    for (let i = 0; i < 30 && !/ r\d+ · /.test(server.said().slice(seen)); i++) await new Promise((done) => setTimeout(done, 100));
+  } catch (e) {
+    wrong = e;
   }
+  try {
+    const { revision } = await known(server);
+    const other = at.filter((file, i) => textOf(file) !== was[i]);
+    at.forEach((file, i) => other.includes(file) && (was[i] === undefined ? rmSync(file) : writeFileSync(file, was[i])));
+    // the next line starts when this is read. The counts alone do not say so: a link in lay.ts that is another one leaves them as they are
+    await hasRead(server, (now) => now.all === before.all && (!other.length || now.revision > revision));
+  } catch (e) {
+    // what went wrong in the line itself says more
+    wrong ??= e;
+  }
+  if (wrong) throw wrong;
 }
 /** A lay on a folder that is there already, so that it can be stopped and started again. */
 async function again(folder, port = '0') {
@@ -41,7 +66,6 @@ async function again(folder, port = '0') {
   child.stdout.on('data', (d) => (said += d));
   child.stderr.on('data', (d) => (said += d));
   const url = () => / serving .* at (http:\/\/127\.0\.0\.1:\d+)/.exec(said)?.[1];
-  const pause = () => new Promise((done) => setTimeout(done, 100));
   for (let i = 0; i < 300 && !url() && child.exitCode === null; i++) await pause();
   assert.ok(url(), said);
   return {
@@ -71,7 +95,7 @@ async function files(p) {
   await unfold(p, 'chunk:website/src');
   await p.until(() => /checkout\.ts/.test(document.querySelector('.side-bar').innerText));
 }
-const onMap = (p, name, there = true) => p.until((name, there) => [...document.querySelectorAll('g.sn')].some((g) => g.textContent.includes(name)) === there, { args: [name, there], what: `${name} ${there ? 'on' : 'off'} the map` });
+const onMap = (p, name, there = true, ms = 8000) => p.until((name, there) => [...document.querySelectorAll('g.sn')].some((g) => g.textContent.includes(name)) === there, { ms, args: [name, there], what: `${name} ${there ? 'on' : 'off'} the map` });
 
 export default function ({ group, check }) {
   group('Following the files', () => {
@@ -171,7 +195,7 @@ export default function ({ group, check }) {
         await p.until(() => /not-there/.test(document.querySelector('.pages').innerText), { what: 'the new mistake in the list' });
         write(basket());
         await p.until((at) => document.querySelector(at)?.innerText.replace(/\s+/g, ' ') === '1 0', { args: [status('problems')], what: 'one error again' });
-        assert.doesNotMatch(await p.text('.pages'), /not-there/);
+        await p.until(() => !/not-there/.test(document.querySelector('.pages').innerText), { what: 'the mistake to go from the list' });
       });
     });
     check('a new service comes onto the map and goes from it, and the count in the status bar follows', async (p, server) => {
@@ -215,11 +239,10 @@ export default function ({ group, check }) {
       await changing(server, [COMPOSE], async ({ write }) => {
         write((was) => `${was.trimEnd()}\n  : [ half\n   way\n`);
         await p.until((at) => !document.querySelector(at).innerText.startsWith('20 parts'), { args: [status('counts')], what: 'the new scan' });
-        await wait(p, 500);
         await p.goto('#tab=broken');
-        await wait(p, 500);
-        const said = `${await p.text('.pages')}\n${await p.js(() => [...document.querySelectorAll('.status-item')].map((e) => e.title).join('\n'))}`;
-        assert.match(said, /docker-compose\.yml/, 'nothing says that the file could not be read');
+        // the map has the name of the file too
+        await p.see('.page-tab.on :: Problems');
+        await p.until(() => /docker-compose\.yml/.test([document.querySelector('.pages').innerText, ...[...document.querySelectorAll('.status-item')].map((e) => e.title)].join('\n')), { what: 'a word about the file that could not be read' });
       });
     });
     check('a file that is no code and no settings changes nothing', async (p, server) => {
@@ -276,12 +299,14 @@ export default function ({ group, check }) {
           assert.equal(await p.count(status('watching')), 0);
           write(mailer);
           second = await again(server.project, new URL(first.url).port);
-          await onMap(p, 'mailer');
+          // the browser itself tries again only every few seconds
+          await onMap(p, 'mailer', true, 30_000);
           await p.see(status('watching'), { ms: 15_000 });
           assert.equal(await p.count(status('offline')), 0);
           assert.equal(await p.js('window.__same'), true);
           assert.equal(await heading(p), 'Stripe');
         } finally {
+          p.serverStops();
           await first.stop();
           await second?.stop();
         }
@@ -299,6 +324,7 @@ export default function ({ group, check }) {
         await wait(p, 300);
         assert.equal(await p.js((at) => { const e = document.querySelector(at); const r = e.getBoundingClientRect(); return !e.inert && r.width > 0 && r.right <= innerWidth && r.bottom <= innerHeight; }, status('offline')), true);
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });
@@ -315,9 +341,10 @@ export default function ({ group, check }) {
         await p.see(status('offline'), { ms: 15_000 });
         second = await serve({ ...project, args: ['--watch', '--port', new URL(first.url).port], prepare: (at) => writeFileSync(path.join(at, COMPOSE), mailer(readFileSync(path.join(at, COMPOSE), 'utf8'))) });
         assert.equal(second.url, first.url);
-        await onMap(p, 'mailer');
+        await onMap(p, 'mailer', true, 30_000);
         assert.equal(await p.js('window.__same'), undefined);
       } finally {
+        p.serverStops();
         await first.stop();
         await second?.stop();
       }
@@ -329,6 +356,7 @@ export default function ({ group, check }) {
         await p.see(row('shop-website'));
         await p.until((at) => document.querySelector(at)?.innerText.replace(/\s+/g, ' ') === '1 0', { args: [status('problems')], what: 'the error in lay.ts' });
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });

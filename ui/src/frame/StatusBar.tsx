@@ -55,7 +55,7 @@ export function Messages() {
   const list = useStore((s) => s.meta?.diagnostics);
   const ref = useRef<HTMLDivElement>(null);
   useFocusBack(ref, shown);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shown) return;
     ref.current?.focus();
     const outside = (e: Event) => {

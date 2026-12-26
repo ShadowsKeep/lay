@@ -133,7 +133,7 @@ function Problems({ list, loading, error, missing, more, text, show, clear }: Kn
           {m}
         </p>
       ))}
-      <ProblemList label="Problems" list={shown} by="file">
+      <ProblemList label="Problems" list={shown} all={list} by="file">
         {more ? <p class="panel-note">{fmtNum(more)} more are not listed.</p> : null}
       </ProblemList>
     </>

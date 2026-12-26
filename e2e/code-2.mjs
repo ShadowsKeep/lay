@@ -56,7 +56,7 @@ export default function ({ group, check }) {
     check('a click on a folder opens it, as in the list of files of VS Code', async (p) => {
       await open(p);
       await p.click(row(APPS));
-      await p.see(row(STORE), { ms: 1500 });
+      await p.see(row(STORE));
     });
     check('a click picks: its details, its way in the path above the page, and one row marked', async (p) => {
       await open(p);
@@ -102,6 +102,7 @@ export default function ({ group, check }) {
       await p.click(`${row(NAMES)} .tr-count`);
       await p.see('.page-tab.on :: Problems');
       await p.see('.side-bar .row-text :: Inside names');
+      await p.until(() => document.querySelectorAll('.main .list .tree-row[aria-level="1"]').length === 1, { what: 'the one file with problems in it' });
       assert.equal(await p.count('.list .tree-row[aria-level="1"]'), 1);
     });
     check('a file that starts something is called "entry"', async (p) => {
@@ -118,6 +119,7 @@ export default function ({ group, check }) {
       await open(p);
       await p.click(caret(APPS));
       await p.click(caret(STORE));
+      await p.see(row(SRC));
       const before = await ids(p);
       await p.press('3');
       await p.gone('.tr');
@@ -143,6 +145,8 @@ export default function ({ group, check }) {
     check('Down and Up, Home and End move, and the page stays as it was', async (p) => {
       await open(p, STORE);
       await focusList(p, STORE);
+      // the click has opened it: what is in it comes between the rows
+      await p.see(row(SRC));
       await p.press('ArrowDown');
       const next = await cursor(p);
       assert.notEqual(next, STORE);
@@ -199,13 +203,25 @@ export default function ({ group, check }) {
       await p.press('l');
       assert.equal(await cursor(p), 'file:lay.ts');
     });
+    check('the keys are where they went, also when the details of the row before come in late', async (p) => {
+      await p.before(NET);
+      await open(p);
+      await net(p, '/api/entity', 'hold');
+      await focusList(p, WEBSITE);
+      await p.press('l');
+      assert.equal(await cursor(p), 'file:lay.ts');
+      await net(p, '/api/entity');
+      await p.see('.details h3 :: shop-website');
+      await wait(p, 200);
+      assert.equal(await cursor(p), 'file:lay.ts');
+    });
     check('Alt+Left goes back, also with the list in use', async (p) => {
       await open(p, STORE);
       await p.click(row(APPS));
       await p.see('.details h3 :: apps');
       await p.js(() => document.querySelector('.tree-list').focus());
       await p.press('Alt+ArrowLeft');
-      await p.see('.details h3 :: store', { ms: 1500 });
+      await p.see('.details h3 :: store');
     });
     check('the row that the keys are on is told to a screen reader, and how deep each row is', async (p) => {
       await open(p, STORE);
@@ -418,7 +434,7 @@ export default function ({ group, check }) {
       await p.see('.details h3 :: emptyCart');
       await open(p, CLASS);
       await p.click('.details .row-name :: emptyCart', { times: 2 });
-      await p.see('.page-tab.on :: Code map', { ms: 2500 });
+      await p.see('.page-tab.on :: Code map');
       assert.match(await hash(p), /sel=sym:apps\/store\/src\/cart\/price.ts#emptyCart/);
     });
     check('a right click on one opens the menu for that one', async (p) => {
@@ -445,7 +461,7 @@ export default function ({ group, check }) {
       await open(p, MONEY);
       await p.click('.details [aria-label="Code Lines under Links"]');
       await choose(p, 'All Code Lines');
-      await p.until(() => [...document.querySelectorAll('.details .rows > div')].find((e) => e.querySelector('.row-name')?.innerText === 'often').querySelectorAll('.site').length === 60, { ms: 2500, what: 'the 60 places of "often"' });
+      await p.until(() => [...document.querySelectorAll('.details .rows > div')].find((e) => e.querySelector('.row-name')?.innerText === 'often').querySelectorAll('.site').length === 60, { what: 'the 60 places of "often"' });
     });
     check('"Show 59 More Places" reads and shows the rest', async (p) => {
       await open(p, MONEY);
@@ -515,8 +531,8 @@ export default function ({ group, check }) {
       p.expects('/api/edge');
       await show(p, [CART_TS, 'file:apps/store/src/cart/item.ts']);
       await p.click('.details .btn :: Show the Other Direction');
-      await wait(p, 500);
-      await p.see('.details .btn :: Show the Other Direction', { ms: 1500 });
+      // it is gone from the click until the answer
+      await p.see('.details .btn :: Show the Other Direction');
       assert.match(await p.text('.details'), /Nothing links|no links/i);
     });
     check('an end that is clicked is picked', async (p) => {
@@ -633,10 +649,13 @@ export default function ({ group, check }) {
       await p.see('.details h3 :: cart.test.ts');
       await p.click('.details button :: Show on the Code Map');
       await p.see('.page-tab.on :: Code map');
-      await wait(p, 1200);
-      const there = await p.js(() => [...document.querySelectorAll('.map .n')].some((e) => e.dataset.nid === 'file:apps/store/test/cart.test.ts'));
-      const said = await p.js(() => /test/i.test([...document.querySelectorAll('.map .page-note, .map [role=status], .notice, .toast')].map((e) => e.innerText).join()));
-      assert.ok(there || said, 'the map opens without the test, and does not say why');
+      await p.until(
+        () => {
+          const there = [...document.querySelectorAll('.map .n')].some((e) => e.dataset.nid === 'file:apps/store/test/cart.test.ts');
+          return there || /test/i.test([...document.querySelectorAll('.map .page-note, .map [role=status], .notice, .toast')].map((e) => e.innerText).join());
+        },
+        { what: 'the test on the map, or a word about why it is not there' },
+      );
     });
     check('the whole project has no button to show it on the map, where it has no box', async (p) => {
       await p.goto(at('table', { sel: 'project:.' }));

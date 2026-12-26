@@ -78,33 +78,37 @@ export function EditorLink({ root, file, line, col }: { root: string; file: stri
   );
 }
 
-/** Source excerpt around a site, from GET /api/source (also serves non-TS files such as compose yaml). */
-export function Excerpt({ file, line }: { file: string; line: number }) {
+/**
+ * Source excerpt around a site, from GET /api/source (also serves non-TS files such as compose yaml).
+ * `from`: what the line was taken from. With a new one the code is read again; without it the code stays that of the line.
+ */
+export function Excerpt({ file, line, from }: { file: string; line: number; from?: unknown }) {
   const [read, setRead] = useState<{ of: string; src: SourceLines } | null>(null);
   const src = read?.src;
   const of = `${file}:${line}`;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ of: string; text: string } | null>(null);
   const marked = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
-    setError(null);
     systemApi.source(file, line, 5).then(
       (s) => {
-        if (live) setRead({ of, src: s });
+        if (!live) return;
+        setRead({ of, src: s });
+        setError(null);
       },
       (e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : String(e));
+        if (live) setError({ of, text: e instanceof Error ? e.message : String(e) });
       },
     );
     return () => {
       live = false;
     };
-  }, [file, line]);
+  }, [file, line, from]);
   // the code of the place before stays until this one is read, so that nothing jumps
   useLayoutEffect(() => {
     if (src) marked.current?.scrollIntoView({ block: 'nearest' });
-  }, [src]);
-  if (error) return <div class="sv-src sv-src-msg">The code cannot be shown: {error}</div>;
+  }, [read?.of]);
+  if (error?.of === of) return <div class="sv-src sv-src-msg">The code cannot be shown: {error.text}</div>;
   if (!src) return <div class="sv-src sv-src-msg">Reading the code…</div>;
   const lines = Array.isArray(src.lines) ? src.lines : [];
   const start = typeof src.startLine === 'number' ? src.startLine : 1;

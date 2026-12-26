@@ -4,6 +4,7 @@ import http from 'node:http';
 import { sleep } from './lib/browser.mjs';
 import { serve } from './lib/start.mjs';
 import { PAGES, layout, pagesHigh, reach } from './window-2.mjs';
+import { allProblems } from './window-4.mjs';
 import { box, row, shown, tabs } from './window.mjs';
 
 export const title = 'The window: the server, messages, inside VS Code, the keyboard';
@@ -60,7 +61,7 @@ export async function start() {
 }
 
 
-const EDITOR = `!!document.querySelector('.host-row') && !document.querySelector('.waiting') && !!document.querySelector('.pages')`;
+const EDITOR = `!!document.querySelector('.host-row') && !document.querySelector('.waiting') && !!document.querySelector('.pages') && !document.querySelector('.status-item[data-id=loading]')`;
 const editor = async (p, rest = '#tab=system', theme = 'dark') => ((p.ready = EDITOR), p.goto(`?host=vscode&theme=${theme}${rest}`));
 
 export default function ({ group, check }) {
@@ -118,7 +119,8 @@ export default function ({ group, check }) {
       await p.goto('#tab=system');
       await p.click('.status-item[data-id=problems]');
       await p.see('.panel');
-      assert.equal(await p.text('.panel-tab.on'), await p.text('.panel-tab[aria-selected=true]'));
+      // in one look: the count in its text may change
+      assert.ok(await p.js(() => document.querySelector('.panel-tab.on') === document.querySelector('.panel-tab[aria-selected=true]')));
       assert.match(await p.text('.panel-tab.on'), /^Problems/);
       await p.click('.status-item[data-id=problems]');
       assert.equal(await p.count('.panel'), 0);
@@ -250,7 +252,7 @@ export default function ({ group, check }) {
       p.expects(/ERR_|failed/);
       try {
         await p.goto('#tab=system');
-        await sleep(300);
+        await p.see('.tree-row :: parcel-webhook');
         await server.down();
         await p.see('.status-item :: Offline');
         await p.click('.icon-item[aria-label="Code"]');
@@ -269,7 +271,7 @@ export default function ({ group, check }) {
       p.expects(/ERR_|failed/);
       try {
         await p.goto('#tab=system');
-        await sleep(300);
+        await p.see('.tree-row :: parcel-webhook');
         await server.down();
         await p.see('.status-item :: Offline');
         await p.click('.icon-item[aria-label="Code"]');
@@ -302,6 +304,8 @@ export default function ({ group, check }) {
     check('is served at the same address: its name is shown and the tabs of the first one are gone', async (p, server) => {
       try {
         await p.goto('#tab=system');
+        // when the parts are read the page asks again by itself: it is to be Reload that brings the other project
+        await p.gone('.status-item[data-id=parts]');
         await p.press('2');
         await p.press('3');
         server.say((m) => ({ ...m, root: 'C:/work/other-shop', rootName: 'other-shop' }));
@@ -401,6 +405,8 @@ export default function ({ group, check }) {
     });
     check('what matters most of the state is said in the row: here that the types were not checked', async (p) => {
       await editor(p);
+      // that the parts are still being read matters more
+      await p.see('.host-row .status-item :: Types not checked');
       assert.deepEqual(await p.texts('.host-row .status-item'), ['Types not checked']);
     });
     check('closing the last tab goes to Welcome there too', async (p) => {
@@ -449,6 +455,10 @@ export default function ({ group, check }) {
       check(`Tab goes through the bars in the order they stand, on the ${PAGES[kind]}`, async (p) => {
         await p.goto(`#tab=${kind}`);
         await p.press('Ctrl+J');
+        // a bar that is still empty has nothing to stop at
+        for (const css of ['.panel', '.status-item[data-id=problems]', '.path-step', '.side-bar .tree-row, .side-bar .tr']) await p.see(css);
+        await p.until(() => document.querySelector('.pages g.sn, .map-svg .n') && !document.querySelector('.sv-progress'), { what: 'the map' });
+        if (kind === 'map') await allProblems(p);
         await p.js('document.activeElement.blur()');
         const stops = await walk(p);
         assert.deepEqual([...new Set(stops.map((s) => s.in))], ['title', 'icons', 'side', 'tabs', 'path', 'page', 'panel', ...(kind === 'map' ? ['details'] : []), 'status']);

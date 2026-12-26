@@ -25,6 +25,7 @@ const only = args.includes('--only') ? args[args.indexOf('--only') + 1].toLowerC
 const [part, parts] = (args.includes('--part') ? args[args.indexOf('--part') + 1] : '1/1').split('/').map(Number);
 const named = args.filter((a, i) => !a.startsWith('--') && !['--only', '--part'].includes(args[i - 1]));
 const suites = readdirSync(HERE).filter((f) => f.endsWith('.mjs') && f !== 'run.mjs').map((f) => f.slice(0, -4)).filter((s) => !named.length || named.includes(s));
+/** What a line may take, when it says nothing else: `check(name, run, { most })`. */
 const MOST_MS = 60_000;
 
 mkdirSync(OUT, { recursive: true });
@@ -57,13 +58,13 @@ try {
     const server = await (list.start ? list.start() : serve(list.project));
     const results = [];
     try {
-      for (const { name, no, run } of todo) {
+      for (const { name, no, run, most = MOST_MS } of todo) {
         const page = await browser.page({ url: server.url, ready: list.ready === undefined ? READY : list.ready });
         const from = Date.now();
         let error;
         try {
           let timer;
-          await Promise.race([run(page, server), new Promise((_, no) => (timer = setTimeout(() => no(new Error(`Not done after ${MOST_MS} ms`)), MOST_MS)))]).finally(() => clearTimeout(timer));
+          await Promise.race([run(page, server), new Promise((_, no) => (timer = setTimeout(() => no(new Error(`Not done after ${most} ms`)), most)))]).finally(() => clearTimeout(timer));
           if (page.unexpected.length) throw new Error(`Went wrong in the page meanwhile:\n${[...new Set(page.unexpected)].join('\n')}`);
         } catch (e) {
           error = e;

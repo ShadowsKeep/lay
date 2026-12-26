@@ -71,6 +71,9 @@ export async function live(p, server) {
   await p.click('.panel-tab :: Live Calls');
   await p.see('.live-status :: Live');
   await p.until(() => /call/.test(document.querySelector('.live-toolbar').innerText), { what: 'the count of the calls' });
+  // the map is drawn anew for what only the traffic knows
+  await p.until(() => [...document.querySelectorAll('g.sn')].some((g) => g.dataset.nid.startsWith('live:')), { what: 'the part that only the traffic knows' });
+  await still(p);
 }
 export const list = (p) => p.js(() => [...document.querySelectorAll('.live-row')].map((r) => [...r.children].map((c) => c.innerText.trim())));
 const whats = async (p) => (await list(p)).map((r) => r[3]);
@@ -129,8 +132,7 @@ export default function ({ group, check }) {
       await live(p, server);
       const before = await p.js(() => document.querySelectorAll('.sn-sel, .se-sel').length + location.hash);
       await p.click('.live-row', { nth: 7 });
-      await wait(p, 500);
-      assert.notEqual(await p.js(() => document.querySelectorAll('.sn-sel, .se-sel').length + location.hash), before);
+      await p.until((before) => document.querySelectorAll('.sn-sel, .se-sel').length + location.hash !== before, { args: [before], what: 'the call on the map or in the details' });
     });
     check('the arrow keys go through the calls, and a call without a place says why', async (p, server) => {
       await live(p, server);
@@ -190,8 +192,6 @@ export default function ({ group, check }) {
     check('the map stays as it is while the traffic of another time window is on its way', async (p, server) => {
       await p.before(`{ const real = window.fetch; window.fetch = (url, init) => String(url?.url ?? url).includes('api/live') ? new Promise((done) => setTimeout(done, 400)).then(() => real(url, init)) : real(url, init); }`);
       await live(p, server);
-      await p.until(() => [...document.querySelectorAll('g.sn')].some((g) => g.dataset.nid.startsWith('live:')));
-      await still(p);
       await p.js(() => {
         window.__fewest = Infinity;
         const look = () => { window.__fewest = Math.min(window.__fewest, document.querySelectorAll('g.sn').length); window.__looking = requestAnimationFrame(look); };
@@ -469,6 +469,7 @@ export default function ({ group, check }) {
         await p.see('.live-chip :: silent');
         assert.match(await p.text('.live-detail'), /Coverage: fully observable/);
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });

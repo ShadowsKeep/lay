@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { sleep } from './lib/browser.mjs';
 import { focus, inside, into, marked, names, open, panel, parts, rows, runCommand, shown, tabs } from './menus.mjs';
+import { told } from './rest.mjs';
 
 export const title = 'Right clicks, the command list and the search';
 export const project = { folder: 'examples/system-demo' };
@@ -156,7 +157,8 @@ export default function ({ group, check }) {
     check('a line of code in the details, and a row of About This: their rows', async (p) => {
       await open(p, 'table');
       await p.fill('input[data-find]', 'APP_ID');
-      await p.until(() => document.querySelector('table tbody tr')?.innerText.startsWith('APP_ID'));
+      // it is the first row without the filter too: the filter has worked when it is the only one
+      await p.until(() => { const all = [...document.querySelectorAll('table tbody tr')]; return all.length === 1 && all[0].innerText.startsWith('APP_ID'); });
       await p.click('table tbody tr');
       await right(p, '.details .site-line');
       assert.deepEqual(await rows(p), ['Open in Editor', 'Copy Path']);
@@ -441,13 +443,14 @@ export default function ({ group, check }) {
       await p.see('.pal-row .pal-name :: checkout.ts');
     });
     check('closed while it is still searching, it stays closed and nothing opens', async (p) => {
-      await p.before(`(() => { const real = window.fetch; window.fetch = async (...a) => { if (String(a[0]).includes('/api/search')) await new Promise((r) => setTimeout(r, 300)); return real(...a); }; })()`);
+      await told(p, '/search', { wait: 'open' });
       await open(p);
       await p.press('Ctrl+P');
       await p.type('checkout');
-      await sleep(150);
+      await p.until(() => window.__asked.some((a) => a.includes('/api/search')), { what: 'the search to be asked' });
       await p.press('Enter');
       await p.press('Escape');
+      await p.js(() => window.__open());
       await sleep(500);
       assert.deepEqual([await p.count('.pal'), await tabs(p)], [0, ['System map']]);
     });
@@ -458,6 +461,7 @@ export default function ({ group, check }) {
       await p.type('parcel');
       await sleep(200);
       await p.fill('.pal-in input', 'checkout');
+      await p.see('.pal-row .pal-name :: checkout.ts');
       await sleep(900);
       assert.ok((await names(p)).every((n) => /checkout/i.test(n)), (await names(p)).join());
     });

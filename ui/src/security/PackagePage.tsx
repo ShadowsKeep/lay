@@ -1,5 +1,5 @@
 /** One installed package with known problems: what they are, what fixes them, where the lockfiles have it, and putting it off for a while. */
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ReportRow, SecurityAnswer } from '../../../src/security/types';
 import { CodeBelow } from '../code/CodeBelow';
 import { ErrorBox, Loading } from '../components/common';
@@ -24,7 +24,7 @@ function SnoozeForm({ row, days, waits, onEnd }: { row: ReportRow; days: Securit
   /** Only what was known when this was opened is put aside. */
   const read = useRead((answer) => packageAt(answer, row.key)?.row?.mark);
   useFocusBack(form);
-  useEffect(() => why.current?.focus(), []);
+  useLayoutEffect(() => why.current?.focus(), []);
   // a form whose package goes away does not come back by itself
   useEffect(() => onEnd, []);
   const send = async (e: Event) => {

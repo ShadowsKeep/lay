@@ -1,6 +1,6 @@
 /** lay's own window without a folder: the packs, a kit that is imported or saved, Connect AI, and what is said when something goes wrong. */
 import assert from 'node:assert/strict';
-import { BLOG, BOOKING, MUSEUM, RECENT, SHOP, asked, calls, happens, menu, open, outOfReach, start, tabs, tell, waits } from './start.mjs';
+import { BLOG, BOOKING, MUSEUM, RECENT, SHOP, asked, calls, happens, holdCopied, letGo, menu, open, outOfReach, start, tabs, tell, timeIsUp, waits } from './start.mjs';
 
 export { start };
 export const title = "lay's own window: packs, kits, Connect AI and notices";
@@ -81,9 +81,10 @@ export default function ({ group, check }) {
       assert.equal(await p.attr('.side-filter input', '.value'), 'score');
     });
     check('while they are read it says so', async (p) => {
-      await open(p, { ...BASE, slow: { packs: 800 } });
+      await open(p, { ...BASE, hold: ['packs'] });
       await p.click(PACKS);
       await p.see('.side-note :: Reading the packs…');
+      await letGo(p);
       await p.see('.pack-name :: http');
       assert.equal(await p.count('.side-note'), 0);
     });
@@ -111,9 +112,10 @@ export default function ({ group, check }) {
       assert.deepEqual(await tabs(p), ['http', 'compose']);
     });
     check('Add takes a kit from the library, and opens its page', async (p) => {
-      await packs(p, { slow: { kit_add: 300 } });
+      await packs(p, { hold: ['kit_add'] });
       await p.click('button[aria-label="Add music"]');
-      assert.equal(await p.attr('button[aria-label="Add music"]', '.disabled'), true);
+      await p.until(() => document.querySelector('button[aria-label="Add music"]')?.disabled, { what: 'the button to be off meanwhile' });
+      await letGo(p);
       await p.see('.kit-page h1 :: music 2.0.0');
       assert.deepEqual(await calls(p), [['kit_add', { kit: 'music' }]]);
       assert.deepEqual((await groups(p)).map(([g]) => g), ['Installed3', 'Built In3']);
@@ -468,6 +470,7 @@ export default function ({ group, check }) {
   group('Connect AI', () => {
     const AI = '.icon-item[aria-label="Connect AI"]';
     check('has the line for Claude Code and the text for other tools, and each can be copied', async (p) => {
+      await holdCopied(p);
       await open(p, BASE);
       await p.click(AI);
       await p.see('.copy-box pre');
@@ -477,9 +480,10 @@ export default function ({ group, check }) {
       assert.equal(JSON.parse(texts[1]).lay.command, 'lay');
       for (const at of [0, 1]) {
         await p.click('.copy-box button', { nth: at });
-        assert.equal(await p.js((at) => document.querySelectorAll('.copy-box button')[at].textContent, at), 'Copied');
+        await p.until((at) => document.querySelectorAll('.copy-box button')[at].textContent === 'Copied', { args: [at], what: '"Copied" on the button' });
         assert.equal(await p.copied(), texts[at]);
       }
+      await timeIsUp(p, 2);
       await p.until(() => [...document.querySelectorAll('.copy-box button')].every((b) => b.textContent === 'Copy'));
       assert.deepEqual(await p.nameless(), []);
       assert.deepEqual(await p.cutOff(), []);

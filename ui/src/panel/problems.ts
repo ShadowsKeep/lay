@@ -30,6 +30,9 @@ export interface ProblemFile {
 
 const RANK: Record<IssueSeverity, number> = { error: 0, warn: 1, info: 2 };
 
+/** How the name of a problem between the parts begins. */
+export const PART = 'part ';
+
 export function problemsOf(code: readonly IssueView[], parts: readonly SystemIssue[]): Problem[] {
   const found = new Map<string, Problem>();
   const add = (p: Problem) => {
@@ -39,7 +42,7 @@ export function problemsOf(code: readonly IssueView[], parts: readonly SystemIss
     else found.set(key, { ...same, entity: same.entity ?? p.entity, part: same.part ?? p.part, severity: RANK[p.severity] < RANK[same.severity] ? p.severity : same.severity });
   };
   for (const i of code) add({ id: i.id, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scopeSummary?.id, ...(i.code ? { code: i.code } : {}), ...(i.relatedSummary ? { other: { id: i.relatedSummary.id, name: i.relatedSummary.name } } : {}) });
-  for (const i of parts) add({ id: `part ${i.id}`, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scope, part: i.node });
+  for (const i of parts) add({ id: PART + i.id, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scope, part: i.node });
   return [...found.values()];
 }
 

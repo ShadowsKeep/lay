@@ -29,6 +29,7 @@ export default function ({ group, check }) {
       assert.equal(await shown(p), 'All code');
     });
     check('Alt alone goes to File and back in the window of lay, and not after Alt with another key', async (p) => {
+      await p.before(`Object.defineProperty(navigator, 'platform', { get: () => 'Win32' })`);
       await p.app();
       await open(p, 'table');
       await p.press('Alt');

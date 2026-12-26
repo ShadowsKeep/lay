@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-const PACKAGE = '@shadowskeep/lay@0.7.0';
+const PACKAGE = '@shadowskeep/lay@0.7.1';
 const HINT = 'lay needs Node 22.12 or newer with npx on PATH, and the npm registry the first time.';
 
 const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();

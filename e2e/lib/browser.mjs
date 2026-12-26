@@ -30,7 +30,7 @@ export class Browser {
   static async start() {
     const home = mkdtempSync(path.join(tmpdir(), 'page-test-'));
     const child = spawn(findBrowser(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${home}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
-      '--disable-background-networking', '--disable-component-update', '--mute-audio', '--window-size=1400,900', ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
+      '--disable-background-networking', '--disable-component-update', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--mute-audio', '--window-size=1400,900', ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
     const file = path.join(home, 'DevToolsActivePort');
     let text = '';
     for (let i = 0; i < 300 && !text.includes('\n'); i++) {

@@ -1,11 +1,11 @@
 # Everything that is tried before a release
 
-1734 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1777 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
 
-`code-2.mjs`, 74 lines
+`code-2.mjs`, 75 lines
 
 
 ### The list of files
@@ -32,6 +32,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - Enter and Space pick the row
 - PageDown and PageUp go a page further, as in VS Code
 - typing the start of a name goes to that row, as in VS Code
+- the keys are where they went, also when the details of the row before come in late
 - Alt+Left goes back, also with the list in use
 - the row that the keys are on is told to a screen reader, and how deep each row is
 
@@ -192,7 +193,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The problems
 
-`code-4.mjs`, 53 lines
+`code-4.mjs`, 61 lines
 
 
 ### The page
@@ -244,6 +245,14 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 - Ctrl+Shift+M opens it on the problems of the whole project, with how many
 - a click shows the line beside the list, and picks the code at the right
+- after a change in the file the code beside the list stays, and is that of the file now
+- a problem that is gone takes its code with it, which does not open by itself when the problem comes back
+- a click that comes at once after the code was closed opens the code of its row
+- a filter that hides the picked problem for a moment gives its code back
+- the code of a problem between the parts in lay.ts is that of the file now, also when the parts stay the same
+- the code of a problem between the parts in docker-compose.yml is that of the file now, also when the parts stay the same
+- without --watch too the code of a problem between the parts is that of the file after Reload
+- while the parts cannot be read again, the code of a problem between them stays with its line
 - on the page All code a click picks its row, and a double click goes to the map
 - the filter and the three signs, and "Clear Filters"
 - Escape empties its filter
@@ -333,7 +342,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The Code map
 
-`code.mjs`, 56 lines
+`code.mjs`, 57 lines
 
 
 ### Opening and closing boxes
@@ -370,6 +379,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 - the wheel makes it larger and smaller around the pointer, and the number follows
 - it stops at the smallest and the largest size
+- the map is at its place and size from the moment that it is drawn
 - the buttons: Zoom In, Zoom Out and Fit to Window
 - F, and "Fit to Window" beside the tabs, bring everything back
 - dragging moves it, and the end of a drag picks nothing
@@ -849,7 +859,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## What is left: Welcome, addresses, saved things, answers that are late, wrong or in part, menu key, touch, copying
 
-`rest.mjs`, 121 lines
+`rest.mjs`, 153 lines
 
 
 ### Welcome of an open project
@@ -984,6 +994,50 @@ do not change it by hand. How it works is in [README.md](README.md).
 - on a tab: that of the tab, and after Escape the focus is on the tab again
 - on a part that is picked on the System map: that of the part
 - the menu is used with the keys only: arrows, Enter, and the focus is back in the list
+- the same in a browser that has no right click for these keys, as on a Mac: a row, a tab and a part
+- the menu key does the same, and both open it once: closed is closed
+- in a field the browser's own menu stays, with Paste in it, also in the search with its rows
+- with something picked on both maps it is that of the map that is shown
+
+### A page that is read while the person does something else
+
+- Functions and routes: it leaves an open menu alone
+- the page of a function: it leaves an open menu alone
+- a search that is open keeps the focus when Functions and routes is read
+- the list of problems keeps the arrow keys when Functions and routes is read
+
+### A page that the person opens has the focus
+
+- Functions and routes, from the menu Go
+- Functions and routes, from the menu Go, also when it has to be read first
+- Functions and routes, from the search, with the caret in a filter before
+- Functions and routes, from the search, with the caret in a filter before, also when it has to be read first
+- Functions and routes, from the side bar
+- Functions and routes, from the side bar, also when it has to be read first
+- Functions and routes, from the find field of the System map
+- Functions and routes, after a click on its row while it is read
+- Functions and routes, after a click on its tab while it is read
+- Functions and routes, after a click on the page itself while it is read
+- Functions and routes, after a page whose function is gone
+- a page that waits, or whose function is gone, takes nothing when another tab is closed or its own is kept
+- a search that is opened before the saved tabs are back keeps the focus
+- a function that is gone for one scan does not take the focus when it is back
+- the page of a function, from Go > Back: Escape goes back from it
+
+### The keys of a Mac
+
+- Option with an arrow goes a word further in a field, and a page back outside of it
+- Option alone does not go to the menus in lay's window
+- Cmd+Option+B hides the details, though Option makes another sign of the B
+
+### A person who is faster than the computer
+
+- a key that is pressed the moment the window is drawn is not lost
+- Search: what is typed at once comes in its field, and closed the focus is back where it was
+- Find on the map: what is typed at once comes in its field
+- Settings: what is typed at once comes in its field, and closed the focus is back where it was
+- Keyboard Shortcuts: what is typed at once comes in its field, and closed the focus is back where it was
+- Next Place pressed the moment the code is drawn goes to the second place, and stays there
 
 ### A screen that is touched
 
@@ -1014,7 +1068,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## Security: known problems of installed packages
 
-`security.mjs`, 40 lines
+`security.mjs`, 41 lines
 
 
 ### The place
@@ -1055,6 +1109,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 ### Snooze
 
 - with a day and a reason puts a package aside; End Snooze brings it back; the focus stays on the button
+- what is typed at once comes in the reason
 - needs a reason and a day from tomorrow to a year ahead; Escape and Cancel close it and keep nothing
 - is refused when something new is known about the package since it was read, and says so
 - puts aside only what was known when its form was opened, and a refusal stays with its package

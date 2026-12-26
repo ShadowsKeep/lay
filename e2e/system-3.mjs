@@ -1,6 +1,6 @@
 /** The pages about the parts: Functions and routes, one function, Fields, Timers, Your map and Packs. */
 import assert from 'node:assert/strict';
-import { answer, hash, PARCEL, TASK, wait, WEBHOOK } from './system.mjs';
+import { answer, hash, listen, PARCEL, said, TASK, wait, WEBHOOK } from './system.mjs';
 
 export const title = 'The pages about the parts';
 export const project = { folder: 'examples/system-demo' };
@@ -8,6 +8,11 @@ export const project = { folder: 'examples/system-demo' };
 const at = async (p, tab, what) => {
   await p.goto(`#tab=${tab}`);
   await p.see(what);
+};
+/** The page of a part that is not there. It says so in a ".waiting", so it never looks ready. */
+const gone = async (p, tab) => {
+  await p.goto(`#tab=${tab}`, { ready: '' });
+  await p.see('.waiting :: This is no longer in the scan.');
 };
 const tabs = (p) => p.texts('.tab-strip [role=tab]');
 const shown = (p) => p.text('.tab-strip [role=tab][aria-selected=true]');
@@ -235,7 +240,7 @@ export default function ({ group, check }) {
       assert.deepEqual(sample, ['dashed']);
     });
     check('a function that is gone says so, with a way on, and the last tab closed goes to Welcome', async (p) => {
-      await at(p, `${FN}gone`, '.pages :: This is no longer in the scan.');
+      await gone(p, `${FN}gone`);
       await p.click('.pages button :: Close the tab');
       await p.see('h1 :: lay');
       assert.deepEqual(await tabs(p), ['Welcome']);
@@ -269,7 +274,7 @@ export default function ({ group, check }) {
       assert.equal(await p.count('.sv-table'), 0);
     });
     check('a record that is gone says so', async (p) => {
-      await at(p, 'fields&sys=twenty:object:gone', '.pages :: This is no longer in the scan.');
+      await gone(p, 'fields&sys=twenty:object:gone');
     });
     check('"back" goes back to where it came from', async (p) => {
       await at(p, `${FN}parcel-webhook`, '.rp-diagram g.sn');
@@ -344,10 +349,11 @@ export default function ({ group, check }) {
     });
     check('"copy" copies the report as text and says "copied", and later "copy" again', async (p) => {
       await map(p);
+      await listen(p, '.sv-checks .btn');
       await p.click('.sv-checks .btn');
-      await p.see('.sv-checks .btn :: Copied');
+      await said(p, 'Copied');
       assert.match(await p.copied(), /hooks\.slack\.com/);
-      await p.until(() => document.querySelector('.sv-checks .btn').innerText.trim() === 'Copy', { ms: 4000, what: '"copy" again' });
+      await p.until(() => document.querySelector('.sv-checks .btn').innerText.trim() === 'Copy', { what: '"copy" again' });
     });
     check('the rows can be used with the keyboard', async (p) => {
       await map(p);
@@ -443,11 +449,14 @@ export default function ({ group, check }) {
         }
       });
     check('while the parts are read each page says so, and then shows itself', async (p) => {
-      await answer(p, `(m) => new Promise((done) => setTimeout(() => done(m), 1200))`);
+      // each new page holds the answer until it is let go
+      await answer(p, `(m) => window.__free ? m : new Promise((done) => (window.__held ??= []).push(() => done(m)))`);
       for (const [tab, what] of [['timers', '.sv-table'], ['checks', '.sv-verdict'], ['packs', '.sv-pack']]) {
         await p.goto(`#tab=${tab}`, { ready: '' });
         await p.reload();
         await p.see('.pages :: Reading your parts…');
+        await p.until(() => window.__held?.length, { what: 'the question for the parts' });
+        await p.js(() => { window.__free = true; window.__held.splice(0).forEach((go) => go()); });
         await p.see(what);
       }
     });

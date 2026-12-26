@@ -110,7 +110,7 @@ export default function ({ group, check }) {
       await settings(p);
       await p.until(() => document.querySelectorAll('.sv-svg .se-inferred').length === 1);
       await tick(p, 'systemMap.hideWorkedOutLinks');
-      await p.until(() => !document.querySelector('.sv-svg .se-inferred'), { ms: 1500 });
+      await p.until(() => !document.querySelector('.sv-svg .se-inferred'), { what: 'the worked out link to go' });
     });
     check('Code Map: Show Outside Packages, Hide Tests and Most Parts: at once, and in a new window', async (p) => {
       const shownThere = () => p.js(() => [...document.querySelectorAll('.side-checks [role=checkbox], .side-checks input')].map((e) => [(e.closest('label') ?? e).innerText.trim(), e.checked ?? e.getAttribute('aria-checked') === 'true']).filter(([name]) => /Outside|Tests/.test(name)));
@@ -129,9 +129,10 @@ export default function ({ group, check }) {
     });
     check('Code Map: Most Parts of 1 draws less, and says so', async (p) => {
       await settings(p, 'map');
+      await p.until(() => document.querySelectorAll('.map-svg .n').length >= 3, { what: 'the whole map' });
       await p.fill(`${of('codeMap.mostParts')} input`, '1');
       await p.press('Escape');
-      await p.until(() => document.querySelectorAll('.map-svg .n').length < 3);
+      await p.until(() => { const n = document.querySelectorAll('.map-svg .n').length; return n > 0 && n < 3 && /^2 more parts are not drawn/.test(document.querySelector('.pages').innerText); }, { what: 'the smaller map, which says so' });
       assert.match(await p.text('.pages'), /^2 more parts are not drawn, so a big project stays quick\./);
       await p.click('.pages button :: Show All');
       await p.until(() => document.querySelectorAll('.map-svg .n').length >= 3);

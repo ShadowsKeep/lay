@@ -5,7 +5,7 @@
  * A click on a record shows its values, comments and code lines; the same facts are under "Show as a
  * list" for reading without the diagram.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { findFunctions, rippleFor, subjects, type ChangeRow, type RelyRow, type Ripple, type Site, type Use, type WakeRow } from '../../../src/system/ripple';
 import type { SystemModel, SystemNode } from '../../../src/system/types';
 import { EditorLink } from './bits';
@@ -19,6 +19,8 @@ export interface FunctionsPageProps {
   model: SystemModel;
   /** The function or route whose page is open. */
   selected?: string;
+  /** It comes late, and the person went somewhere else meanwhile: the focus stays there. */
+  quiet?: boolean;
   onSelect: (id: string | undefined) => void;
   /** Back to the page this one was reached from. */
   onBack?: () => void;
@@ -94,7 +96,7 @@ const routeKey = (n: SystemNode) => {
 /** "job-2" before "job-10". */
 const compare = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 
-export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject }: FunctionsPageProps) {
+export function FunctionsPage({ model, selected, quiet, onSelect, onBack, onOpenObject }: FunctionsPageProps) {
   const [q, setText] = useState('');
   /** The row that the arrow keys are at. */
   const [at, setAt] = useState(-1);
@@ -107,8 +109,8 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
   useEffect(() => list.current?.querySelector('.rp-pick.on')?.scrollIntoView({ block: 'nearest' }), [at]);
   const names = useMemo(() => nameMap(model), [model]);
 
-  useEffect(() => {
-    if (!selected) input.current?.focus();
+  useLayoutEffect(() => {
+    if (!selected && !quiet) input.current?.focus();
   }, [selected]);
 
   const found = useMemo(() => {
@@ -122,7 +124,7 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
   if (selected) {
     return ripple ? (
       // keyed: scroll, the open lists and the panel start fresh on every page
-      <RipplePage key={selected} model={model} ripple={ripple} names={names} onSelect={onSelect} onBack={onBack} onOpenObject={onOpenObject} />
+      <RipplePage key={selected} model={model} ripple={ripple} names={names} quiet={quiet} onSelect={onSelect} onBack={onBack} onOpenObject={onOpenObject} />
     ) : (
       <div class="sv-page">
         <PageNav onBack={onBack} onAll={() => onSelect(undefined)} />
@@ -270,14 +272,14 @@ function RelyView({ r, model, ripple, names, onSelect, onOpenObject }: RowProps 
   );
 }
 
-function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: string | undefined) => void }) {
-  const { model, ripple, names, onSelect, onOpenObject, onBack } = props;
+function RipplePage(props: RowProps & { quiet?: boolean; onBack?: () => void; onSelect: (id: string | undefined) => void }) {
+  const { model, ripple, names, quiet, onSelect, onOpenObject, onBack } = props;
   const { fn, app } = ripple;
   const page = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<Action | undefined>(undefined);
   useEffect(() => {
-    page.current?.focus({ preventScroll: true });
+    if (!quiet) page.current?.focus({ preventScroll: true });
   }, []);
 
   const { scene, actions } = useMemo(() => rippleScene(model, ripple, open), [model, ripple, open]);

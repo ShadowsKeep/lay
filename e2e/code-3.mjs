@@ -18,6 +18,8 @@ const calls = async (p, sel, more) => { await p.goto(at('flow', { sel, more }));
 const tree = (p) => p.js(() => [...document.querySelectorAll('.list .tree-row')].map((e) => `${'  '.repeat(e.getAttribute('aria-level') - 1)}${e.querySelector('.row-name')?.innerText}`));
 const picked = (p) => p.text('.list .tree-row.at .row-name');
 const line = (name) => `.list .row-name :: ${name}`;
+/** Until the code under the list is that of the row that was picked: until then the code of the row before stays. */
+const codeBelow = (p, text) => p.until((text) => document.querySelector('.list-code .sv-src:not(.old) .sv-src-hl')?.innerText.includes(text), { args: [text], what: `the code with "${text}" under the list` });
 
 export default function ({ group, check }) {
   group('All code', () => {
@@ -35,11 +37,12 @@ export default function ({ group, check }) {
       for (const [name, column] of [['Lines', 3], ['Uses', 5], ['Used by', 4]]) {
         await p.click(`.code-table th > button :: ${name}`);
         await p.until((name) => document.querySelector('.code-table th[aria-sort]').innerText.trim() === name, { args: [name] });
-        await wait(p, 150);
+        // the rows go with the click, and come in their new order
+        await p.see('.code-table tbody tr');
         const down = await numbers(column);
         assert.deepEqual(down, [...down].sort((a, b) => b - a), name);
         await p.click(`.code-table th > button :: ${name}`);
-        await wait(p, 200);
+        await p.see('.code-table tbody tr');
         const up = await numbers(column);
         assert.deepEqual(up, [...up].sort((a, b) => a - b), `${name} the other way round`);
       }
@@ -53,7 +56,8 @@ export default function ({ group, check }) {
       await table(p);
       await p.click('.code-table th > button :: Name');
       await p.until(() => document.querySelector('.code-table th[aria-sort]').innerText.trim() === 'Name');
-      await wait(p, 200);
+      // the rows went with the click: these come with the answer
+      await p.see('.code-table tbody tr');
       const list = (await names(p)).map((n) => n.toLowerCase());
       assert.ok(list.indexOf('announceparcel') < list.indexOf('size'), 'announceParcel comes after Size');
     });
@@ -63,7 +67,7 @@ export default function ({ group, check }) {
       assert.deepEqual((await p.texts('.code-table th')).map((t) => t.trim()), ['Name', 'Kind', 'File', 'Lines', 'Used by', 'Uses', 'Exported', 'Tags']);
       assert.deepEqual(await p.cutOff(), []);
       await p.click('.code-table th > button :: Exported');
-      await wait(p, 200);
+      await p.see('.code-table tbody tr:first-child .c-exported .icon');
       assert.deepEqual(await sorted(p), ['Exported descending']);
       assert.equal(await p.count('.code-table tbody tr:first-child .c-exported .icon'), 1);
       await p.click('.code-table th > button :: Kind');
@@ -267,7 +271,7 @@ export default function ({ group, check }) {
       await p.see('.code-table [role=alert]');
       await net(p, '/api/table');
       await p.click('.main [aria-label="Reload"]');
-      await p.see('.code-table tbody tr', { ms: 4000 });
+      await p.see('.code-table tbody tr');
       await p.gone('.code-table [role=alert]');
     });
     check('closing the last tab of the code goes to the Welcome page, and the project stays open', async (p) => {
@@ -321,10 +325,13 @@ export default function ({ group, check }) {
     });
     check('How Many Steps: more steps show more, and one step less', async (p) => {
       await calls(p, MAIN);
-      const set = async (text) => { await p.click('.page-h [aria-label="How Many Steps"]'); await choose(p, text); await wait(p, 250); };
+      const set = async (text) => { await p.click('.page-h [aria-label="How Many Steps"]'); await choose(p, text); };
+      // the list is gone from the click until the answer
       await set('1 step');
+      await p.see('.list .tree-row');
       assert.ok(!(await tree(p)).some((r) => r.startsWith('    ')));
       await set('10 steps');
+      await p.see(line('stepSeven'));
       assert.ok((await tree(p)).some((r) => r.trim() === 'stepSeven'));
       await p.click('.page-h [aria-label="How Many Steps"]');
       assert.deepEqual(await p.js(() => [...document.querySelectorAll('.menu-list [aria-checked=true]')].map((e) => e.querySelector('.menu-text').innerText)), ['10 steps']);
@@ -343,7 +350,7 @@ export default function ({ group, check }) {
     });
     check('Kinds of Links: others can be added, and none says so', async (p) => {
       await calls(p, CART_TS);
-      const set = async (text) => { await p.click('.page-h [aria-label="Kinds of Links"]'); await choose(p, text); await wait(p, 250); };
+      const set = async (text) => { await p.click('.page-h [aria-label="Kinds of Links"]'); await choose(p, text); };
       await p.see('.page-note');
       assert.match(await p.text('.page-note'), /Calls go from function to function: pick one that is inside it\./);
       await set('Imports');
@@ -370,14 +377,13 @@ export default function ({ group, check }) {
       await calls(p, MAIN);
       await p.click(line('total'));
       await p.see('.details h3 :: total');
-      await p.see('.list-code .sv-src-hl');
-      assert.match(await p.text('.list-code .sv-src-hl'), /pad\(total\(cart.items\)/);
+      await codeBelow(p, 'pad(total(cart.items)');
       assert.match(await p.text('.page-h'), /What main calls/);
     });
     check('the code under the list: more places one by one, the editor, and closing it', async (p) => {
       await calls(p, 'sym:apps/store/src/names/often.ts#often');
       await p.click(line('money'));
-      await p.see('.list-code .sv-src-hl');
+      await codeBelow(p, 'money(1)');
       const first = await p.text('.list-code .sv-src-hl');
       await p.click('.list-code [aria-label="Next Place"]');
       await p.until((first) => { const now = document.querySelector('.list-code .sv-src-hl')?.innerText.trim(); return now && now !== first; }, { args: [first] });
@@ -395,7 +401,7 @@ export default function ({ group, check }) {
       await p.before(NET);
       await calls(p, 'sym:apps/store/src/names/often.ts#often');
       await p.click(line('money'));
-      await p.see('.list-code .sv-src-hl');
+      await codeBelow(p, 'money(1)');
       const top = () => p.js(() => document.querySelector('.list-code header').getBoundingClientRect().top);
       const before = await top();
       await net(p, '/api/source', 'hold');
@@ -433,8 +439,8 @@ export default function ({ group, check }) {
     check('"of 60": the number of places is the number there is', async (p) => {
       await calls(p, 'sym:apps/store/src/names/often.ts#often');
       await p.click(line('money'));
-      await p.see('.list-code [aria-label="Next Place"]');
-      assert.match(await p.text('.list-code header'), /1 of 60/);
+      // at first it counts the few that came with the calls
+      await p.until(() => /1 of 60/.test(document.querySelector('.list-code header')?.innerText ?? ''), { what: '"1 of 60" over the code' });
     });
     check('with the keys: down, up, left, right, Enter', async (p) => {
       await calls(p, MAIN);
@@ -471,7 +477,7 @@ export default function ({ group, check }) {
       await calls(p, MAIN);
       await p.click(`.tr[data-id="${INDEX_TS}"]`);
       await p.see('.page-h-text :: What index.ts calls');
-      await p.see('.page-note');
+      await p.until(() => [...document.querySelectorAll('.page-note')].some((e) => /lay found no calls from index\.ts/.test(e.innerText)), { what: 'the answer about index.ts' });
       assert.match(await p.text('.page-note'), /lay found no calls from index\.ts to anything else\. Calls go from function to function: pick one that is inside it\./);
     });
     check('what was picked and is folded away: "Start at" it', async (p) => {
@@ -551,7 +557,7 @@ export default function ({ group, check }) {
     check('a double click goes to it on the code map', async (p) => {
       await about(p, CART);
       await p.click('.about-page .row-name :: Cart', { times: 2 });
-      await p.see('.page-tab.on :: Code map', { ms: 2500 });
+      await p.see('.page-tab.on :: Code map');
       assert.match(await hash(p), /#Cart/);
     });
     check('a right click opens the menu of that name', async (p) => {

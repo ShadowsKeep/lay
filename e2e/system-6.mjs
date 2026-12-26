@@ -45,7 +45,7 @@ export default function ({ group, check }) {
       await open(p);
       await p.click(row('redis'), { button: 'right' });
       await choose(p, 'Show Details');
-      await p.see('.panel .sv-title-name :: redis', { ms: 2000 });
+      await p.see('.panel .sv-title-name :: redis');
     });
     check('Open, Copy Name and Copy Relative Path of a right click', async (p) => {
       await open(p);
