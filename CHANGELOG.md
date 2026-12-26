@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-26)
 
 - Closing the last tab goes to **Welcome**, with the project still open. Before, the same page opened again, so the x
   looked broken and there was no way back to the start. Welcome is also under Help, and in a browser.
@@ -44,9 +44,9 @@
 - Escape empties a search field. A search, a filter and what is folded stay when you look at another place, and the panel
   comes back on the tab you left it at.
 - `Ctrl+P` finds a name by several words, and Enter always opens what is shown for the words you see.
-- In All code the headings no longer run into each other, and a narrow table keeps the name of the file: "Uses" is left
-  out there, unless the table is sorted by it. Headings and the Copy button have room for their words in every font, also in
-  those of Linux.
+- In All code the headings no longer run into each other. A narrow table shows two of the three numbers, so that the name
+  of the file can be read: "Uses" is left out, or "Lines" when the table is sorted by "Uses". Headings, numbers up to
+  999,999 and the Copy button have their room in every font, also in those of Linux.
 - Right after the desktop app was ended by force, its folder can still be in use. Now the app
   waits and tries again, and says why if no window can be opened.
 

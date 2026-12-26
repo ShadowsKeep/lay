@@ -29,6 +29,7 @@ export default function ({ group, check }) {
       assert.equal(await count(p), String(await p.count('.code-table tbody tr')));
     });
     check('a click on a heading sorts by it, and again the other way round', async (p) => {
+      await p.size(1700, 900); // in a narrow table one of the three numbers is left out
       await table(p);
       const numbers = (n) => p.js((n) => [...document.querySelectorAll('.code-table tbody tr')].map((r) => Number(r.children[n].innerText.replace(/\D/g, ''))), n);
       for (const [name, column] of [['Lines', 3], ['Uses', 5], ['Used by', 4]]) {
@@ -207,18 +208,44 @@ export default function ({ group, check }) {
       assert.equal(cut, 0, `of ${cut} of the first 20 rows the end of the path, the file name, is cut off`);
     });
     for (const font of ['the usual font', 'a wide font'])
-      check(`with ${font} no heading runs into the next one, at any width and by whatever it is sorted`, async (p) => {
+      check(`with ${font} every heading and number has room, and the file can be seen, at any width and by whatever it is sorted`, async (p) => {
         if (font === 'a wide font') await p.font('Verdana, "DejaVu Sans"');
+        // a large project: a folder with many lines, that much is used
+        await p.before(`{ const real = window.fetch; window.fetch = async (...a) => { const res = await real(...a); if (!/\\/api\\/table\\?/.test(String(a[0]))) return res; const said = await res.json(); for (const r of said.rows) Object.assign(r, { loc: 999999, fanIn: 888888, fanOut: 777777 }); return new Response(JSON.stringify(said), { status: res.status, headers: { 'content-type': 'application/json' } }); }; }`);
+        await p.size(2300, 500);
         await table(p);
         const wrong = [];
-        for (const w of [1400, 1100, 900, 620, 400]) {
-          await p.size(w, 500);
-          for (const title of await p.texts('.code-table th > button')) {
-            // in a narrow table "Uses" is there only while it is sorted by it
-            if (!(await p.count(`.code-table th > button :: ${title}`))) continue;
-            await p.click(`.code-table th > button :: ${title}`);
-            const over = await p.js(() => [...document.querySelectorAll('.code-table th')].filter((e) => e.getClientRects().length).filter((e) => { const words = document.createRange(); words.selectNodeContents(e.querySelector('button') ?? e); const [a, b] = [words.getBoundingClientRect(), e.getBoundingClientRect()]; return a.left < b.left - 1 || a.right > b.right + 1; }).map((e) => e.innerText.trim()));
-            wrong.push(...over.map((x) => `${w} px, sorted by ${title}: ${x}`));
+        for (const title of await p.texts('.code-table th > button')) {
+          await p.size(2300, 500);
+          await p.click(`.code-table th > button :: ${title}`);
+          await p.until((title) => document.querySelector('.code-table th[aria-sort]').innerText.trim() === title, { args: [title] });
+          await p.see('.code-table tbody tr'); // empty until lay has answered
+          for (const w of [2300, 1400, 1100, 900, 620, 400]) {
+            await p.size(w, 500);
+            const bad = await p.js(() => {
+              const seen = (e) => e.getClientRects().length > 0;
+              /** Where the words of a cell may be, and where they are. */
+              const room = (e) => { const [r, s] = [e.getBoundingClientRect(), getComputedStyle(e)]; return [r.left + parseFloat(s.paddingLeft), r.right - parseFloat(s.paddingRight)]; };
+              const words = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [b.left, b.right]; };
+              const out = [];
+              const heads = [...document.querySelectorAll('.code-table th')].filter(seen);
+              const cells = [...document.querySelector('.code-table tbody tr').children].filter(seen);
+              if (heads.length !== cells.length) out.push(`${heads.length} headings over ${cells.length} cells`);
+              heads.forEach((th, i) => {
+                const name = th.innerText.trim();
+                const head = th.querySelector('button') ?? th;
+                const [[a, b], [l, r]] = [room(head), words(head)];
+                if (l < a - 1 || r > b + 1) out.push(`the heading ${name} is wider than its room`);
+                if (cells[i].matches('.num')) {
+                  const [[c, d], [m, n]] = [room(cells[i]), words(cells[i])];
+                  if (m < c - 1 || n > d + 1) out.push(`the number under ${name} is cut off`);
+                  if (Math.abs(n - r) > 1) out.push(`the number under ${name} does not end where its heading ends`);
+                }
+                if (name === 'File' && b - a < 30) out.push(`the file has ${Math.round(b - a)} px`);
+              });
+              return out;
+            });
+            wrong.push(...bad.map((x) => `${w} px, sorted by ${title}: ${x}`));
           }
         }
         assert.deepEqual(wrong, []);

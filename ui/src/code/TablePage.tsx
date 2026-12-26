@@ -31,8 +31,8 @@ const COLUMNS: readonly Column[] = [
   { key: 'name', title: 'Name', cls: 'c-name' },
   { key: 'kind', title: 'Kind', cls: 'c-kind' },
   { key: 'file', title: 'File' },
-  { key: 'loc', title: 'Lines', cls: 'num', down: true },
-  { key: 'fanIn', title: 'Used by', cls: 'num c-by', hint: 'How many others use it', down: true },
+  { key: 'loc', title: 'Lines', cls: 'num c-lines', down: true },
+  { key: 'fanIn', title: 'Used by', cls: 'num', hint: 'How many others use it', down: true },
   { key: 'fanOut', title: 'Uses', cls: 'num c-uses', hint: 'How many others it uses', down: true },
   { key: 'exported', title: 'Exported', cls: 'c-exported', down: true },
   { key: null, title: 'Tags', cls: 'c-tags' },
@@ -176,7 +176,7 @@ export function TablePage() {
                     <span class={e.kind === 'file' ? 'file-name' : 'dim'}>{e.kind === 'file' ? context : e.line ? dirOf(e.file ?? '') : e.file}</span>
                   </span>
                 </td>
-                <td class="num">{loc === undefined ? '' : fmtNum(loc)}</td>
+                <td class="num c-lines">{loc === undefined ? '' : fmtNum(loc)}</td>
                 <td class="num">{fmtNum(fanIn)}</td>
                 <td class="num c-uses">{fmtNum(fanOut)}</td>
                 <td class="c-exported">{e.exported ? <Icon name="check" /> : null}</td>

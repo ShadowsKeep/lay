@@ -130,8 +130,8 @@ do not change it by hand. How it works is in [README.md](README.md).
 - going up with the keys keeps the row clear of the headings
 - it can be scrolled to its end, and the headings stay
 - in a narrow window the file name of a row can still be read
-- with the usual font no heading runs into the next one, at any width and by whatever it is sorted
-- with a wide font no heading runs into the next one, at any width and by whatever it is sorted
+- with the usual font every heading and number has room, and the file can be seen, at any width and by whatever it is sorted
+- with a wide font every heading and number has room, and the file can be seen, at any width and by whatever it is sorted
 - without an answer it says what is wrong in plain words
 - when lay answers again, Reload reads the table
 - closing the last tab of the code goes to the Welcome page, and the project stays open
