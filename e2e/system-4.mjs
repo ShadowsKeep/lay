@@ -65,8 +65,7 @@ export default function ({ group, check }) {
       await p.before(`(() => { const real = window.fetch; window.fetch = (u, o) => (String(u).includes('/api/source') ? Promise.resolve(new Response(JSON.stringify({ error: 'The file is gone.' }), { status: 404, headers: { 'content-type': 'application/json' } })) : real(u, o)); })()`);
       await show(p, WEBHOOK, 'parcel-webhook');
       await p.click('.panel .sv-ev-row .sv-loc');
-      await p.see('.panel .sv-src-msg');
-      assert.match(await p.text('.panel .sv-src-msg'), /The file is gone\./);
+      await p.until(() => /The file is gone\./.test(document.querySelector('.panel .sv-src-msg')?.innerText));
     });
     check('while the lines are read it says so', async (p) => {
       await p.before(`(() => { const real = window.fetch; window.fetch = (u, o) => (String(u).includes('/api/source') ? new Promise(() => {}) : real(u, o)); })()`);

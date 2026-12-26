@@ -47,8 +47,9 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run --if-present test:page -- --part ${{ matrix.part }}/2
+      # a job that runs out of time is cancelled, not failed
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: ${{ failure() || cancelled() }}
         with:
           name: page-tests-macOS-${{ matrix.part }}
           if-no-files-found: ignore

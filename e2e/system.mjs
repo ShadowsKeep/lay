@@ -41,6 +41,7 @@ export async function still(p) {
     if (now && now === last) return;
     last = now;
     await p.js(() => new Promise((done) => setTimeout(done, 90)));
+    await p.settle();
   }
   throw new Error('The map does not stand still');
 }
@@ -50,7 +51,7 @@ export async function open(p, hash = '#tab=system') {
 }
 /** A point on a box of the map that is really that box: for one that holds others, its title. */
 export const part = (p, id) =>
-  p.until(
+  p.steady(
     (id) => {
       const g = [...document.querySelectorAll('g.sn')].find((e) => e.dataset.nid === id);
       const r = g?.querySelector('.sn-box').getBoundingClientRect();
@@ -63,7 +64,7 @@ export const part = (p, id) =>
   );
 /** A point on a line of the map where nothing lies over it. */
 export const line = (p, key) =>
-  p.until(
+  p.steady(
     (key) => {
       const g = [...document.querySelectorAll('g.se')].find((e) => e.dataset.ekey === key);
       const path = g?.querySelector('.se-hit');

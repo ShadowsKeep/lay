@@ -6,6 +6,8 @@ export interface Press {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
+  /** Which key of the keyboard it is, whatever it types. */
+  code?: string;
 }
 
 /** Something with keys: a command. */
@@ -24,6 +26,8 @@ export interface KeyContext {
   over: boolean;
   /** Inside VS Code, which has uses of its own for keys with Ctrl or Alt and for the F keys. */
   inEditor: boolean;
+  /** On a Mac Option is Alt, and it also types: other signs, and with the arrows a word further. */
+  mac?: boolean;
   /** The first of two keys was pressed. */
   waiting?: string;
 }
@@ -57,8 +61,9 @@ export function keyText(p: Press): string {
   return [command && 'Ctrl', p.shiftKey && 'Shift', p.altKey && 'Alt', isLetter(key) && command ? key.toUpperCase() : key].filter(Boolean).join('+');
 }
 
-function same(want: Press, e: Press): boolean {
-  if (want.key !== plain(e.key) || want.altKey !== e.altKey || want.ctrlKey !== (e.ctrlKey || e.metaKey)) return false;
+function same(want: Press, e: Press, mac = false): boolean {
+  const key = mac && e.altKey && /^Key[A-Z]$/.test(e.code ?? '') ? e.code!.slice(3) : e.key;
+  if (want.key !== plain(key) || want.altKey !== e.altKey || want.ctrlKey !== (e.ctrlKey || e.metaKey)) return false;
   // on some keyboards a sign needs Shift, and Shift or Caps Lock may be down for a letter
   const single = isLetter(want.key) && !want.ctrlKey && !want.altKey;
   return want.shiftKey === e.shiftKey || (single && !want.shiftKey);
@@ -81,14 +86,14 @@ export function keyResult(list: readonly Bound[], e: Press, at: KeyContext): Key
   if (at.waiting) {
     const first = pressesOf(at.waiting)[0];
     for (const b of list) {
-      for (const [one, two] of keysHere(b, at.inEditor).map(pressesOf)) if (two && same(one, first) && same(two, e)) return { run: b.id };
+      for (const [one, two] of keysHere(b, at.inEditor).map(pressesOf)) if (two && same(one, first) && same(two, e, at.mac)) return { run: b.id };
     }
     return { none: e.key === 'Escape' ? undefined : `${at.waiting} ${keyText(pressOf(e))}` };
   }
   let waits = false;
   for (const b of list) {
     for (const [one, two] of keysHere(b, at.inEditor).map(pressesOf)) {
-      if (!same(one, e)) continue;
+      if (!same(one, e, at.mac) || (at.mac && at.typing && one.altKey && !one.ctrlKey)) continue;
       if (two) waits = true;
       else if (b.always || isCommand(one) || !(at.typing || at.over)) return { run: b.id };
     }

@@ -1,5 +1,5 @@
 /** What a function calls, or what calls it, as a tree: as "Show Call Hierarchy" in VS Code. */
-import { useEffect, useMemo, useReducer, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useReducer, useState } from 'preact/hooks';
 import type { FlowNode } from '../../../src/model/api';
 import { api } from '../api';
 import { ErrorBox } from '../components/common';
@@ -35,7 +35,7 @@ export function CallsPage() {
   const view = useMemo(() => ({ closed: new Set<string>() }), [key]);
   const [at, setAt] = useState(0);
   const [showCode, setShowCode] = useState(true);
-  useEffect(() => setAt(0), [key]);
+  useLayoutEffect(() => setAt(0), [key]);
   const { data, error } = useAsync(() => (root && kinds.length ? api.flow(root, direction, kinds, depth) : null), key, rev);
   const rows = data ? callRows(data, view.closed) : [];
   const facts = data && flowFacts(data);

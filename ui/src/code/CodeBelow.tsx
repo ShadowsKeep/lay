@@ -1,6 +1,6 @@
 /** The code of the row that is picked in a list, beside or under the list. With more than one place: from one to the next. */
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import { openInEditor } from '../editor';
 import { IconButton } from '../frame/TitleRow';
 import { useStore } from '../state';
@@ -11,7 +11,7 @@ import '../system/system.css';
 export function CodeBelow({ of, sites, title, onClose, children }: { /** Which row it is about. */ of: string; sites: readonly Site[]; /** Shown when there is no place in the code. */ title?: string; onClose: () => void; /** Before the code. */ children?: ComponentChildren }) {
   const root = useStore((s) => s.meta?.root) ?? '';
   const [at, setAt] = useState(0);
-  useEffect(() => setAt(0), [of]);
+  useLayoutEffect(() => setAt(0), [of]);
   const i = Math.min(at, sites.length - 1);
   const site = sites[i];
   return (

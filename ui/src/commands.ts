@@ -42,7 +42,8 @@ const wholeMap = () => onMap() && !!screen.get()?.whole;
 export const hasFilter = () => ['broken', 'table', 'cycles'].includes(kind() ?? '');
 function toFilter(): void {
   const field = () => document.querySelector<HTMLInputElement>('input[data-find]');
-  if (!field() && !sideShown(now())) toggleSide();
+  if (field()) return field()!.select();
+  if (!sideShown(now())) toggleSide();
   requestAnimationFrame(() => field()?.select());
 }
 /** The details of code: a column beside the page, or under it where there is no room for one. */
@@ -247,11 +248,13 @@ export function say(keyNote: string | null, ms?: number): void {
     }, ms);
 }
 
+export const onMac = (): boolean => /^Mac/.test(navigator.platform);
+
 /** True: the key was lay's, and nobody else should get it. */
 export function keyDown(e: Press, at: { typing?: boolean }): boolean {
   const s = now();
   const over = s.search !== null || !!s.box || !!s.menuAt;
-  const result = keyResult(COMMANDS.filter(applies), e, { typing: !!at.typing, over, inEditor: host.inEditor, waiting });
+  const result = keyResult(COMMANDS.filter(applies), e, { typing: !!at.typing, over, inEditor: host.inEditor, mac: onMac(), waiting });
   if (!result) return false;
   waiting = undefined;
   if ('wait' in result) {

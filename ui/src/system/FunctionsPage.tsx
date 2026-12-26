@@ -5,7 +5,7 @@
  * A click on a record shows its values, comments and code lines; the same facts are under "Show as a
  * list" for reading without the diagram.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { findFunctions, rippleFor, subjects, type ChangeRow, type RelyRow, type Ripple, type Site, type Use, type WakeRow } from '../../../src/system/ripple';
 import type { SystemModel, SystemNode } from '../../../src/system/types';
 import { EditorLink } from './bits';
@@ -107,7 +107,7 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
   useEffect(() => list.current?.querySelector('.rp-pick.on')?.scrollIntoView({ block: 'nearest' }), [at]);
   const names = useMemo(() => nameMap(model), [model]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!selected) input.current?.focus();
   }, [selected]);
 

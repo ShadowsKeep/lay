@@ -41,8 +41,9 @@ A version number on npm cannot be used again, so a release goes in this order:
    merge first: the plugin and the guides on `main` would name a version that does not exist.
 
 The Mac has a workflow of its own, [macos.yml](.github/workflows/macos.yml), because GitHub often has no free machine
-for it. It starts when a release is published, tests lay and the app, and adds the `.dmg` and its line in
-`SHA256SUMS` to that release only when all of it passed. A release never waits for it. Try it as often as needed:
+for it. It starts when a release is published, tests lay, its pages and the app, and adds the `.dmg` and its line in
+`SHA256SUMS` to that release only when all of it passed. A release never waits for it. The pages are tested apart from
+the installer, so what fails can be run again alone. Try it as often as needed:
 
 ```sh
 gh workflow run macos.yml -f release=v0.7.0   # build that release, and add the installer to it

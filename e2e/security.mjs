@@ -375,6 +375,8 @@ export default function ({ group, check }) {
         other.lock({ 'demo-markdown': '5.0.0' });
         await p.see('.page-h span :: Gone');
       } finally {
+        // the page is still there when its server goes
+        p.expects('ERR_CONNECTION_REFUSED');
         await other.stop();
       }
     });
@@ -417,13 +419,25 @@ export default function ({ group, check }) {
       await p.see('.page-h .btn :: Snooze...');
       assert.ok(!(await side(p)).some(([head]) => head.startsWith('Snoozed')));
     });
+    check('what is typed at once comes in the reason', async (p, t) => {
+      await t.fresh();
+      await p.goto(pageOf(ROUTER));
+      await p.js(`new MutationObserver((_, me) => { const e = document.querySelector('.sec-ask input[type=text]'); if (e) me.disconnect(), (window.__first = document.activeElement === e); }).observe(document, { childList: true, subtree: true })`);
+      await p.click('.page-h .btn :: Snooze...');
+      await p.see('.sec-ask');
+      assert.equal(await p.js('window.__first'), true, 'the field had no focus yet when it was drawn');
+    });
     check('needs a reason and a day from tomorrow to a year ahead; Escape and Cancel close it and keep nothing', async (p, t) => {
       await t.fresh();
-      const { days } = await t.say('');
+      const before = (await t.say('')).days;
       await p.goto(pageOf(ROUTER));
       await p.click('.page-h .btn :: Snooze...');
       await p.see('.sec-ask .primary[disabled]');
-      assert.deepEqual(await p.js(() => { const d = document.querySelector('.sec-ask input[type=date]'); return [d.min, d.max, d.value > d.min && d.value < d.max]; }), [days.first, days.last, true]);
+      const [first, last, between] = await p.js(() => { const d = document.querySelector('.sec-ask input[type=date]'); return [d.min, d.max, d.value > d.min && d.value < d.max]; });
+      // the day may end between two answers
+      const after = (await t.say('')).days;
+      assert.ok([before, after].some((days) => first === days.first && last === days.last), `${first} to ${last}`);
+      assert.equal(between, true);
       await p.type('   ');
       assert.equal(await p.count('.sec-ask .primary[disabled]'), 1);
       await p.type('why');
@@ -510,6 +524,7 @@ export default function ({ group, check }) {
     check('Check once a day is remembered', async (p, t) => {
       await t.fresh();
       await p.goto(HOME);
+      await p.see('.sec-switch');
       const boxes = () => p.js(() => [...document.querySelectorAll('.sec-switch input')].map((e) => [e.checked, e.disabled]));
       assert.deepEqual(await boxes(), [[true, false], [true, false]]);
       await p.click('.sec-switch :: Check once a day');

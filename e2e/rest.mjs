@@ -42,6 +42,7 @@ export const told = (p, path, { change, status, error, wait, times = Infinity } 
   })()`);
 
 const many = (n, folder = 'C:\\work\\') => Array.from({ length: n }, (_, i) => `${folder}shop-${i + 1}`);
+const focus = (p, css) => p.js((css) => document.querySelector(css).focus(), css);
 const card = (p, name) => p.click(`.wel-card b :: ${name}`);
 
 export default function ({ group, check }) {
@@ -777,7 +778,6 @@ export default function ({ group, check }) {
   });
 
   group('The menu of a row with the keyboard (Shift+F10)', () => {
-    const focus = (p, css) => p.js((css) => document.querySelector(css).focus(), css);
     /** The menu stands at the row, and not in a corner of the window. */
     const beside = (p, css) =>
       p.js((css) => {
@@ -835,6 +835,7 @@ export default function ({ group, check }) {
     check('on a part that is picked on the System map: that of the part', async (p) => {
       await sys.open(p, `#tab=system&sys=${sys.DB}`);
       await sys.pick(p, sys.DB);
+      await sys.still(p);
       await p.click(await sys.part(p, sys.DB), { button: 'right' });
       await p.see('.menu-list');
       const mouse = await sys.menu(p);
@@ -852,6 +853,124 @@ export default function ({ group, check }) {
       assert.ok(await p.js(() => document.activeElement.closest('.menu-list') !== null));
       await p.press('Escape');
       assert.ok(await p.js(() => document.activeElement !== document.body));
+    });
+    check('the same in a browser that has no right click for these keys, as on a Mac: a row, a tab and a part', async (p) => {
+      await p.before(`{ let mouse = false; addEventListener('pointerdown', () => (mouse = true), true); addEventListener('keydown', () => (mouse = false), true); addEventListener('contextmenu', (e) => { if (e.isTrusted && !mouse) e.preventDefault(), e.stopImmediatePropagation(); }, true); }`);
+      await p.goto(at('table', { sel: STORE }));
+      await p.click(rowOf(STORE));
+      await same(p, rowOf(STORE), rowOf(STORE));
+      await p.press('Escape');
+      await focus(p, '.page-tab.on');
+      await p.press('Shift+F10');
+      await p.see('.menu-list .menu-text :: Close', { ms: 2000 });
+      await p.press('Escape');
+      await sys.open(p, `#tab=system&sys=${sys.DB}`);
+      await sys.pick(p, sys.DB);
+      await p.press('Shift+F10');
+      await p.see('.menu-list', { ms: 2000 });
+    });
+    check('the menu key does the same, and both open it once: closed is closed', async (p) => {
+      await p.before(`addEventListener('contextmenu', (e) => e.target.closest?.('.tr') && (window.__menus = (window.__menus ?? 0) + 1), true)`);
+      await p.goto(at('table', { sel: STORE }));
+      for (const [i, key] of ['ContextMenu', 'Shift+F10'].entries()) {
+        await p.click(rowOf(STORE));
+        await p.press(key);
+        await p.see('.menu-list', { ms: 2000 });
+        await p.press('Escape');
+        await p.gone('.menu-list');
+        await wait(p, 100);
+        assert.equal(await p.count('.menu-list'), 0);
+        assert.equal(await p.js('window.__menus'), i + 1);
+      }
+    });
+    check("in a field the browser's own menu stays, with Paste in it, also in the search with its rows", async (p) => {
+      await p.before(`addEventListener('contextmenu', (e) => { if (!e.isTrusted) setTimeout(() => (window.__kept = !e.defaultPrevented)); })`);
+      await p.goto(at('table'));
+      await p.click('[aria-label="Filter all code"]');
+      await p.press('Shift+F10');
+      assert.equal(await p.js('window.__kept'), true);
+      assert.equal(await p.count('.menu-list'), 0);
+      await p.press('Ctrl+P');
+      await p.see('.pal-row');
+      await p.js('delete window.__kept');
+      await p.press('Shift+F10');
+      assert.equal(await p.js('window.__kept'), true);
+    });
+    check('with something picked on both maps it is that of the map that is shown', async (p) => {
+      await p.goto(at('map', { sel: STORE, open: [APPS] }));
+      await p.see('.map .n.sel');
+      await p.press('1');
+      await sys.still(p);
+      await sys.pick(p, sys.DB);
+      await sys.still(p);
+      assert.ok(await p.js(() => document.querySelector('.map .n.sel') !== null), 'nothing is picked on the Code map');
+      await p.press('Shift+F10');
+      await p.see('.menu-list', { ms: 2000 });
+      assert.ok(await beside(p, `g.sn[data-nid="${sys.DB}"]`), 'the menu is not beside its part');
+    });
+  });
+
+  group('The keys of a Mac', () => {
+    const mac = (p) => p.before(`Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })`);
+    check('Option with an arrow goes a word further in a field, and a page back outside of it', async (p) => {
+      await mac(p);
+      await p.goto('#tab=system');
+      await p.press('2');
+      const here = (await hash(p)).split('&')[0];
+      await p.press('Ctrl+P');
+      await p.type('two words');
+      await p.press('Alt+ArrowLeft');
+      assert.equal((await hash(p)).split('&')[0], here);
+      assert.equal(await p.attr('.pal input', '.value'), 'two words');
+      await p.press('Escape');
+      await p.gone('.pal');
+      await p.press('Alt+ArrowLeft');
+      await p.see('.page-tab.on :: System map');
+    });
+    check('Cmd+Option+B hides the details, though Option makes another sign of the B', async (p) => {
+      await mac(p);
+      await p.goto(at('table'));
+      await p.see('.details');
+      await p.js(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\u222b', code: 'KeyB', metaKey: true, altKey: true, bubbles: true, cancelable: true })));
+      await p.gone('.details', { ms: 2000 });
+    });
+  });
+
+  group('A person who is faster than the computer', () => {
+    /** Does something in the page the moment that something is drawn, before anything that is put off. */
+    const atOnce = (css, run) => `new MutationObserver((_, me) => { const e = document.querySelector(${JSON.stringify(css)}); if (e) me.disconnect(), (${run})(e); }).observe(document, { childList: true, subtree: true });`;
+    const key = (init) => `() => document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...${JSON.stringify(init)} }))`;
+    check('a key that is pressed the moment the window is drawn is not lost', async (p) => {
+      await p.before(atOnce('.frame', key({ key: 'p', ctrlKey: true })));
+      await p.goto('#tab=system');
+      await p.see('.pal-row', { ms: 2000 });
+    });
+    for (const [name, tab, open, field] of [
+      ['Search', 'system', 'Ctrl+P', '.pal input'],
+      ['Find on the map', 'system', 'Ctrl+F', '.find-box input'],
+      ['Settings', 'system', 'Ctrl+,', '.box input[type="text"], .box input[type="search"]'],
+      ['Keyboard Shortcuts', 'system', 'Ctrl+K Ctrl+S', '.box input[type="text"], .box input[type="search"]'],
+    ])
+      check(`${name}: what is typed at once comes in its field, and closed the focus is back where it was`, async (p) => {
+        await p.goto(`#tab=${tab}`);
+        await sys.still?.(p);
+        await focus(p, '.page-tab.on');
+        await p.js(atOnce(field, '(e) => (window.__first = document.activeElement === e)'));
+        await p.press(open);
+        await p.see(field);
+        assert.equal(await p.js('window.__first'), true, 'the field had no focus yet when it was drawn');
+        await p.press('Escape');
+        await p.gone(field);
+        if (name !== 'Find on the map') assert.ok(await p.js(() => document.activeElement.matches('.page-tab.on')), 'the focus is lost');
+      });
+    check('Next Place pressed the moment the code is drawn goes to the second place, and stays there', async (p) => {
+      await p.goto(at('flow', { sel: 'sym:apps/store/src/names/often.ts#often' }));
+      await p.see('.list .row-name :: money');
+      await p.js(atOnce('.list-code [aria-label="Next Place"]', '(e) => e.click()'));
+      await p.click('.list .row-name :: money');
+      await p.see('.list-code .dim :: 2 of 60', { ms: 2000 });
+      await wait(p, 150);
+      assert.equal(await p.count('.list-code .dim :: 2 of 60'), 1);
     });
   });
 

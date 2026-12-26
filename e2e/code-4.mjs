@@ -1,5 +1,7 @@
 /** The problems: the page, its side bar and the panel. The shop of code.mjs has some of every kind. */
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { CART, INDEX_TS, NAMES, NET, at, choose, hash, menu, net, shop, still, tick, ticked, wait, wheelToEnd } from './code.mjs';
 
 export const title = 'The problems';
@@ -16,7 +18,8 @@ const problem = (text) => `${MAIN} .row-text :: ${text}`;
 const MISSING = "Cannot find module './missing-file'";
 const NOTHING = "Module './cart/price' has no exported member 'nothingHere'";
 const code = (p, room = '.main') => p.text(`${room} .list-code .sv-src-hl`);
-const panel = async (p) => { await p.press('Ctrl+Shift+M'); await p.see(`${PANEL} .tree-row`); };
+/** Opens it, and waits for both halves of its list: until then its rows move. */
+const panel = async (p) => { await p.press('Ctrl+Shift+M'); await p.see(`${PANEL} .tree-row`); await p.gone('.panel .panel-note[role="status"]'); };
 
 export default function ({ group, check }) {
   group('The page', () => {
@@ -385,6 +388,25 @@ export default function ({ group, check }) {
       await p.see('.details h3 :: index.ts');
       await p.click('.panel .list-code [aria-label="Close"]');
       await p.gone('.panel .list-code');
+    });
+    check('after a change in the file the code beside the list stays, and is that of the file now', async (p, server) => {
+      const file = path.join(server.project, 'apps/store/src/index.ts');
+      const was = readFileSync(file, 'utf8');
+      try {
+        await p.goto(at('map'));
+        await panel(p);
+        await p.click(`${PANEL} .row-text :: ${NOTHING}`);
+        await p.see('.panel .list-code .sv-src-hl');
+        assert.match(await code(p, '.panel'), /nothingHere/);
+        // the same problem on the same line, and other words behind it
+        writeFileSync(file, was.replace(/^(.*nothingHere.*?);?$/m, '$1; // changed meanwhile'));
+        await p.click('.status-item :: Reload');
+        await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code .sv-src-hl')?.innerText));
+        assert.match(await code(p, '.panel'), /nothingHere/);
+      } finally {
+        writeFileSync(file, was);
+        await p.click('.status-item :: Reload');
+      }
     });
     check('on the page All code a click picks its row, and a double click goes to the map', async (p) => {
       await p.goto(at('table'));

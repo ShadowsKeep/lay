@@ -1,7 +1,7 @@
 /** What the frame watches: the window's width, the time, the keys. */
 import type { RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useReducer } from 'preact/hooks';
-import { focusMenuBar, keyDown } from '../commands';
+import { useEffect, useLayoutEffect, useReducer, useRef } from 'preact/hooks';
+import { focusMenuBar, keyDown, onMac } from '../commands';
 import { desktop } from '../desktop';
 import { widthOf, type Width } from './sizes';
 
@@ -28,9 +28,14 @@ export function useNow(): number {
 
 /** When a box closes, the focus goes back to where it was before, unless something else has it by then. */
 export function useFocusBack(box: RefObject<HTMLElement | null>, shown = true): void {
+  // looked at before the box is drawn: a field in it takes the focus at once
+  const opened = useRef<Element | null>(null);
+  const was = useRef(false);
+  if (shown && !was.current) opened.current = document.activeElement;
+  was.current = shown;
   useLayoutEffect(() => {
     if (!shown) return;
-    const before = document.activeElement;
+    const before = opened.current;
     return () => {
       const now = document.activeElement;
       if (before instanceof HTMLElement && before.isConnected && (!now || now === document.body || box.current?.contains(now))) before.focus();
@@ -56,7 +61,7 @@ function isTyping(t: EventTarget | null): boolean {
 
 /** No menu of the browser (Back, Save As, Print), as in a window of its own. It stays where it is of use: in a field, on a link and on chosen text. */
 export function useNoBrowserMenu(): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const on = (e: MouseEvent) => {
       const at = e.target as Element | null;
       if (at?.closest?.('input, textarea, [contenteditable="true"], a[href]') || String(window.getSelection() ?? '')) return;
@@ -70,26 +75,36 @@ export function useNoBrowserMenu(): void {
 /** Of a list the focus is on the box around the rows, and of a map on no box at all: what is marked there. */
 function marked(): Element | null | undefined {
   const at = document.activeElement;
+  // the search has rows too, but the right click is on what is typed
+  if (isTyping(at)) return undefined;
   const row = at?.getAttribute('aria-activedescendant');
   if (row) return document.getElementById(row);
   if (at?.matches('.code-table')) return at.querySelector('tr.on');
-  return at === document.body || at?.matches('.system-view') || at?.closest('.map, .sv-canvas') ? document.querySelector('.map .n.sel, .sv-canvas .sn-sel') : undefined;
+  return at === document.body || at?.matches('.system-view') || at?.closest('.map, .sv-canvas') ? [...document.querySelectorAll('.map .n.sel, .sv-canvas .sn-sel')].find((e) => e.getClientRects().length) : undefined;
 }
 
-/** The menu key and Shift+F10 are a right click on what is marked. */
+/** The menu key and Shift+F10 are a right click on what is marked. lay sends it itself: a browser on a Mac does not. */
 export function useMenuKey(): void {
-  useEffect(() => {
-    let byKey = false;
-    const key = (e: KeyboardEvent) => (byKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey));
-    const mouse = () => (byKey = false);
+  useLayoutEffect(() => {
+    /** This press had its right click: the one that other browsers send for it is one too many. */
+    let had = false;
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      had = false;
+      if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return;
+      const at = marked() ?? document.activeElement;
+      if (!at) return;
+      const { left, bottom, width, height } = at.getBoundingClientRect();
+      const [clientX, clientY] = [left + Math.min(24, width / 2), bottom - Math.min(4, height / 2)];
+      // where nothing in lay takes it, as in a field, the browser may do what it does
+      had = !at.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
+      if (had) e.preventDefault();
+    };
+    const mouse = () => (had = false);
     const menu = (e: MouseEvent) => {
-      const row = byKey && e.isTrusted ? marked() : undefined;
-      if (!row) return;
+      if (!had || !e.isTrusted) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const { left, bottom, width, height } = row.getBoundingClientRect();
-      const [clientX, clientY] = [left + Math.min(24, width / 2), bottom - Math.min(4, height / 2)];
-      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
     };
     window.addEventListener('keydown', key, true);
     window.addEventListener('pointerdown', mouse, true);
@@ -102,8 +117,9 @@ export function useMenuKey(): void {
   }, []);
 }
 
+/** From the first moment that the window is drawn: with an effect that waits for a frame, a key that comes at once is lost. */
 export function useKeys(): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const typing = isTyping(e.target);
@@ -116,7 +132,7 @@ export function useKeys(): void {
     const down = (e: KeyboardEvent) => (alone = e.key === 'Alt' && !e.ctrlKey && !e.shiftKey && !e.metaKey);
     const other = () => (alone = false);
     const up = (e: KeyboardEvent) => {
-      if (e.key !== 'Alt' || !alone || !desktop()) return;
+      if (e.key !== 'Alt' || !alone || !desktop() || onMac()) return;
       alone = false;
       e.preventDefault();
       focusMenuBar();

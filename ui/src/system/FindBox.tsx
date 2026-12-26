@@ -1,5 +1,5 @@
 /** Find on the map, as in VS Code's editor: "2 of 7", with Enter to the next one. */
-import { useEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { IconButton } from '../frame/TitleRow';
 
 export interface FindBoxProps {
@@ -16,7 +16,7 @@ export interface FindBoxProps {
 
 export function FindBox({ asked, text, at, count, onText, onNext, onClose }: FindBoxProps) {
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     field.current?.focus();
     field.current?.select();
   }, [asked]);

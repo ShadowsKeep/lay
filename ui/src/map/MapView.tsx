@@ -229,9 +229,10 @@ export function MapView({ active }: { active: boolean }) {
     return true;
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    size.current = { w: el.clientWidth, h: el.clientHeight };
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect;
       if (!r) return;
@@ -242,7 +243,8 @@ export function MapView({ active }: { active: boolean }) {
     return () => ro.disconnect();
   }, []);
 
-  useEffect(() => {
+  // before it is shown: it would be seen at another size and place first
+  useLayoutEffect(() => {
     if (!layout) return;
     const idsKey = layout.nodes.map((n) => n.id).sort().join('\n');
     if (idsKey !== lastIdsKey.current) {

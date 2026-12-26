@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on a Mac `Shift+F10` opened no menu, because browsers there have no right click for it. `Option` with an arrow went
+  back a page while you typed, in place of a word back. `Cmd+Option+B` did nothing.
+- Fixed: `Shift+F10` opened the menu of the box on the other map, in a corner, when something was picked on both.
+- Fixed: the code beside a problem closed each time the project was scanned again. It stays now, and code that is shown is
+  read again after a change.
+- Fixed: on a busy computer the first key was lost when the window, the search on the map, the settings or the form of
+  **Snooze** had just opened, and a quick click on **Next Place** too. The Code map was drawn at the wrong place and size
+  for a moment, and the keyboard's row in the list of files jumped back when the details came late.
+
 ## 0.7.0 (2026-12-26)
 
 - Closing the last tab goes to **Welcome**, with the project still open. Before, the same page opened again, so the x

@@ -50,6 +50,8 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
   const groups = useMemo(() => groupsOf(list, by), [list, by]);
   const rows: Array<{ group: Group; problem?: Problem }> = groups.flatMap((group) => [{ group }, ...(folded.has(group.key) ? [] : group.items.map((problem) => ({ group, problem })))]);
   const n = countsOf(list);
+  // each scan makes the list anew: the problem in it now, for as long as it is there
+  const shown = picked && list.find((p) => p.id === picked.id);
   const keyOf = (row: (typeof rows)[number] | undefined): string => (row ? (row.problem ? `problem ${row.problem.id}` : `group ${row.group.key}`) : '');
   const at = mark ? rows.findIndex((r) => keyOf(r) === mark) : -1;
   const setAt = (i: number) => setMark(keyOf(rows[i]));
@@ -164,7 +166,7 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
       >
         {children}
       </Rows>
-      {picked && list.includes(picked) ? <CodeBelow of={picked.id} sites={[picked]} onClose={() => setPicked(undefined)} /> : null}
+      {shown ? <CodeBelow of={shown.id} sites={[shown]} onClose={() => setPicked(undefined)} /> : null}
       <p class="sr" role="status">
         {n.error} errors, {n.warn} warnings, {n.info} notes
       </p>

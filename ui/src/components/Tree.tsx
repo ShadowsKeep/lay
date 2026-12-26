@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { TreeNode } from '../../../src/model/api';
 import { api } from '../api';
 import { CodeIcon } from '../code/Thing';
@@ -114,9 +114,12 @@ export function Tree() {
   }, [rootList]);
 
   // reveal the selection: open its ancestors once Details has read them
+  useLayoutEffect(() => {
+    if (selectedId) setCursor(selectedId);
+  }, [selectedId]);
+  // not together with that: the keys may have gone to another row by then
   useEffect(() => {
     if (!selectedId) return;
-    setCursor(selectedId);
     if (!selAncestors || selAncestors.id !== selectedId) return;
     const anc = selAncestors.ancestors;
     if (!anc.length) return;

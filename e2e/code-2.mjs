@@ -199,6 +199,18 @@ export default function ({ group, check }) {
       await p.press('l');
       assert.equal(await cursor(p), 'file:lay.ts');
     });
+    check('the keys are where they went, also when the details of the row before come in late', async (p) => {
+      await p.before(NET);
+      await open(p);
+      await net(p, '/api/entity', 'hold');
+      await focusList(p, WEBSITE);
+      await p.press('l');
+      assert.equal(await cursor(p), 'file:lay.ts');
+      await net(p, '/api/entity');
+      await p.see('.details h3 :: shop-website');
+      await wait(p, 200);
+      assert.equal(await cursor(p), 'file:lay.ts');
+    });
     check('Alt+Left goes back, also with the list in use', async (p) => {
       await open(p, STORE);
       await p.click(row(APPS));

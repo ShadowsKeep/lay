@@ -85,6 +85,8 @@ export function Excerpt({ file, line }: { file: string; line: number }) {
   const of = `${file}:${line}`;
   const [error, setError] = useState<string | null>(null);
   const marked = useRef<HTMLDivElement>(null);
+  /** After a change in the project the line can have other words. */
+  const rev = useStore((s) => s.dataRev);
   useEffect(() => {
     let live = true;
     setError(null);
@@ -99,7 +101,7 @@ export function Excerpt({ file, line }: { file: string; line: number }) {
     return () => {
       live = false;
     };
-  }, [file, line]);
+  }, [file, line, rev]);
   // the code of the place before stays until this one is read, so that nothing jumps
   useLayoutEffect(() => {
     if (src) marked.current?.scrollIntoView({ block: 'nearest' });
