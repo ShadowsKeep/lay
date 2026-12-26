@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (2026-12-26)
 
 - Fixed: on a Mac `Shift+F10` opened no menu, because browsers there have no right click for it. `Option` with an arrow went
   back a page while you typed, in place of a word back. `Cmd+Option+B` did nothing, and `Option` alone went to the menus.
