@@ -93,7 +93,7 @@ export function keyResult(list: readonly Bound[], e: Press, at: KeyContext): Key
   let waits = false;
   for (const b of list) {
     for (const [one, two] of keysHere(b, at.inEditor).map(pressesOf)) {
-      if (!same(one, e, at.mac) || (at.mac && at.typing && one.altKey && !one.ctrlKey)) continue;
+      if (!same(one, e, at.mac) || (at.mac && at.typing && one.altKey && one.key.startsWith('Arrow'))) continue;
       if (two) waits = true;
       else if (b.always || isCommand(one) || !(at.typing || at.over)) return { run: b.id };
     }

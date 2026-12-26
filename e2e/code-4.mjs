@@ -398,11 +398,18 @@ export default function ({ group, check }) {
         await p.click(`${PANEL} .row-text :: ${NOTHING}`);
         await p.see('.panel .list-code .sv-src-hl');
         assert.match(await code(p, '.panel'), /nothingHere/);
+        // read further down in a low panel: it stays there too
+        await p.drag('.edge-panel', 0, 190);
+        const far = () => p.js(() => document.querySelector('.panel .list-code .sv-src').scrollTop);
+        await p.js(() => (document.querySelector('.panel .list-code .sv-src').scrollTop = 9999));
+        const end = await far();
+        assert.ok(end > 100, `the line is still in sight at ${end}`);
         // the same problem on the same line, and other words behind it
         writeFileSync(file, was.replace(/^(.*nothingHere.*?);?$/m, '$1; // changed meanwhile'));
         await p.click('.status-item :: Reload');
         await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code .sv-src-hl')?.innerText));
         assert.match(await code(p, '.panel'), /nothingHere/);
+        assert.equal(await far(), end);
       } finally {
         writeFileSync(file, was);
         await p.click('.status-item :: Reload');

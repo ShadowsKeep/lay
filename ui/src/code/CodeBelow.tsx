@@ -8,7 +8,7 @@ import { Excerpt } from '../system/bits';
 import type { Site } from './rows';
 import '../system/system.css';
 
-export function CodeBelow({ of, sites, title, onClose, children }: { /** Which row it is about. */ of: string; sites: readonly Site[]; /** Shown when there is no place in the code. */ title?: string; onClose: () => void; /** Before the code. */ children?: ComponentChildren }) {
+export function CodeBelow({ of, sites, from, title, onClose, children }: { /** Which row it is about. */ of: string; sites: readonly Site[]; /** With a new one the code is read again. */ from?: unknown; /** Shown when there is no place in the code. */ title?: string; onClose: () => void; /** Before the code. */ children?: ComponentChildren }) {
   const root = useStore((s) => s.meta?.root) ?? '';
   const [at, setAt] = useState(0);
   useLayoutEffect(() => setAt(0), [of]);
@@ -33,7 +33,7 @@ export function CodeBelow({ of, sites, title, onClose, children }: { /** Which r
         <IconButton name="close" label="Close" on={onClose} />
       </header>
       {children}
-      {site ? <Excerpt file={site.file} line={site.line} /> : null}
+      {site ? <Excerpt file={site.file} line={site.line} from={from} /> : null}
     </section>
   );
 }

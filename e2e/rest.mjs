@@ -927,6 +927,15 @@ export default function ({ group, check }) {
       await p.press('Alt+ArrowLeft');
       await p.see('.page-tab.on :: System map');
     });
+    check("Option alone does not go to the menus in lay's window", async (p) => {
+      await mac(p);
+      await p.app();
+      await p.goto('#tab=system');
+      await p.press('Alt');
+      assert.equal(await p.js(() => document.activeElement.closest('.menu-bar')), null);
+      await p.press('F10');
+      assert.ok(await p.js(() => document.activeElement.closest('.menu-bar') !== null));
+    });
     check('Cmd+Option+B hides the details, though Option makes another sign of the B', async (p) => {
       await mac(p);
       await p.goto(at('table'));
@@ -951,7 +960,7 @@ export default function ({ group, check }) {
       ['Settings', 'system', 'Ctrl+,', '.box input[type="text"], .box input[type="search"]'],
       ['Keyboard Shortcuts', 'system', 'Ctrl+K Ctrl+S', '.box input[type="text"], .box input[type="search"]'],
     ])
-      check(`${name}: what is typed at once comes in its field, and closed the focus is back where it was`, async (p) => {
+      check(`${name}: what is typed at once comes in its field${name === 'Find on the map' ? '' : ', and closed the focus is back where it was'}`, async (p) => {
         await p.goto(`#tab=${tab}`);
         await sys.still?.(p);
         await focus(p, '.page-tab.on');

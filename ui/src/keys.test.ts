@@ -76,6 +76,7 @@ describe('a key press on a Mac', () => {
   it('with Option and an arrow goes a word further in a field, and back a page outside of it', () => {
     expect(on('Alt+LeftArrow', { ...mac, typing: true })).toBeUndefined();
     expect(on('Alt+LeftArrow', mac)).toEqual({ run: 'back' });
+    expect(keyResult([{ id: 'menus', keys: ['Alt+F10'] }], press('Alt+F10'), { typing: true, over: false, inEditor: false, ...mac })).toEqual({ run: 'menus' });
     // elsewhere it is Back in a field too, as in VS Code
     expect(on('Alt+LeftArrow', { typing: true })).toEqual({ run: 'back' });
     expect(on({ ...press('Ctrl+P'), ctrlKey: false, metaKey: true }, { ...mac, typing: true })).toEqual({ run: 'open' });

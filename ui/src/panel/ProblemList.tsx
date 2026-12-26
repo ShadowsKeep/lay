@@ -166,7 +166,7 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
       >
         {children}
       </Rows>
-      {shown ? <CodeBelow of={shown.id} sites={[shown]} onClose={() => setPicked(undefined)} /> : null}
+      {shown ? <CodeBelow of={shown.id} sites={[shown]} from={shown} onClose={() => setPicked(undefined)} /> : null}
       <p class="sr" role="status">
         {n.error} errors, {n.warn} warnings, {n.info} notes
       </p>

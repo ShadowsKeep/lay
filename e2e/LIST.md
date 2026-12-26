@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1750 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1751 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -852,7 +852,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## What is left: Welcome, addresses, saved things, answers that are late, wrong or in part, menu key, touch, copying
 
-`rest.mjs`, 133 lines
+`rest.mjs`, 134 lines
 
 
 ### Welcome of an open project
@@ -995,13 +995,14 @@ do not change it by hand. How it works is in [README.md](README.md).
 ### The keys of a Mac
 
 - Option with an arrow goes a word further in a field, and a page back outside of it
+- Option alone does not go to the menus in lay's window
 - Cmd+Option+B hides the details, though Option makes another sign of the B
 
 ### A person who is faster than the computer
 
 - a key that is pressed the moment the window is drawn is not lost
 - Search: what is typed at once comes in its field, and closed the focus is back where it was
-- Find on the map: what is typed at once comes in its field, and closed the focus is back where it was
+- Find on the map: what is typed at once comes in its field
 - Settings: what is typed at once comes in its field, and closed the focus is back where it was
 - Keyboard Shortcuts: what is typed at once comes in its field, and closed the focus is back where it was
 - Next Place pressed the moment the code is drawn goes to the second place, and stays there
