@@ -343,7 +343,8 @@ export default function ({ group, check }) {
     });
     check('two hundred steps later Back still goes one step at a time', async (p) => {
       await p.goto('#tab=system');
-      await p.js(async () => { for (let i = 0; i < 210; i++) { location.hash = i % 2 ? '#tab=timers' : '#tab=checks'; await new Promise((r) => setTimeout(r, 4)); } });
+      // thirty at a time: the page has 20 seconds for an answer
+      for (let part = 0; part < 7; part++) await p.js(async () => { for (let i = 0; i < 30; i++) { location.hash = i % 2 ? '#tab=timers' : '#tab=checks'; await new Promise((r) => setTimeout(r, 4)); } });
       const now = await shown(p);
       await p.press('Alt+ArrowLeft');
       const before = await shown(p);
