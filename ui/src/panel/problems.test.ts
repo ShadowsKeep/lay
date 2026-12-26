@@ -121,6 +121,16 @@ describe('the Problems page', () => {
   });
 });
 
+describe('what a problem was made from', () => {
+  const of = (list: Problem[]) => list.find((p) => p.file === 'compose.yml')!.from;
+  it('stays the same for one between the parts when only the code was read again', () => {
+    const between = [part('compose.yml', 3, 'warn')];
+    expect(of(problemsOf([], between))).toBeDefined();
+    expect(of(problemsOf([code('a.ts', 1, 'warn')], between))).toBe(of(problemsOf([code('a.ts', 1, 'warn')], between)));
+    expect(of(problemsOf([], between))).not.toBe(of(problemsOf([], [part('compose.yml', 3, 'warn')])));
+  });
+});
+
 describe('a list with only one half of the problems', () => {
   it('says which half is still being read, or could not be read', () => {
     expect(missingOf({ read: true }, { read: true })).toEqual([]);

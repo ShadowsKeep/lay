@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1751 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1752 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -193,7 +193,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The problems
 
-`code-4.mjs`, 54 lines
+`code-4.mjs`, 55 lines
 
 
 ### The page
@@ -246,6 +246,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - Ctrl+Shift+M opens it on the problems of the whole project, with how many
 - a click shows the line beside the list, and picks the code at the right
 - after a change in the file the code beside the list stays, and is that of the file now
+- a problem that is gone takes its code with it, which does not open by itself when the problem comes back
 - on the page All code a click picks its row, and a double click goes to the map
 - the filter and the three signs, and "Clear Filters"
 - Escape empties its filter

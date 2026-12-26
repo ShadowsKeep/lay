@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { told } from './rest.mjs';
 import { CART, INDEX_TS, NAMES, NET, at, choose, hash, menu, net, shop, still, tick, ticked, wait, wheelToEnd } from './code.mjs';
 
 export const title = 'The problems';
@@ -417,6 +418,23 @@ export default function ({ group, check }) {
         writeFileSync(file, was);
         await p.click('.status-item :: Reload');
       }
+    });
+    check('a problem that is gone takes its code with it, which does not open by itself when the problem comes back', async (p) => {
+      await told(p, '/issues', { change: (m) => (window.__repaired ? { ...m, issues: m.issues.filter((i) => !i.message.includes('nothingHere')) } : m) });
+      const again = async (repaired) => { await p.js((yes) => (window.__repaired = yes), repaired); await p.click('.status-item :: Reload'); };
+      const row = `${PANEL} .row-text :: ${NOTHING}`;
+      await p.goto(at('map'));
+      await panel(p);
+      await p.click(row);
+      await p.see('.panel .list-code');
+      await again(true);
+      await p.gone(row);
+      await p.gone('.panel .list-code');
+      await again(false);
+      await p.see(row);
+      assert.equal(await p.count('.panel .list-code'), 0);
+      await p.click(row);
+      await p.see('.panel .list-code .sv-src-hl');
     });
     check('on the page All code a click picks its row, and a double click goes to the map', async (p) => {
       await p.goto(at('table'));

@@ -1,6 +1,6 @@
 /** The list of problems, by file as in VS Code or by kind. A click shows the code, a second one goes there. */
 import type { ComponentChildren } from 'preact';
-import { useMemo, useReducer, useState } from 'preact/hooks';
+import { useEffect, useMemo, useReducer, useState } from 'preact/hooks';
 import type { IssueSeverity } from '../../../src/model/types';
 import { CodeBelow } from '../code/CodeBelow';
 import { showOnCodeMap } from '../code/code-menu';
@@ -52,6 +52,9 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
   const n = countsOf(list);
   // each scan makes the list anew: the problem in it now, for as long as it is there
   const shown = picked && list.find((p) => p.id === picked.id);
+  useEffect(() => {
+    if (!shown) setPicked(undefined);
+  }, [shown]);
   const keyOf = (row: (typeof rows)[number] | undefined): string => (row ? (row.problem ? `problem ${row.problem.id}` : `group ${row.group.key}`) : '');
   const at = mark ? rows.findIndex((r) => keyOf(r) === mark) : -1;
   const setAt = (i: number) => setMark(keyOf(rows[i]));
@@ -166,7 +169,7 @@ export function ProblemList({ label, list, by, below, children }: { label: strin
       >
         {children}
       </Rows>
-      {shown ? <CodeBelow of={shown.id} sites={[shown]} from={shown} onClose={() => setPicked(undefined)} /> : null}
+      {shown ? <CodeBelow of={shown.id} sites={[shown]} from={shown.from} onClose={() => setPicked(undefined)} /> : null}
       <p class="sr" role="status">
         {n.error} errors, {n.warn} warnings, {n.info} notes
       </p>

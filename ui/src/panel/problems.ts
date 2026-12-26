@@ -21,6 +21,8 @@ export interface Problem {
   code?: number;
   /** What it is about, such as the file that lacks the export. */
   other?: { id: string; name: string };
+  /** What it was made from. The code and the parts are read one after the other: a new one here says that its line is new too. */
+  from: IssueView | SystemIssue;
 }
 
 export interface ProblemFile {
@@ -38,8 +40,8 @@ export function problemsOf(code: readonly IssueView[], parts: readonly SystemIss
     if (!same) found.set(key, p);
     else found.set(key, { ...same, entity: same.entity ?? p.entity, part: same.part ?? p.part, severity: RANK[p.severity] < RANK[same.severity] ? p.severity : same.severity });
   };
-  for (const i of code) add({ id: i.id, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scopeSummary?.id, ...(i.code ? { code: i.code } : {}), ...(i.relatedSummary ? { other: { id: i.relatedSummary.id, name: i.relatedSummary.name } } : {}) });
-  for (const i of parts) add({ id: `part ${i.id}`, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scope, part: i.node });
+  for (const i of code) add({ from: i, id: i.id, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scopeSummary?.id, ...(i.code ? { code: i.code } : {}), ...(i.relatedSummary ? { other: { id: i.relatedSummary.id, name: i.relatedSummary.name } } : {}) });
+  for (const i of parts) add({ from: i, id: `part ${i.id}`, severity: i.severity, message: i.message, file: i.file, line: i.line, col: i.col, source: i.kind, entity: i.scope, part: i.node });
   return [...found.values()];
 }
 
