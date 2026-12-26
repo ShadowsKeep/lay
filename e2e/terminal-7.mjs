@@ -16,6 +16,16 @@ const nginx = (what = 'POST /s/shippo/webhook', status = 200) => {
   const [, date, month, year, time] = minutesAgo(5).toUTCString().split(' '); // "Fri, 25 Dec 2026 10:00:00 GMT"
   return `203.0.113.9 - secret-user [${date}/${month}/${year}:${time} +0000] "${what}?token=secret-token HTTP/1.1" ${status} 512 "-" "curl/8.5.0"`;
 };
+/** A log of test/fixtures/live-logs as if it were from yesterday: it is from 12 December 2026, and lay leaves out what is older than 14 days. */
+const DAY = 86_400_000;
+const yesterdays = (text) => {
+  const from = Date.parse('2026-12-12T00:00:00Z');
+  const days = Math.floor((Date.now() - from) / DAY) - 1;
+  const [, date, month, year] = new Date(from + days * DAY).toUTCString().split(' ');
+  return text.replaceAll('12/Dec/2026', `${date}/${month}/${year}`)
+    .replaceAll('2026-12-12', new Date(from + days * DAY).toISOString().slice(0, 10))
+    .replace(/"ts":(\d+)/g, (_, seconds) => `"ts":${Number(seconds) + days * 86_400}`);
+};
 export const LIVE_MAP = "import { defineMap } from 'lay-map';\n\nexport default defineMap({ name: 'shop', live: { window: '24h' }, links: [{ from: 'website', to: 'Stripe', kind: 'http', live: true }] });\n";
 /** A copy of the example of its own, and `lay ingest` in it: load(text, ...options). */
 const shop = (t, name, files) => {
@@ -48,7 +58,8 @@ export default function ({ group, check }) {
       const { cwd } = shop(t, 'logs');
       const logs = path.join(ROOT, 'test', 'fixtures', 'live-logs');
       for (const [format, more] of [['nginx', ['--service', 'server']], ['traefik', []], ['caddy', []]]) {
-        const { out } = ends(await t.lay(['ingest', path.join(logs, `${format}.log`), '--format', format, ...more], { cwd }), 0);
+        t.put(`${format}.log`, yesterdays(readFileSync(path.join(logs, `${format}.log`), 'utf8')));
+        const { out } = ends(await t.lay(['ingest', t.at(`${format}.log`), '--format', format, ...more], { cwd }), 0);
         assert.match(out, /^ingest: [1-9]\d* lines, [1-9]\d* accepted, \d+ skipped from 20\S+Z to 20\S+Z$/m, format);
       }
     });
