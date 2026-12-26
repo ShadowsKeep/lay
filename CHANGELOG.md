@@ -10,6 +10,8 @@
 - Fixed: on a busy computer the first key was lost when the window, the search on the map, the settings or the form of
   **Snooze** had just opened, and a quick click on **Next Place** too. The Code map was drawn at the wrong place and size
   for a moment, and the keyboard's row in the list of files jumped back when the details came late.
+- Fixed: **Functions and routes** and the page of a function took the focus when they were read, also from a menu or a search
+  that you had opened meanwhile, which then closed.
 
 ## 0.7.0 (2026-12-26)
 

@@ -59,6 +59,12 @@ function isTyping(t: EventTarget | null): boolean {
   return t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
 }
 
+/** For a page that takes the focus when it is there: it can come late, and then the person may be busy in a menu, a field or a box. */
+export function isBusy(): boolean {
+  const at = document.activeElement;
+  return isTyping(at) || !!at?.closest('.menu-list, .menu-bar, .pal, .box');
+}
+
 /** No menu of the browser (Back, Save As, Print), as in a window of its own. It stays where it is of use: in a field, on a link and on chosen text. */
 export function useNoBrowserMenu(): void {
   useLayoutEffect(() => {

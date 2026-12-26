@@ -922,6 +922,32 @@ export default function ({ group, check }) {
     });
   });
 
+  group('A page that is read while the person does something else', () => {
+    for (const [name, page] of [['Functions and routes', '#tab=function'], ['the page of a function', '#tab=function&sys=PARCEL']])
+      check(`${name}: it leaves an open menu alone`, async (p) => {
+        await told(p, '/system', { wait: 'open' });
+        await p.goto(page.replace('PARCEL', sys.WEBHOOK), { ready: '' });
+        await p.click('.page-tab.on', { button: 'right' });
+        await p.see('.menu-free');
+        await p.js(() => window.__open());
+        await p.see('.pages .sv-page');
+        assert.equal(await p.count('.menu-free'), 1);
+        await p.press('Escape');
+      });
+    check('a search that is open keeps the focus when Functions and routes is read', async (p) => {
+      await told(p, '/system', { wait: 'open' });
+      await p.goto('#tab=function', { ready: '' });
+      await p.see('.page-tab.on');
+      await p.press('Ctrl+P');
+      await p.see('.pal');
+      await p.type('par');
+      await p.js(() => window.__open());
+      await p.see('.pages .sv-page');
+      await p.type('cel');
+      assert.equal(await p.attr('.pal-in input', '.value'), 'parcel');
+    });
+  });
+
   group('The keys of a Mac', () => {
     const mac = (p) => p.before(`Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })`);
     check('Option with an arrow goes a word further in a field, and a page back outside of it', async (p) => {

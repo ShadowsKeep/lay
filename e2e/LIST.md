@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1752 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1755 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -853,7 +853,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## What is left: Welcome, addresses, saved things, answers that are late, wrong or in part, menu key, touch, copying
 
-`rest.mjs`, 134 lines
+`rest.mjs`, 137 lines
 
 
 ### Welcome of an open project
@@ -992,6 +992,12 @@ do not change it by hand. How it works is in [README.md](README.md).
 - the menu key does the same, and both open it once: closed is closed
 - in a field the browser's own menu stays, with Paste in it, also in the search with its rows
 - with something picked on both maps it is that of the map that is shown
+
+### A page that is read while the person does something else
+
+- Functions and routes: it leaves an open menu alone
+- the page of a function: it leaves an open menu alone
+- a search that is open keeps the focus when Functions and routes is read
 
 ### The keys of a Mac
 

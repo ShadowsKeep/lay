@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { findFunctions, rippleFor, subjects, type ChangeRow, type RelyRow, type Ripple, type Site, type Use, type WakeRow } from '../../../src/system/ripple';
 import type { SystemModel, SystemNode } from '../../../src/system/types';
+import { isBusy } from '../frame/use';
 import { EditorLink } from './bits';
 import { Canvas } from './Canvas';
 import { columnLayout, sceneView } from './focus';
@@ -108,7 +109,7 @@ export function FunctionsPage({ model, selected, onSelect, onBack, onOpenObject 
   const names = useMemo(() => nameMap(model), [model]);
 
   useLayoutEffect(() => {
-    if (!selected) input.current?.focus();
+    if (!selected && !isBusy()) input.current?.focus();
   }, [selected]);
 
   const found = useMemo(() => {
@@ -277,7 +278,7 @@ function RipplePage(props: RowProps & { onBack?: () => void; onSelect: (id: stri
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<Action | undefined>(undefined);
   useEffect(() => {
-    page.current?.focus({ preventScroll: true });
+    if (!isBusy()) page.current?.focus({ preventScroll: true });
   }, []);
 
   const { scene, actions } = useMemo(() => rippleScene(model, ripple, open), [model, ripple, open]);
