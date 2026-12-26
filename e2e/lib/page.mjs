@@ -133,8 +133,10 @@ export class Page {
     await this.settle();
   }
   async reload() {
+    // the answer comes before the new page is there: the old one looks ready too
+    await this.js('window.__old = true');
     await this.send('Page.reload');
-    await sleep(150);
+    await this.until(`!window.__old && document.readyState !== 'loading'`, { what: 'the page after the reload' });
     if (this.ready) await this.until(this.ready, { what: 'the page' });
     await this.settle();
   }
@@ -214,10 +216,14 @@ export class Page {
     }
     const modifiers = keys.split('+').reduce((sum, k) => sum | (MODIFIERS[k] ?? 0), 0);
     await this.mouse('mouseMoved', x, y, { modifiers });
-    for (let i = 1; i <= times; i++) {
-      await this.mouse('mousePressed', x, y, { button, clickCount: i, modifiers });
-      await this.mouse('mouseReleased', x, y, { button, clickCount: i, modifiers });
-    }
+    const sent = [];
+    for (let i = 1; i <= times; i++)
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        sent.push(this.mouse(type, x, y, { button, clickCount: i, modifiers }));
+        // a double click goes in one go: its second half has to come soon after the first
+        if (times === 1) await sent.at(-1);
+      }
+    await Promise.all(sent);
     if (!quick) await this.settle();
     return box;
   }

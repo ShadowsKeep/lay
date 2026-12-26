@@ -9,7 +9,8 @@ import { sleep } from './browser.mjs';
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** LAY_CLI: another build than the one of this folder. */
 export const CLI = process.env.LAY_CLI || path.join(ROOT, 'dist', 'cli.js');
-export const READY = `!!document.querySelector('.icon-bar') && !document.querySelector('.waiting') && !!document.querySelector('.pages')`;
+/** The page is drawn, and lay has said which project it is. */
+export const READY = `!!document.querySelector('.icon-bar') && !document.querySelector('.waiting') && !!document.querySelector('.pages') && !document.querySelector('.status-item[data-id=loading]')`;
 
 /** `folder`: under the repo, copied first. `prepare`: changes the copy. `args`, `env`: for `lay serve`. */
 export async function serve({ folder = 'examples/system-demo', prepare, args = [], env = {} } = {}) {

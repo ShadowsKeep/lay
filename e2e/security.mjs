@@ -142,10 +142,17 @@ export default function ({ group, check }) {
     check('its button sends names and versions only, shows that it is checking, and then what was found', async (p, t) => {
       await t.fresh({ agreed: false, world: { slow: 250 } });
       await p.goto(HOME);
+      // it may be over before the bench looks: the page itself notes that it was there, with the button off
+      await p.js(() => {
+        const look = () => {
+          const said = document.querySelector('.page-h [role=status]');
+          if (said?.innerText === 'Checking…' && said.offsetWidth && document.querySelector('.page-h .btn[disabled]')) window.__checking = true;
+        };
+        new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+      });
       await p.click('.sec-ask .primary :: Ask OSV and CISA');
-      await p.see('.page-h [role=status] :: Checking…');
-      assert.equal(await p.count('.page-h .btn[disabled]'), 1);
       await found(p, '@demo/session 1.8.0');
+      assert.ok(await p.js(() => window.__checking === true), 'it never said that it was checking');
       await p.gone('.page-h [role=status] :: Checking…');
       assert.equal(await p.count('.sec-ask'), 0);
       const sent = JSON.stringify(t.asked());
@@ -297,7 +304,7 @@ export default function ({ group, check }) {
       await t.fresh();
       await p.goto(pageOf(ROUTER));
       await p.click('.sec-page .rows .row');
-      await p.see('.list-code .sv-src');
+      await p.see('.list-code .sv-src-hl');
       assert.match(await p.text('.list-code .sv-src'), /"node_modules\/demo-router"/);
       await p.click('.list-code [aria-label=Close]');
       await p.gone('.list-code');
@@ -374,8 +381,10 @@ export default function ({ group, check }) {
         await p.see('.sec-known');
         other.lock({ 'demo-markdown': '5.0.0' });
         await p.see('.page-h span :: Gone');
+        // what the page still asks for is broken off here, and not by the server that goes
+        await p.send('Page.navigate', { url: 'about:blank' });
       } finally {
-        // the page is still there when its server goes
+        // after a failure the page is still there when its server goes
         p.expects('ERR_CONNECTION_REFUSED');
         await other.stop();
       }

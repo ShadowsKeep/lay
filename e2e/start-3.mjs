@@ -279,7 +279,7 @@ export default function ({ group, check }) {
         await p.click('.pal-row', { nth: at });
       }
       await p.see('.icon-bar');
-    });
+    }, { most: 240_000 });
   });
 
   group('Settings and keys', () => {

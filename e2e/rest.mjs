@@ -56,14 +56,14 @@ export default function ({ group, check }) {
     check('of a project without parts "Open Now" goes to the Code map, and does not count what is not there', async (p) => {
       await told(p, '/meta', { change: (d) => void (d.parts = { ...d.parts, parts: 0, links: 0 }) });
       await p.goto('#tab=welcome');
-      assert.match(await p.text('.wel-card'), /^system-demo\s+Go back to its map$/);
+      await p.until(() => /^system-demo\s+Go back to its map$/.test(document.querySelector('.wel-card').innerText), { what: 'the name, without numbers' });
       await card(p, 'system-demo');
       assert.equal(await shown(p), 'Code map');
     });
     check('one part and one link are said so', async (p) => {
       await told(p, '/meta', { change: (d) => void (d.parts = { ...d.parts, parts: 1, links: 1 }) });
       await p.goto('#tab=welcome');
-      assert.match(await p.text('.wel-card'), /1 part, 1 link$/);
+      await p.until(() => /1 part, 1 link$/.test(document.querySelector('.wel-card').innerText), { what: '1 part, 1 link' });
     });
     check('"Read the Guide" opens the guide outside lay, and the page stays', async (p) => {
       await p.goto('#tab=welcome');
@@ -95,6 +95,8 @@ export default function ({ group, check }) {
       const slashes = server.project.replaceAll('/', '\\');
       await p.app({ recent: [slashes, `${slashes.replaceAll('\\', '/').toUpperCase()}/`, 'C:\\work\\shop'] });
       await p.goto('#tab=welcome');
+      // before that the page does not know which folder is open
+      await p.until(() => document.querySelector('.wel-card')?.innerText.startsWith('system-demo'), { what: 'the name of the project' });
       const names = await p.texts('.wel-recent .text-link');
       assert.deepEqual(process.platform === 'win32' ? names : names.slice(-1), ['shop']);
       await p.click('.wel-recent .text-link :: shop');
@@ -189,7 +191,7 @@ export default function ({ group, check }) {
       await p.press('Ctrl+J');
       await p.see('.panel');
       assert.ok(await has(p, '.side-bar'));
-      assert.ok(await p.count('.status-bar button') > 0);
+      await p.see('.status-bar button');
       assert.equal(((await p.text('.path-bar')) ?? '').trim(), '');
     });
     for (const [w, h] of [[1400, 900], [620, 700], [900, 420], [400, 270]])
@@ -256,8 +258,9 @@ export default function ({ group, check }) {
         ['#tab=packs&pack=gone', /This pack is no longer in the scan\./, undefined],
       ]) {
         await p.send('Page.navigate', { url: 'about:blank' });
-        await p.goto(hash);
-        await p.until((says) => new RegExp(says).test(document.querySelector('.pages').innerText), { args: [says.source], ms: 3000, what: `${hash} to say ${says}` });
+        // what it says stands in a ".waiting", so this page never looks ready
+        await p.goto(hash, { ready: '' });
+        await p.until((says) => new RegExp(says).test(document.querySelector('.pages').innerText), { args: [says.source], what: `${hash} to say ${says}` });
         if (way) {
           await p.click(`.pages button :: ${way}`);
           assert.equal(await shown(p), 'Welcome', hash);
@@ -351,7 +354,7 @@ export default function ({ group, check }) {
   });
 
   group('Answers of the server that are late, wrong or empty', () => {
-    const says = (p, css, text, ms = 4000) => p.until((css, text) => [...document.querySelectorAll(css)].some((e) => e.getClientRects().length && new RegExp(text).test(e.innerText)), { args: [css, text.source], ms, what: `"${css}" to say ${text}` });
+    const says = (p, css, text) => p.until((css, text) => [...document.querySelectorAll(css)].some((e) => e.getClientRects().length && new RegExp(text).test(e.innerText)), { args: [css, text.source], what: `"${css}" to say ${text}` });
     const picked = async (p, id, tab = 'table') => {
       await p.goto(at(tab, { sel: id }));
       await p.see('.code-details');
@@ -456,13 +459,13 @@ export default function ({ group, check }) {
         await p.goto(at('broken'));
         await p.until((others) => new RegExp(others).test(document.querySelector('.pages').innerText), { args: [others.source], what: 'the other problems' });
         await wait(p, 400);
-        await says(p, '.pages', /could not be read: the disk is busy/, 1500);
+        await says(p, '.pages', /could not be read: the disk is busy/);
       });
       check(`Problems: while ${what} are still being read the page says so`, async (p) => {
         await told(p, path, { wait: 'open' });
         await p.goto(at('broken'));
         await p.until((others) => new RegExp(others).test(document.querySelector('.pages').innerText), { args: [others.source], what: 'the other problems' });
-        await says(p, '.pages', /[Rr]eading/, 1500);
+        await says(p, '.pages', /[Rr]eading/);
       });
     }
     check('Problems: more were found than are listed: it says how many, in the page and in the panel', async (p) => {
@@ -493,11 +496,13 @@ export default function ({ group, check }) {
       assert.ok(!(await hash(p)).includes('emptyCart'), `it went to ${await hash(p)}`);
     });
     check('Search: a click on a row that is found with a slow answer still opens that row', async (p) => {
-      await told(p, '/search', { wait: 300 });
+      await told(p, '/search', { wait: 'open' });
       await p.goto(at('table'));
       await p.press('/');
       await p.type('emptyCart');
       await p.see('.pal-busy');
+      await p.until(() => window.__asked.some((a) => a.startsWith('/api/search')), { what: 'the question' });
+      await p.js(() => window.__open());
       await p.click('.pal-row :: emptyCart');
       await p.until(() => decodeURIComponent(location.hash).includes('#emptyCart'));
     });
@@ -792,7 +797,7 @@ export default function ({ group, check }) {
       await p.press('Escape');
       await p.gone('.menu-list');
       await p.press('Shift+F10');
-      await p.see('.menu-list', { ms: 2000 });
+      await p.see('.menu-list');
       assert.deepEqual(await sys.menu(p), mouse);
       assert.ok(await beside(p, marked), 'the menu is not beside its row');
     };
@@ -808,6 +813,8 @@ export default function ({ group, check }) {
     });
     check('in the list of problems: that of the marked row', async (p) => {
       await p.goto(at('broken'));
+      // those in the code and those between the parts come one after the other, and the second ones move the rows
+      await p.until(() => document.querySelector('.pages [role="treeitem"][aria-level="2"]') && !/are not here yet/.test(document.querySelector('.pages').innerText), { what: 'all problems' });
       await p.click('.pages [role="treeitem"][aria-level="2"]');
       await same(p, '.pages [role="treeitem"][aria-level="2"]', '.pages [role="treeitem"][aria-level="2"]');
     });
@@ -835,13 +842,15 @@ export default function ({ group, check }) {
     check('on a part that is picked on the System map: that of the part', async (p) => {
       await sys.open(p, `#tab=system&sys=${sys.DB}`);
       await sys.pick(p, sys.DB);
+      // the panel opens a moment after the click, and moves the map
+      await p.see('.panel .sv-title-name :: db');
       await sys.still(p);
       await p.click(await sys.part(p, sys.DB), { button: 'right' });
       await p.see('.menu-list');
       const mouse = await sys.menu(p);
       await p.press('Escape');
       await p.press('Shift+F10');
-      await p.see('.menu-list', { ms: 2000 });
+      await p.see('.menu-list');
       assert.deepEqual(await sys.menu(p), mouse);
     });
     check('the menu is used with the keys only: arrows, Enter, and the focus is back in the list', async (p) => {
@@ -862,12 +871,12 @@ export default function ({ group, check }) {
       await p.press('Escape');
       await focus(p, '.page-tab.on');
       await p.press('Shift+F10');
-      await p.see('.menu-list .menu-text :: Close', { ms: 2000 });
+      await p.see('.menu-list .menu-text :: Close');
       await p.press('Escape');
       await sys.open(p, `#tab=system&sys=${sys.DB}`);
       await sys.pick(p, sys.DB);
       await p.press('Shift+F10');
-      await p.see('.menu-list', { ms: 2000 });
+      await p.see('.menu-list');
     });
     check('the menu key does the same, and both open it once: closed is closed', async (p) => {
       await p.before(`addEventListener('contextmenu', (e) => e.target.closest?.('.tr') && (window.__menus = (window.__menus ?? 0) + 1), true)`);
@@ -875,7 +884,7 @@ export default function ({ group, check }) {
       for (const [i, key] of ['ContextMenu', 'Shift+F10'].entries()) {
         await p.click(rowOf(STORE));
         await p.press(key);
-        await p.see('.menu-list', { ms: 2000 });
+        await p.see('.menu-list');
         await p.press('Escape');
         await p.gone('.menu-list');
         await wait(p, 100);
@@ -902,10 +911,12 @@ export default function ({ group, check }) {
       await p.press('1');
       await sys.still(p);
       await sys.pick(p, sys.DB);
+      // the panel opens a moment after the click, and moves the map
+      await p.see('.panel .sv-title-name :: db');
       await sys.still(p);
       assert.ok(await p.js(() => document.querySelector('.map .n.sel') !== null), 'nothing is picked on the Code map');
       await p.press('Shift+F10');
-      await p.see('.menu-list', { ms: 2000 });
+      await p.see('.menu-list');
       assert.ok(await beside(p, `g.sn[data-nid="${sys.DB}"]`), 'the menu is not beside its part');
     });
   });
@@ -941,7 +952,7 @@ export default function ({ group, check }) {
       await p.goto(at('table'));
       await p.see('.details');
       await p.js(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\u222b', code: 'KeyB', metaKey: true, altKey: true, bubbles: true, cancelable: true })));
-      await p.gone('.details', { ms: 2000 });
+      await p.gone('.details');
     });
   });
 
@@ -952,7 +963,7 @@ export default function ({ group, check }) {
     check('a key that is pressed the moment the window is drawn is not lost', async (p) => {
       await p.before(atOnce('.frame', key({ key: 'p', ctrlKey: true })));
       await p.goto('#tab=system');
-      await p.see('.pal-row', { ms: 2000 });
+      await p.see('.pal-row');
     });
     for (const [name, tab, open, field] of [
       ['Search', 'system', 'Ctrl+P', '.pal input'],
@@ -977,7 +988,7 @@ export default function ({ group, check }) {
       await p.see('.list .row-name :: money');
       await p.js(atOnce('.list-code [aria-label="Next Place"]', '(e) => e.click()'));
       await p.click('.list .row-name :: money');
-      await p.see('.list-code .dim :: 2 of 60', { ms: 2000 });
+      await p.see('.list-code .dim :: 2 of 60');
       await wait(p, 150);
       assert.equal(await p.count('.list-code .dim :: 2 of 60'), 1);
     });
@@ -1034,8 +1045,9 @@ export default function ({ group, check }) {
     const NONE = `navigator.clipboard.writeText = async () => { throw new Error('refused'); };`;
     check('the button says "Copied" and soon "Copy" again', async (p) => {
       await p.goto('#tab=ai');
+      await sys.listen(p, '.copy-box button');
       await p.click('.copy-box button');
-      await p.see('.copy-box button :: Copied');
+      await sys.said(p, 'Copied');
       assert.match(await p.copied(), /claude plugin/);
       await p.gone('.copy-box button :: Copied');
       assert.equal((await p.text('.copy-box button')).trim(), 'Copy');
@@ -1044,16 +1056,18 @@ export default function ({ group, check }) {
       await p.before(NONE);
       await p.goto('#tab=ai');
       await p.js(() => document.addEventListener('copy', () => (window.__got = String(document.activeElement.value ?? getSelection())), true));
+      await sys.listen(p, '.copy-box button');
       await p.click('.copy-box button');
-      await p.see('.copy-box button :: Copied');
+      await sys.said(p, 'Copied');
       assert.match(await p.js(() => window.__got), /claude plugin/);
       assert.ok(await p.js(() => document.activeElement.closest('.copy-box') !== null), 'the focus went away');
     });
     check('when nothing can be copied it says so', async (p) => {
       await p.before(`${NONE} document.execCommand = () => false;`);
       await p.goto('#tab=ai');
+      await sys.listen(p, '.copy-box button');
       await p.click('.copy-box button');
-      await p.see('.copy-box button :: Could not copy');
+      await sys.said(p, 'Could not copy');
     });
     check('a row of a menu that could not copy says so too', async (p) => {
       // else nobody knows that the old text is still there to paste
@@ -1061,7 +1075,7 @@ export default function ({ group, check }) {
       await p.goto(at('table'));
       await p.click(rowOf(APPS), { button: 'right' });
       await p.click('.menu-list .menu-text :: Copy Name');
-      await p.until(() => /not cop/i.test(document.body.innerText), { ms: 1500, what: 'a word about the copy that failed' });
+      await p.until(() => /not cop/i.test(document.body.innerText), { what: 'a word about the copy that failed' });
     });
     check('every text on Connect AI has a button of its own that copies exactly that text', async (p) => {
       await p.goto('#tab=ai');
@@ -1101,8 +1115,8 @@ export default function ({ group, check }) {
       await p.see('.page-tab.on :: System map');
     });
     check('of a part that is gone they say that nothing is known about it', async (p) => {
-      await p.goto('#tab=function&sys=fn:gone');
-      await p.see('.waiting');
+      await p.goto('#tab=function&sys=fn:gone', { ready: '' });
+      await p.see('.waiting :: This is no longer in the scan.');
       await tabOf(p);
       await p.see('.panel-note :: Nothing is known about this part now.');
     });

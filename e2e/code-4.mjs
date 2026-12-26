@@ -10,7 +10,10 @@ export const project = { folder: 'examples/system-demo', prepare: shop, args: ['
 const MAIN = '.main .list';
 const PANEL = '.panel .list';
 const FILTER = '.side-bar [aria-label="Filter the problems"]';
-const problems = async (p, sel) => { await p.goto(at('broken', { sel })); await p.see(`${MAIN} .tree-row`); await p.until(() => /^Problems, 31/.test(document.querySelector('.icon-item[aria-label^="Problems"]')?.getAttribute('aria-label') ?? '')); await wait(p, 100); };
+/** Until the bar at the left counts the problems of the parts too: lay reads the parts after it has started. */
+const counted = (p, ms) => p.until(() => /^Problems, 31/.test(document.querySelector('.icon-item[aria-label^="Problems"]')?.getAttribute('aria-label') ?? ''), { ms, what: 'the number with the problems of the parts' });
+/** Opens it, and waits for both halves of its list: until then its rows move. */
+const problems = async (p, sel) => { await p.goto(at('broken', { sel })); await p.see(`${MAIN} .tree-row`); await counted(p); await p.gone('.main .page-note[role="status"]'); };
 /** Every row that is drawn: "1 cart.ts" for a file, "2 Cannot find …" for a problem in it. */
 const rows = (p, list = MAIN) => p.js((list) => [...document.querySelectorAll(`${list} .tree-row`)].map((e) => `${e.getAttribute('aria-level')} ${e.innerText.replace(/\s+/g, ' ').trim()}`), list);
 const total = (p) => p.text('.main .page-h');
@@ -18,7 +21,7 @@ const problem = (text) => `${MAIN} .row-text :: ${text}`;
 const MISSING = "Cannot find module './missing-file'";
 const NOTHING = "Module './cart/price' has no exported member 'nothingHere'";
 const code = (p, room = '.main') => p.text(`${room} .list-code .sv-src-hl`);
-/** Opens it, and waits for both halves of its list: until then its rows move. */
+/** The same for the panel. */
 const panel = async (p) => { await p.press('Ctrl+Shift+M'); await p.see(`${PANEL} .tree-row`); await p.gone('.panel .panel-note[role="status"]'); };
 
 export default function ({ group, check }) {
@@ -28,7 +31,7 @@ export default function ({ group, check }) {
       const badge = () => p.js(() => document.querySelector('.icon-item[aria-label^="Problems"]').getAttribute('aria-label'));
       await p.goto(at('map'));
       await still(p);
-      await wait(p, 1500);
+      await counted(p, 20000);
       const before = await badge();
       await problems(p);
       assert.equal(before, await badge());
@@ -99,7 +102,7 @@ export default function ({ group, check }) {
       await p.until(() => /missing-file/.test(document.querySelector('.main .list-code .sv-src-hl')?.innerText ?? ''));
       await p.press('ArrowDown', { times: 3 });
       await p.until(() => /not-there-01/.test(document.querySelector('.main .list-code .sv-src-hl')?.innerText ?? ''));
-      await p.see('.details h3 :: lacks-many.ts', { ms: 1500 });
+      await p.see('.details h3 :: lacks-many.ts');
     });
     check('Left goes to the file and folds it, Right opens it and goes in, Enter goes to the code', async (p) => {
       await problems(p);
@@ -232,7 +235,7 @@ export default function ({ group, check }) {
       // both answers without what was found: when one of them cannot be read, nobody knows that there are none
       await p.before(`(() => { const ask = window.fetch; window.fetch = async (...a) => { const r = await ask(...a); if (!/\\/api\\/(issues|system)(\\?|$)/.test(String(a[0]?.url ?? a[0]))) return r; return Response.json({ ...(await r.json()), issues: [], total: 0 }, { status: r.status }); }; })()`);
       await p.goto(at('broken'));
-      await p.see('.main .page-note :: No errors or warnings have been found.', { ms: 4000 });
+      await p.see('.main .page-note :: No errors or warnings have been found.');
       assert.equal(await total(p), 'No problems');
     });
     check('without an answer it says what is wrong in plain words, and offers to read it again', async (p) => {

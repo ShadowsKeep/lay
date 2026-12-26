@@ -1,10 +1,12 @@
 /** The panel at the bottom, the second side bar, the title row and the path. */
 import assert from 'node:assert/strict';
-import { sleep } from './lib/browser.mjs';
 import { asked, box, has, row, shown, tabs } from './window.mjs';
 
 export const title = 'The window: panel, second side bar, title row, path';
 export const project = { folder: 'examples/system-demo' };
+
+/** Those of the code and those of the parts come one after the other: until both are in the panel. */
+export const allProblems = (p) => p.until(() => document.querySelector('.panel .tree-row') && !document.querySelector('.panel-body .panel-note[role=status]'), { what: 'the problems of the code and of the parts' });
 
 export default function ({ group, check }) {
   group('Tabs', () => {
@@ -134,15 +136,9 @@ export default function ({ group, check }) {
     check('the filter and the three signs narrow the problems, and "Clear Filters" brings them back', async (p) => {
       await p.goto('#tab=system');
       await p.press('Ctrl+Shift+M');
-      await p.see('.panel .tree-row');
+      await allProblems(p);
       const rows = () => p.count('.panel .tree-row');
-      // those of the parts and those of the code come one after the other
-      let all = 0;
-      for (let same = 0; same < 6; await sleep(50)) {
-        const n = await rows();
-        same = n === all ? same + 1 : 0;
-        all = n;
-      }
+      const all = await rows();
       await p.fill('.panel-filter', 'hooks.slack.com');
       assert.ok((await rows()) < all && (await rows()) > 0);
       await p.fill('.panel-filter', '!hooks.slack.com');
@@ -251,7 +247,7 @@ export default function ({ group, check }) {
     check('its list scrolls to the last problem', async (p) => {
       await p.goto('#tab=system');
       await p.press('Ctrl+Shift+M');
-      await p.see('.panel .tree-row');
+      await allProblems(p);
       await p.wheel('.panel .list', 9000);
       const [last, end] = await p.js(() => [[...document.querySelectorAll('.panel .tree-row')].at(-1).getBoundingClientRect().bottom, document.querySelector('.panel').getBoundingClientRect().bottom]);
       assert.ok(last <= end + 1, `${last} of ${end}`);

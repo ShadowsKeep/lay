@@ -50,8 +50,9 @@ export default function ({ group, check }) {
         const s = http.createServer((q, a) => a.end('ok')).listen(0, '127.0.0.1', async () => {
           await fetch('http://127.0.0.1:' + s.address().port + '/orders/12345?token=secret').then((r) => r.text());
           s.close();
-          setTimeout(() => process.exit(0), 1300);
+          setTimeout(() => {}, 60_000);
         });`;
+      // it lives until it is stopped below: what it saw goes out once a second
       const child = spawn(process.execPath, ['--require', path.join(ROOT, 'packages/lay-map/runtime/register.cjs').replaceAll('\\', '/'), '-e', code], {
         env: { ...process.env, LAY_URL: server.url.slice(0, -1), LAY_SERVICE: 'website', LAY_HOME: path.join(path.dirname(server.project), 'home') },
         stdio: 'ignore',
@@ -77,7 +78,10 @@ export default function ({ group, check }) {
         const first = (await list(p))[0][0];
         await p.wheel('.live-scroll', 100_000);
         await p.until((t) => ![...document.querySelectorAll('.live-c-time')].some((e) => e.innerText === t), { args: [first], what: 'other rows' });
-        assert.ok(await p.js(() => { const box = document.querySelector('.live-scroll'); return [...document.querySelectorAll('.live-row')].at(-1).getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom + 2; }));
+        await p.until(() => {
+          const [box, all, last] = [document.querySelector('.live-scroll'), document.querySelector('.live-spacer'), [...document.querySelectorAll('.live-row')].at(-1)].map((e) => e.getBoundingClientRect().bottom);
+          return Math.abs(last - all) <= 2 && last <= box + 2;
+        }, { what: 'the last call at the end of the list' });
       } finally {
         await own.stop();
       }

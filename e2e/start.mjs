@@ -34,11 +34,11 @@ export async function start() {
 
 /**
  * Runs in the page before its own code. `fail`: what a command is refused with. `slow`: how long one takes.
- * `no`: the person closes every dialog of the app without a yes.
+ * `hold`: the commands without an answer until `letGo`. `no`: the person closes every dialog of the app without a yes.
  */
 function playApp(given) {
   const idle = { state: 'idle', project: null, seconds: 0, log: [], error: null };
-  const app = { calls: [], on: {}, fail: {}, slow: {}, no: false, status: idle, projects: [], kits: [], library: [], builtin: [], kitProblems: [], config: null, preview: null, saves: null, ...given };
+  const app = { calls: [], on: {}, fail: {}, slow: {}, hold: [], held: [], no: false, status: idle, projects: [], kits: [], library: [], builtin: [], kitProblems: [], config: null, preview: null, saves: null, ...given };
   window.__app = app;
   const told = (more = {}) => (window.layDesktop = { bare: true, maximized: false, ...window.layDesktop, ...more, recent: app.projects.map((p) => p.folder) });
   told(given.window);
@@ -76,6 +76,7 @@ function playApp(given) {
       invoke: async (command, args) => {
         if (command !== 'status') app.calls.push(args ? [command, args] : [command]);
         if (app.slow[command]) await new Promise((done) => setTimeout(done, app.slow[command]));
+        if (app.hold.includes(command)) await new Promise((go) => app.held.push(go));
         if (app.fail[command]) throw app.fail[command];
         if (!answers[command]) throw `Command ${command} not found`;
         return structuredClone(answers[command](args ?? {}));
@@ -92,6 +93,11 @@ export async function open(p, given = {}, rest = '') {
 }
 /** Changes what the app is: `{ status: … }`. */
 export const tell = (p, more) => p.js((more) => void Object.assign(window.__app, more), more);
+/** The app answers what it held back, once it was asked, and holds nothing more. */
+export async function letGo(p) {
+  await p.until(() => window.__app.held.length, { what: 'the question that the app holds back' });
+  await p.js(() => { window.__app.hold = []; window.__app.held.splice(0).forEach((go) => go()); });
+}
 /** What it was asked, without the questions that only read. */
 const READS = ['recent', 'projects', 'packs', 'kit_library', 'ai_setup'];
 export const calls = async (p) => (await p.js('window.__app.calls')).filter(([command]) => !READS.includes(command));
@@ -117,6 +123,21 @@ export const failed = (error = 'That folder does not exist: C:\\work\\shop', mor
 const STAGES = ['Finding files', 'Reading code', 'Finding connections', 'Building the map', 'Opening the map'];
 
 export const waits = (p, ms) => p.js((ms) => new Promise((done) => setTimeout(done, ms)), ms);
+
+/** "Copied" stays until `timeIsUp`: the 1500 ms that it has do not go by while a line looks at it. */
+export const holdCopied = (p) =>
+  p.before(`{
+    const [set, clear] = [setTimeout, clearTimeout].map((f) => f.bind(window));
+    const held = (window.__held = new Map());
+    let n = 1e9;
+    window.setTimeout = (run, ms, ...more) => (ms === 1500 ? (held.set(++n, run), n) : set(run, ms, ...more));
+    window.clearTimeout = (id) => void (held.delete(id) || clear(id));
+  }`);
+/** Ends the time of so many of them, once all of those have begun. */
+export async function timeIsUp(p, many = 1) {
+  await p.until((many) => window.__held.size === many, { args: [many], what: `the time of ${many} "Copied" to begin` });
+  await p.js(() => { const due = [...window.__held.values()]; window.__held.clear(); due.forEach((run) => run()); });
+}
 
 /** Is it in the window, whole? */
 export const inWindow = (p, css) =>
@@ -282,9 +303,10 @@ export default function ({ group, check }) {
       assert.deepEqual(await menu(p), ['Open', 'Open with a Settings File...', 'Open without Its Settings File', '-', 'Copy Path', 'Remove from Recently Opened']);
     });
     check('the folders are there before their counts are read', async (p) => {
-      await open(p, { projects: RECENT, slow: { projects: 700 } });
+      await open(p, { projects: RECENT, hold: ['projects'] });
       await p.see('.wel-recent .text-link :: shop');
       assert.equal(await p.count('.wel-picture'), 0);
+      await letGo(p);
       await p.see('.wel-picture');
     });
     check('without the counts the folders are still listed, and nothing is said about it', async (p) => {

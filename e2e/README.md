@@ -30,6 +30,12 @@ Each file here is a list: `title`, `project` (what `serve` in `lib/start.mjs` ge
 - After each of these the bench waits until the page has drawn (`p.settle`), not for a number of ms; only the wheel and a new
   size of the window have a short pause of their own. What needs an answer of the server comes later: wait for it with
   `p.see` or `p.until` before you read, and with `p.steady` for the place of something that may still move.
+- Wait for something that is true only afterwards. The first row of a table can be the same before a filter has worked, the
+  code of the row before stays until the next one is read, and a list has its first half before its second.
+- A word that stands for a moment ("Reading…", "Copied") can be gone before the first look. Hold the answer until the line
+  has seen it: `told(p, path, { wait: 'open' })` in `rest.mjs`, `hold` and `letGo` in `start.mjs`.
+- What a computer needs in ms is only checked where `CI` is not set. A line may take a minute, or what it says itself:
+  `check(name, run, { most: 240_000 })`.
 - `p.app({ recent })` shows the page as it is in the desktop app; what it asks of the window is in `p.asked`.
 - `p.cutOff()` finds text that is cut off, and `p.nameless()` buttons without a name.
 - An error in the console, an exception or a request that fails makes the line fail. `p.expects('404')` allows one.

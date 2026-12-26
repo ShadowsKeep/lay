@@ -91,6 +91,16 @@ export const hash = (p) => p.js(() => decodeURIComponent(location.hash));
 export const menu = (p) => p.js(() => [...([...document.querySelectorAll('.menu-list')].at(-1)?.children ?? [])].map((row) => (row.matches('.menu-rule') ? '-' : `${row.querySelector('.menu-text').innerText}${row.querySelector('[aria-disabled=true]') ? ' off' : ''}`)));
 export const choose = (p, text) => p.click(`.menu-list .menu-text :: ${text}`);
 export const wait = (p, ms) => p.js((ms) => new Promise((done) => setTimeout(done, ms)), ms);
+/** Keeps what a button says from now on: a word that stands for a moment only can be gone before the first look. */
+export async function listen(p, css) {
+  await p.see(css);
+  await p.js((css) => {
+    const button = document.querySelector(css);
+    window.__said = [];
+    new MutationObserver(() => window.__said.push(button.innerText.trim())).observe(button, { childList: true, characterData: true, subtree: true });
+  }, css);
+}
+export const said = (p, text) => p.until((text) => window.__said.includes(text), { args: [text], what: `the button to say "${text}"` });
 /** The box to tick in a row of "Shown on the Map". */
 export async function tick(p, name) {
   await p.see(`.check-row :: ${name}`);
@@ -262,12 +272,12 @@ export default function ({ group, check }) {
       check(`a double click on ${what} shows its details at least`, async (p) => {
         await open(p);
         await pick(p, id, { times: 2 });
-        await p.see(`.panel .sv-title-name :: ${name}`, { ms: 1500 });
+        await p.see(`.panel .sv-title-name :: ${name}`);
       });
     check('a double click on a line shows its details at least', async (p) => {
       await open(p);
       await pickLine(p, link('http', WEBSITE, STRIPE), { times: 2 });
-      await p.see('.panel .sv-ends', { ms: 1500 });
+      await p.see('.panel .sv-ends');
     });
   });
 

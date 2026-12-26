@@ -315,10 +315,10 @@ export default function ({ group, check }) {
       await openMap(p);
       const arrow = () => p.js(() => { const r = [...document.querySelectorAll('.map .n')].find((e) => e.dataset.nid === 'chunk:apps').querySelector('.n-toggle').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
       await p.click(await arrow());
-      await p.until((id) => [...document.querySelectorAll('.map .n')].some((e) => e.dataset.nid === id), { args: [STORE], ms: 2500, what: 'what is in the folder' });
+      await p.until((id) => [...document.querySelectorAll('.map .n')].some((e) => e.dataset.nid === id), { args: [STORE], what: 'what is in the folder' });
       await still(p, 5);
       await p.click(await arrow());
-      await p.until(() => document.querySelectorAll('.map .n').length === 3, { ms: 2500 });
+      await p.until(() => document.querySelectorAll('.map .n').length === 3);
     });
     check('a file opens into its classes and functions, and a class into its methods', async (p) => {
       await openMap(p, { open: [...TO_SRC, CART] });

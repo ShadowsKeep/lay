@@ -205,15 +205,17 @@ export default function ({ group, check }) {
       await p.size(1400, 420);
       await changes(p);
       assert.deepEqual((await p.texts('.side-bar .rows .row')).map((t) => t.replace(/\s+/g, ' ')), ['Newly Broken 1', 'New Notes 3', 'Fixed 3', 'Links between Folders 2', 'Files and Folders 7', 'Functions and Types 8', 'Links in the Code 15']);
+      // the click marks the last row at first, and a frame later the section
+      const marked = (name) => p.until((name) => document.querySelector('.main .list .tree-row.at')?.innerText.trim().startsWith(name), { args: [name], what: `"${name}" to be the marked row` });
       await p.click(head('Fixed'));
       await p.click('.side-bar .rows .row-text :: Fixed');
-      await wait(p, 250);
+      await marked('Fixed');
       assert.equal(await p.attr(`${LIST} .tree-row.at`, 'aria-expanded'), 'true');
       await p.click('.side-bar .rows .row-text :: Functions and Types');
-      await wait(p, 250);
-      const top = await p.js(() => document.querySelector('.main .tree-row.at').getBoundingClientRect().top - document.querySelector('.main .list').getBoundingClientRect().top);
+      await marked('Functions and Types');
+      const top = (await p.steady(() => 1 + Math.abs(document.querySelector('.main .tree-row.at').getBoundingClientRect().top - document.querySelector('.main .list').getBoundingClientRect().top))) - 1;
       assert.match(await p.text(`${LIST} .tree-row.at`), /^Functions and Types/);
-      assert.ok(Math.abs(top) < 3, `the section stands ${top} dots under the top`);
+      assert.ok(top < 3, `the section stands ${top} dots from the top`);
       assert.match(await p.js(() => document.activeElement.className), /list/);
     });
     check('the bar at the left and Ctrl+Shift+G open it', async (p) => {
@@ -238,6 +240,9 @@ export default function ({ group, check }) {
       await p.goto(at('map', { open: OPEN }));
       await still(p, 8);
       await p.until(() => document.querySelector('.map .d-added'));
+      // the boxes have their colour at once, but the line that is gone needs a new drawing
+      await p.see('.map .e.d-removed');
+      await still(p, 8);
       assert.equal(await paint(p, 'file:apps/store/src/cart/gift.ts'), 'd-added');
       assert.equal(await paint(p, 'file:apps/store/src/cart/price.ts'), 'd-changed');
       assert.equal(await p.count('.map .e.d-removed'), 1);
@@ -247,7 +252,7 @@ export default function ({ group, check }) {
       await p.click('.main .page-h .btn :: Show on the Code Map');
       await p.see('.page-tab.on :: Code map');
       await still(p);
-      await wait(p, 300);
+      await p.until((id) => [...document.querySelectorAll('.map .n')].find((e) => e.dataset.nid === id)?.matches('.d-added, .d-changed'), { args: [APPS], what: 'the colour of the closed folder' });
       assert.ok(await paint(p, APPS), 'the map has three closed boxes, and none of them says that something in it has changed');
     });
     check('under the map stands what each colour means, also of what has changed', async (p) => {

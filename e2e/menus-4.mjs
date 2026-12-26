@@ -46,8 +46,8 @@ export default function ({ group, check }) {
     check('after five seconds the first one is forgotten', async (p) => {
       await open(p);
       await p.press('Ctrl+K');
-      await sleep(5200);
-      assert.equal(await note(p), '');
+      await p.see('.status-note');
+      await p.until(() => !document.querySelector('.status-note'), { what: 'the first key to be forgotten' });
       await p.press('Ctrl+S');
       assert.equal(await p.count('.box'), 0);
     });
@@ -360,12 +360,13 @@ export default function ({ group, check }) {
     check('counts the problems of the parts also when the parts were read after a page about code was opened', async (p) => {
       await answers(p, META, `(m) => { if (!window.__read) m.parts = { state: 'pending' }; }`);
       await p.goto('#tab=map');
+      await p.see(item('parts'));
       assert.equal((await texts(p)).parts, 'Reading your parts');
       await sleep(700);
       await p.js('window.__read = true');
       await p.click(item('reload'));
       await p.until(() => !document.querySelector('.status-item[data-id=parts]'), { what: 'the parts to be read' });
-      await p.until(() => document.querySelector('.status-item[data-id=problems]').getAttribute('aria-label') === '1 error', { ms: 2000, what: '1 error in the status bar, which says "No problems"' });
+      await p.until(() => document.querySelector('.status-item[data-id=problems]').getAttribute('aria-label') === '1 error', { what: '1 error in the status bar, which says "No problems"' });
     });
     check('a new scan that failed: "Not updated", with the reason', async (p) => {
       await answers(p, META, (m) => Object.assign(m, { refreshFailed: 'The folder is gone.' }));
