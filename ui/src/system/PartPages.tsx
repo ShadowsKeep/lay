@@ -1,6 +1,6 @@
 /** The pages of the System place that are not the map: functions and routes, fields, timers. */
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { useWithTraffic } from '../live/useLive';
-import { useLeftMeanwhile } from '../frame/use';
 import type { PageRef } from '../pages';
 import { back, closePage, openPage, useStore } from '../state';
 import { pageKey } from '../tabs';
@@ -20,11 +20,22 @@ export function PartPages({ page }: { page: PageRef }) {
   const { model, asking } = useWithTraffic(parts.model);
   const pending = useStore((s) => s.meta?.parts?.state === 'pending');
   const there = model && partOn(page, model, asking || pending || parts.loading);
-  const quiet = useLeftMeanwhile(there !== 'here', pageKey(page));
+  // The page of the functions has the focus as soon as it is opened. While it is read its box keeps it, and when it is
+  // there it goes on from that box only: the person can be in a menu, the search or a list by then.
+  const box = useRef<HTMLDivElement>(null);
+  const waits = there !== 'here';
+  const opened = useStore((s) => s.main);
+  useLayoutEffect(() => {
+    if (waits && page.kind === 'function') box.current?.focus({ preventScroll: true });
+  }, [opened]);
+  const waited = useRef('');
+  const at = document.activeElement;
+  const quiet = !waits && waited.current === pageKey(page) && !!at && at !== document.body && !box.current?.contains(at);
+  waited.current = waits ? pageKey(page) : '';
   const canGoBack = useStore((s) => s.historyIndex > 0);
   const onBack = canGoBack ? back : undefined;
   return (
-    <div class="system-view" tabIndex={-1}>
+    <div class="system-view" tabIndex={-1} ref={box}>
       {!model ? (
         <PartsState error={parts.error} />
       ) : there !== 'here' ? (

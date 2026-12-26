@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1767 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1774 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -193,7 +193,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The problems
 
-`code-4.mjs`, 58 lines
+`code-4.mjs`, 60 lines
 
 
 ### The page
@@ -249,7 +249,9 @@ do not change it by hand. How it works is in [README.md](README.md).
 - a problem that is gone takes its code with it, which does not open by itself when the problem comes back
 - a click that comes at once after the code was closed opens the code of its row
 - a filter that hides the picked problem for a moment gives its code back
-- the code of a problem between the parts is that of the file now, also when the parts stay the same
+- the code of a problem between the parts in lay.ts is that of the file now, also when the parts stay the same
+- the code of a problem between the parts in docker-compose.yml is that of the file now, also when the parts stay the same
+- while the parts cannot be read again, the code of a problem between them stays with its line
 - on the page All code a click picks its row, and a double click goes to the map
 - the filter and the three signs, and "Clear Filters"
 - Escape empties its filter
@@ -856,7 +858,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## What is left: Welcome, addresses, saved things, answers that are late, wrong or in part, menu key, touch, copying
 
-`rest.mjs`, 146 lines
+`rest.mjs`, 151 lines
 
 
 ### Welcome of an open project
@@ -1012,6 +1014,11 @@ do not change it by hand. How it works is in [README.md](README.md).
 - Functions and routes, from the side bar
 - Functions and routes, from the side bar, also when it has to be read first
 - Functions and routes, from the find field of the System map
+- Functions and routes, after a click on its row while it is read
+- Functions and routes, after a click on its tab while it is read
+- Functions and routes, after a click on the page itself while it is read
+- Functions and routes, after a page whose function is gone
+- a function that is gone for one scan does not take the focus when it is back
 - the page of a function, from Go > Back: Escape goes back from it
 
 ### The keys of a Mac

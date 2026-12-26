@@ -145,10 +145,12 @@ jobs:
           there=$(gh release view "$RELEASE" --json assets --jq '.assets[].name')
           if grep -qx SHA256SUMS <<<"$there"; then
             gh release download "$RELEASE" --pattern SHA256SUMS --output before
-          else
+          elif [ -n "$there" ]; then
             # a try that broke off had taken the old one away: made again from what is on the release
             gh release download "$RELEASE" --dir all
             (cd all && sha256sum *) > before
+          else
+            touch before
           fi
           # a second try replaces the installer, so its old line goes
           { grep -v '\.dmg$' before || true; sha256sum *.dmg; } > SHA256SUMS

@@ -1,7 +1,9 @@
 /** The problems: the page, its side bar and the panel. The shop of code.mjs has some of every kind. */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { sleep } from './lib/browser.mjs';
 import { serve } from './lib/start.mjs';
 import { told } from './rest.mjs';
 import { CART, INDEX_TS, NAMES, NET, at, choose, hash, menu, net, shop, still, tick, ticked, wait, wheelToEnd } from './code.mjs';
@@ -467,23 +469,47 @@ export default function ({ group, check }) {
       await p.see('.panel .list-code');
       assert.match(await code(p, '.panel'), /nothingHere/);
     });
-    check('the code of a problem between the parts is that of the file now, also when the parts stay the same', async (p) => {
-      const own = await serve({ ...project, args: ['--watch'] });
-      const file = path.join(own.project, 'lay.ts');
+    // the first is code too, the second is read for the parts alone
+    for (const [name, of, mark] of [['lay.ts', 'hooks.slack', '//'], ['docker-compose.yml', 'mail-box', '#']])
+      check(`the code of a problem between the parts in ${name} is that of the file now, also when the parts stay the same`, async (p) => {
+        const own = await serve({ ...project, args: ['--watch'], prepare: async (to) => { await shop(to); appendFileSync(path.join(to, 'docker-compose.yml'), '  mail:\n    image: mail:1\n    depends_on: [mail-box]\n    # the end\n'); } });
+        try {
+          await p.goto(`${own.url}#tab=map`);
+          await panel(p);
+          await p.fill('.panel-filter', of);
+          await p.click(`${PANEL} [aria-level="2"] .row-text`);
+          await p.see('.panel .list-code .sv-src-hl');
+          const file = path.join(own.project, name);
+          const lines = readFileSync(file, 'utf8').split('\n');
+          lines[await p.js(() => Number(document.querySelector('.panel .list-code .sv-src-hl .sv-src-n').innerText))] += ` ${mark} changed meanwhile`;
+          writeFileSync(file, lines.join('\n'));
+          await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code')?.innerText));
+          assert.ok((await p.text('.panel .list-code .sv-src-hl')).includes(of));
+        } finally {
+          await own.stop();
+        }
+      });
+    check('while the parts cannot be read again, the code of a problem between them stays with its line', async (p) => {
+      const place = mkdtempSync(path.join(tmpdir(), 'lay-page-'));
+      const config = path.join(place, 'mine.json');
+      writeFileSync(config, '{}');
+      const own = await serve({ ...project, args: ['--watch', '--config', config] });
       try {
         await p.goto(`${own.url}#tab=map`);
         await panel(p);
         await p.fill('.panel-filter', 'hooks.slack');
         await p.click(`${PANEL} [aria-level="2"] .row-text`);
         await p.see('.panel .list-code .sv-src-hl');
-        const lines = readFileSync(file, 'utf8').split('\n');
-        const at = await p.js(() => Number(document.querySelector('.panel .list-code .sv-src-hl .sv-src-n').innerText));
-        lines[at] += ' // changed meanwhile';
-        writeFileSync(file, lines.join('\n'));
-        await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code')?.innerText));
+        writeFileSync(config, '{');
+        const file = path.join(own.project, 'lay.ts');
+        writeFileSync(file, `\n${readFileSync(file, 'utf8')}`);
+        await p.see('.status-item :: Old parts', { ms: 15000 });
+        // time for an answer that should not come
+        await sleep(500);
         assert.match(await p.text('.panel .list-code .sv-src-hl'), /hooks\.slack\.com/);
       } finally {
         await own.stop();
+        rmSync(place, { recursive: true, force: true });
       }
     });
     check('on the page All code a click picks its row, and a double click goes to the map', async (p) => {

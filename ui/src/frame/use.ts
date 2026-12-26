@@ -59,23 +59,6 @@ function isTyping(t: EventTarget | null): boolean {
   return t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
 }
 
-/**
- * Did the person go somewhere else while a page waited for what it shows? Then the page leaves the focus there when it comes.
- * `page`: its name, for one that is opened while the one before it still waits.
- */
-export function useLeftMeanwhile(waits: boolean, page: string): boolean {
-  /** What had the focus when the wait began. */
-  const began = useRef<{ page: string; at: Element | null } | undefined>(undefined);
-  const now = document.activeElement;
-  if (waits) {
-    if (began.current?.page !== page) began.current = { page, at: now };
-    return false;
-  }
-  const left = !!began.current && !!now && now !== document.body && now !== began.current.at;
-  began.current = undefined;
-  return left;
-}
-
 /** No menu of the browser (Back, Save As, Print), as in a window of its own. It stays where it is of use: in a field, on a link and on chosen text. */
 export function useNoBrowserMenu(): void {
   useLayoutEffect(() => {

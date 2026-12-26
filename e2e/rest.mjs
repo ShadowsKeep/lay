@@ -1007,6 +1007,38 @@ export default function ({ group, check }) {
       await p.see('.pages .rp-search');
       assert.equal(await held(p, '.rp-search'), true);
     });
+    for (const [what, target] of [['a click on its row', '.side-bar .rows .row :: Functions and routes'], ['a click on its tab', '.page-tab.on'], ['a click on the page itself', '.pages .system-view']])
+      check(`Functions and routes, after ${what} while it is read`, async (p) => {
+        await told(p, '/system', { wait: 'open' });
+        await p.goto('#tab=function', { ready: '' });
+        await p.see('.page-tab.on');
+        await p.click(target);
+        await p.js(() => window.__open());
+        await p.see('.pages .rp-search');
+        assert.equal(await held(p, '.rp-search'), true);
+      });
+    check('Functions and routes, after a page whose function is gone', async (p) => {
+      // it says so with the same box as a page that is on its way
+      await p.goto('#tab=function&sys=fn:gone', { ready: '' });
+      await p.see('.waiting :: This is no longer in the scan.');
+      await p.click('.side-bar .rows .row :: Functions and routes');
+      await p.see('.pages .rp-search');
+      assert.equal(await held(p, '.rp-search'), true);
+    });
+    check('a function that is gone for one scan does not take the focus when it is back', async (p) => {
+      await told(p, '/system', { change: (m) => (window.__less ? { ...m, nodes: m.nodes.filter((n) => !n.id.endsWith('/label-on-parcel')) } : m) });
+      // without a click: the focus stays in the filter
+      const again = (less) => p.js((less) => { window.__less = less; [...document.querySelectorAll('.status-item')].find((e) => e.innerText.trim() === 'Reload').click(); }, less);
+      await p.goto(`#tab=function&sys=${encodeURIComponent(sys.LABEL)}`);
+      await p.see('.pages .sv-page');
+      await p.press('Ctrl+Shift+M');
+      await p.click('.panel-filter');
+      await again(true);
+      await p.see('.waiting :: This is no longer in the scan.');
+      await again(false);
+      await p.see('.pages .sv-page');
+      assert.equal(await held(p, '.panel-filter'), true);
+    });
     check('the page of a function, from Go > Back: Escape goes back from it', async (p) => {
       await p.goto('#tab=function');
       await p.click('.rp-pick');

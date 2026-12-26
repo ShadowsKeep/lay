@@ -9,6 +9,7 @@ import { openInEditor } from '../editor';
 import { Rows, rowId } from '../frame/Rows';
 import { Icon, type IconName } from '../frame/icons';
 import { hasDetailsColumn, openMenu, selectEntity, store, useStore } from '../state';
+import { useSystem } from '../system/data';
 import { showOnMap } from '../system/PartsTree';
 import { screen } from '../system/screen';
 import { countsOf, kindName, PART, problemFiles, problemKinds, type Problem } from './problems';
@@ -57,10 +58,12 @@ export function ProblemList({ label, list, all, by, below, children }: { label: 
   useLayoutEffect(() => {
     if (gone) setPicked(undefined);
   }, [gone]);
-  // its code is read again when it is found anew. The parts come after the code: until then the line of one between them is that of before
-  const reading = useStore((s) => s.meta?.parts?.state === 'pending');
-  const from = useRef(shown);
-  if (!reading || from.current?.id !== shown?.id || !shown?.id.startsWith(PART)) from.current = shown;
+  // Its code is read again when it is found anew. Those between the parts come after those in the code, and are the same
+  // objects when nothing changed for them: what counts is when the parts were read, once they are here.
+  const { loading } = useSystem(false);
+  const partsRead = useStore((s) => s.meta?.parts?.generatedAt);
+  const parts = useRef(partsRead);
+  if (!loading) parts.current = partsRead;
   const keyOf = (row: (typeof rows)[number] | undefined): string => (row ? (row.problem ? `problem ${row.problem.id}` : `group ${row.group.key}`) : '');
   const at = mark ? rows.findIndex((r) => keyOf(r) === mark) : -1;
   const setAt = (i: number) => setMark(keyOf(rows[i]));
@@ -175,7 +178,7 @@ export function ProblemList({ label, list, all, by, below, children }: { label: 
       >
         {children}
       </Rows>
-      {shown ? <CodeBelow of={shown.id} sites={[shown]} from={from.current} onClose={() => setPicked(undefined)} /> : null}
+      {shown ? <CodeBelow of={shown.id} sites={[shown]} from={shown.id.startsWith(PART) ? parts.current : shown} onClose={() => setPicked(undefined)} /> : null}
       <p class="sr" role="status">
         {n.error} errors, {n.warn} warnings, {n.info} notes
       </p>
