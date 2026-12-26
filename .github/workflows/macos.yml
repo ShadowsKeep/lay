@@ -27,11 +27,37 @@ env:
   RELEASE: ${{ inputs.release || github.event.release.tag_name }}
 
 jobs:
+  # On their own, so that a line that fails does not hide whether the installer can be made, and can be tried again alone
+  pages:
+    name: Test the pages (${{ matrix.part }} of 2)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE && format('refs/tags/{0}', env.RELEASE) || github.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run --if-present test:page -- --part ${{ matrix.part }}/2
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: page-tests-macOS-${{ matrix.part }}
+          if-no-files-found: ignore
+          path: e2e/out
+
   build:
     name: Test and build
     runs-on: macos-latest
-    # the page tests alone take some 35 minutes, and one free Mac is hard enough to get
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,8 +91,6 @@ jobs:
           npm run build
       - name: Test lay
         run: npm test
-      - name: Test the pages
-        run: npm run --if-present test:page
       - name: Test the app
         working-directory: desktop
         run: |
@@ -99,17 +123,11 @@ jobs:
           name: lay-desktop-macOS
           if-no-files-found: error
           path: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: page-tests-macOS
-          if-no-files-found: ignore
-          path: e2e/out
 
   add:
     name: Add the installer to the release
     if: inputs.release || github.event_name == 'release'
-    needs: build
+    needs: [pages, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
