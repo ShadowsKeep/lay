@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1774 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1777 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -193,7 +193,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The problems
 
-`code-4.mjs`, 60 lines
+`code-4.mjs`, 61 lines
 
 
 ### The page
@@ -251,6 +251,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - a filter that hides the picked problem for a moment gives its code back
 - the code of a problem between the parts in lay.ts is that of the file now, also when the parts stay the same
 - the code of a problem between the parts in docker-compose.yml is that of the file now, also when the parts stay the same
+- without --watch too the code of a problem between the parts is that of the file after Reload
 - while the parts cannot be read again, the code of a problem between them stays with its line
 - on the page All code a click picks its row, and a double click goes to the map
 - the filter and the three signs, and "Clear Filters"
@@ -858,7 +859,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## What is left: Welcome, addresses, saved things, answers that are late, wrong or in part, menu key, touch, copying
 
-`rest.mjs`, 151 lines
+`rest.mjs`, 153 lines
 
 
 ### Welcome of an open project
@@ -1018,6 +1019,8 @@ do not change it by hand. How it works is in [README.md](README.md).
 - Functions and routes, after a click on its tab while it is read
 - Functions and routes, after a click on the page itself while it is read
 - Functions and routes, after a page whose function is gone
+- a page that waits, or whose function is gone, takes nothing when another tab is closed or its own is kept
+- a search that is opened before the saved tabs are back keeps the focus
 - a function that is gone for one scan does not take the focus when it is back
 - the page of a function, from Go > Back: Escape goes back from it
 

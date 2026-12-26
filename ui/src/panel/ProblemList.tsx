@@ -58,12 +58,13 @@ export function ProblemList({ label, list, all, by, below, children }: { label: 
   useLayoutEffect(() => {
     if (gone) setPicked(undefined);
   }, [gone]);
-  // Its code is read again when it is found anew. Those between the parts come after those in the code, and are the same
-  // objects when nothing changed for them: what counts is when the parts were read, once they are here.
-  const { loading } = useSystem(false);
-  const partsRead = useStore((s) => s.meta?.parts?.generatedAt);
-  const parts = useRef(partsRead);
-  if (!loading) parts.current = partsRead;
+  // Its code is read again when it is found anew. One between the parts comes after those in the code, and its line is only
+  // right from then on: what counts is a new scan of the parts, or a new answer, once it is here.
+  const { model, loading } = useSystem(false);
+  const scanned = useStore((s) => s.meta?.parts?.generatedAt);
+  const read = useMemo(() => ({}), [model, scanned]);
+  const parts = useRef(read);
+  if (!loading) parts.current = read;
   const keyOf = (row: (typeof rows)[number] | undefined): string => (row ? (row.problem ? `problem ${row.problem.id}` : `group ${row.group.key}`) : '');
   const at = mark ? rows.findIndex((r) => keyOf(r) === mark) : -1;
   const setAt = (i: number) => setMark(keyOf(rows[i]));

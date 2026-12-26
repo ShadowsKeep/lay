@@ -25,6 +25,7 @@ export default function ({ group, check }) {
         await p.see('.live-empty :: Every call in this time has its place on the map.');
         assert.match(said, /lay live run "--" /, 'PowerShell takes a bare -- away (docs/LIVE.md)');
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });
@@ -40,6 +41,7 @@ export default function ({ group, check }) {
           await p.see('.live-result-fail :: Nothing tested');
           assert.match(await p.text('.live-tests'), says);
         } finally {
+          p.serverStops();
           await own.stop();
         }
       }
@@ -83,6 +85,7 @@ export default function ({ group, check }) {
           return Math.abs(last - all) <= 2 && last <= box + 2;
         }, { what: 'the last call at the end of the list' });
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });

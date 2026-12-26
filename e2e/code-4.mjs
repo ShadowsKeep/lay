@@ -486,9 +486,27 @@ export default function ({ group, check }) {
           await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code')?.innerText));
           assert.ok((await p.text('.panel .list-code .sv-src-hl')).includes(of));
         } finally {
+          p.serverStops();
           await own.stop();
         }
       });
+    check('without --watch too the code of a problem between the parts is that of the file after Reload', async (p, server) => {
+      const file = path.join(server.project, 'lay.ts');
+      const was = readFileSync(file, 'utf8');
+      try {
+        await p.goto(at('map'));
+        await panel(p);
+        await p.fill('.panel-filter', 'hooks.slack');
+        await p.click(`${PANEL} [aria-level="2"] .row-text`);
+        await p.see('.panel .list-code .sv-src-hl');
+        writeFileSync(file, was.replace(/^(.*hooks\.slack\.com.*)$/m, '$1 // changed meanwhile'));
+        await p.click('.status-item :: Reload');
+        await p.until(() => /changed meanwhile/.test(document.querySelector('.panel .list-code .sv-src-hl')?.innerText));
+      } finally {
+        writeFileSync(file, was);
+        await p.click('.status-item :: Reload');
+      }
+    });
     check('while the parts cannot be read again, the code of a problem between them stays with its line', async (p) => {
       const place = mkdtempSync(path.join(tmpdir(), 'lay-page-'));
       const config = path.join(place, 'mine.json');
@@ -508,6 +526,7 @@ export default function ({ group, check }) {
         await sleep(500);
         assert.match(await p.text('.panel .list-code .sv-src-hl'), /hooks\.slack\.com/);
       } finally {
+        p.serverStops();
         await own.stop();
         rmSync(place, { recursive: true, force: true });
       }

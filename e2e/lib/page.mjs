@@ -75,8 +75,12 @@ export class Page {
   expects(...patterns) {
     this.expected.push(...patterns);
   }
+  /** Its server stops now, and the page may still ask it something: from here on a question without an answer is no fault. */
+  serverStops() {
+    this.stopsAt ??= this.problems.length;
+  }
   get unexpected() {
-    return this.problems.filter((text) => !this.expected.some((e) => (typeof e === 'string' ? text.includes(e) : e.test(text))));
+    return this.problems.filter((text, i) => !(i >= this.stopsAt && /net::ERR_|Failed to load resource/.test(text)) && !this.expected.some((e) => (typeof e === 'string' ? text.includes(e) : e.test(text))));
   }
 
   /** Code that runs in the page before its own. */

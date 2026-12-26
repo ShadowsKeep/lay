@@ -1025,6 +1025,34 @@ export default function ({ group, check }) {
       await p.see('.pages .rp-search');
       assert.equal(await held(p, '.rp-search'), true);
     });
+    check('a page that waits, or whose function is gone, takes nothing when another tab is closed or its own is kept', async (p) => {
+      await p.goto('#tab=system');
+      await p.press('2');
+      await p.goto('#tab=function&sys=fn:gone', { ready: '' });
+      await p.see('.waiting :: This is no longer in the scan.');
+      await p.press('Ctrl+Shift+M');
+      await p.click('.panel-filter');
+      // the middle button closes a tab and does not move the focus
+      await p.click('.page-tab:not(.on)', { button: 'middle' });
+      assert.equal(await held(p, '.panel-filter'), true);
+      await p.press('Ctrl+K Enter');
+      assert.equal(await held(p, '.panel-filter'), true);
+    });
+    check('a search that is opened before the saved tabs are back keeps the focus', async (p) => {
+      await p.goto('#tab=map');
+      await p.goto('#tab=function');
+      await p.until(() => document.querySelectorAll('.page-tab').length === 2);
+      await told(p, '/meta', { wait: 'open' });
+      await told(p, '/system', { wait: 600000 });
+      p.ready = '';
+      await p.reload();
+      await p.see('.page-tab.on :: Functions and routes');
+      await p.press('Ctrl+P');
+      await p.see('.pal');
+      await p.js(() => window.__open());
+      await p.until(() => document.querySelectorAll('.page-tab').length === 2);
+      assert.equal(await held(p, '.pal-in input'), true);
+    });
     check('a function that is gone for one scan does not take the focus when it is back', async (p) => {
       await told(p, '/system', { change: (m) => (window.__less ? { ...m, nodes: m.nodes.filter((n) => !n.id.endsWith('/label-on-parcel')) } : m) });
       // without a click: the focus stays in the filter

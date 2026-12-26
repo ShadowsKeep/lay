@@ -306,6 +306,7 @@ export default function ({ group, check }) {
           assert.equal(await p.js('window.__same'), true);
           assert.equal(await heading(p), 'Stripe');
         } finally {
+          p.serverStops();
           await first.stop();
           await second?.stop();
         }
@@ -323,6 +324,7 @@ export default function ({ group, check }) {
         await wait(p, 300);
         assert.equal(await p.js((at) => { const e = document.querySelector(at); const r = e.getBoundingClientRect(); return !e.inert && r.width > 0 && r.right <= innerWidth && r.bottom <= innerHeight; }, status('offline')), true);
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });
@@ -342,6 +344,7 @@ export default function ({ group, check }) {
         await onMap(p, 'mailer', true, 30_000);
         assert.equal(await p.js('window.__same'), undefined);
       } finally {
+        p.serverStops();
         await first.stop();
         await second?.stop();
       }
@@ -353,6 +356,7 @@ export default function ({ group, check }) {
         await p.see(row('shop-website'));
         await p.until((at) => document.querySelector(at)?.innerText.replace(/\s+/g, ' ') === '1 0', { args: [status('problems')], what: 'the error in lay.ts' });
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });

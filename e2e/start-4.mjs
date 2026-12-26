@@ -469,6 +469,7 @@ export default function ({ group, check }) {
         await p.see('.live-chip :: silent');
         assert.match(await p.text('.live-detail'), /Coverage: fully observable/);
       } finally {
+        p.serverStops();
         await own.stop();
       }
     });
