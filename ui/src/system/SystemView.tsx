@@ -431,6 +431,7 @@ export function SystemView(props: SystemViewProps) {
     center = (
       <Canvas
         key={focusMode ? `focus ${placeString(place) ?? ''}` : 'map'}
+        active={props.active}
         view={view}
         columns={focusMode ? columns : undefined}
         styles={model.styles}

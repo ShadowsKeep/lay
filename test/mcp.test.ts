@@ -681,7 +681,7 @@ describe('what leaves the server', () => {
 describe('the scan tool', () => {
   /** Stands in for the CLI: records what it was asked and does as told. */
   const FAKE = `import { writeFileSync } from 'node:fs';
-writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, noRespawn: process.env.LAY_NO_RESPAWN }));
+writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, noRespawn: process.env.LAY_NO_RESPAWN, threads: process.env.UV_THREADPOOL_SIZE }));
 process.stderr.write('analyzing\\n');
 if (process.env.FAKE_MODE === 'hang') setInterval(() => {}, 1000);
 else if (process.env.FAKE_MODE === 'fail') { process.stderr.write('lay: it broke\\n'); process.exitCode = 1; }
@@ -726,8 +726,9 @@ else setTimeout(() => {
     const data = JSON.parse(answer.result.content[0].text);
     expect(data).toMatchObject({ files: 1, symbols: 2, ageSeconds: 0, system: { nodes: 3, links: 4, issues: 0 } });
     expect(data.system.file).toBeUndefined();
-    const { argv, noRespawn } = await s.asked();
+    const { argv, noRespawn, threads } = await s.asked();
     expect(noRespawn).toBe('1');
+    expect(threads).toBe('16');
     expect(argv[0]).toBe('scan');
     expect(path.resolve(argv[1])).toBe(path.resolve(big));
     expect(argv).toEqual(expect.arrayContaining(['--json', '--exclude=gen', '--typecheck=off', '--no-local-packs']));

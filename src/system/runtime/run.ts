@@ -234,7 +234,7 @@ export async function runSystem(options: RunOptions): Promise<SystemModel> {
       owners.resolvePending();
     }
   } finally {
-    core.parsers.dispose();
+    core.dispose();
   }
 
   if (core.refused.size) {

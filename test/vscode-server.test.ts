@@ -84,7 +84,7 @@ describe('LayServers', () => {
     children[0]!.out(LINE);
     await expect(url).resolves.toBe('http://127.0.0.1:4778');
     expect(calls[0]).toMatchObject({ command: 'C:/VS Code/Code.exe', args: ['ext/lay/dist/cli.js', 'serve', '/w/shop', '--watch'] });
-    expect(calls[0]!.options.env).toMatchObject({ KEEP: 'me', ELECTRON_RUN_AS_NODE: '1', LAY_EXIT_WITH_PARENT: '1', LAY_NO_RESPAWN: '1' });
+    expect(calls[0]!.options.env).toMatchObject({ KEEP: 'me', ELECTRON_RUN_AS_NODE: '1', LAY_EXIT_WITH_PARENT: '1', LAY_NO_RESPAWN: '1', UV_THREADPOOL_SIZE: '16' });
     expect(calls[0]!.options).toMatchObject({ cwd: storage, stdio: 'pipe', windowsHide: true });
     expect(calls[0]!.options).not.toHaveProperty('shell');
     expect(existsSync(storage)).toBe(true);

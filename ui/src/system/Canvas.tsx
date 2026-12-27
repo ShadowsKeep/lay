@@ -5,6 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { iconPath } from '../frame/icons';
+import { isStep, nextBox } from '../map/step';
 import { useStore } from '../state';
 import { IconButton } from '../frame/TitleRow';
 import type { SystemModel } from '../../../src/system/types';
@@ -19,6 +20,7 @@ import {
   HEADER_H,
   NAME_X,
   SMALL,
+  TALL_H,
   anchorTransform,
   arrowHead,
   boxEnd,
@@ -68,11 +70,12 @@ export interface CanvasProps {
   /** Return true when a click on a line was handled. */
   onEdge?: (edge: ViewEdge) => boolean;
   onEdgeOpen?: (edge: ViewEdge) => void;
-  /**
-   * Part of a scrolling page: the diagram scales with the page width (not below readable, then it scrolls
-   * sideways), and the wheel and the page keep scrolling. No pan, zoom or fit.
-   */
+  /** Part of a page that scrolls: opened, all its words can be read, and where the wheel has nothing left to move here it moves the page. */
   page?: boolean;
+  /** False while it is drawn but not shown: the commands to zoom are for another map then. */
+  active?: boolean;
+  /** Go from box to box with the arrow keys; Enter and Space open. */
+  onStep?: (id: string) => void;
   /** What the picture shows, for screen readers. */
   label?: string;
 }
@@ -90,7 +93,7 @@ interface Laid {
   key: string;
 }
 
-export function Canvas({ view, styles, highlight, textActive, live, focus, fitToken, onSelect, onToggle, onOpen, onMenu, showKey = true, columns, onEdge, onEdgeOpen, page, label }: CanvasProps) {
+export function Canvas({ view, styles, highlight, textActive, live, focus, fitToken, onSelect, onToggle, onOpen, onMenu, showKey = true, columns, onEdge, onEdgeOpen, page, active = true, onStep, label }: CanvasProps) {
   const key = useMemo(
     () =>
       columns
@@ -161,7 +164,6 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     hideTip();
   };
   const fit = () => {
-    if (page) return;
     const l = laidRef.current?.layout;
     const { w, h } = viewport();
     if (!l || !w || !h) return;
@@ -171,7 +173,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
       const all = Math.min(1, wide, (h - 64) / l.height);
       // opened, it is never smaller than readable: a tall list starts at its top and is scrolled
       const k = Math.min(1, Math.max(READABLE_K, all));
-      const scale = asWhole.current ? Math.max(MIN_K, all) : wide < k ? Math.max(NARROW_K, wide) : k;
+      const scale = asWhole.current ? Math.max(MIN_K, all) : wide < k ? Math.max(page ? READABLE_K : NARROW_K, wide) : k;
       tf.current = { k: scale, x: Math.max(8, (w - l.width * scale) / 2), y: l.height * scale + 44 <= h ? Math.max(20, (h - l.height * scale) / 2) : 20 };
     } else tf.current = fitTransform(l.width, l.height, w, Math.max(h - KEY_ROOM, h / 2));
     applyTf();
@@ -259,6 +261,8 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     }
     if (first || autoFit.current) {
       fit();
+      // a person who goes by keys opened a list at the end of a high drawing: they stay there
+      if (page) reveal(pickedNow.current);
       return;
     }
     applyTf();
@@ -278,9 +282,9 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
   const zoomToken = useStore((s) => s.zoomToken);
   const zoomed = useRef(zoomToken.n);
   useEffect(() => {
-    if (zoomToken.n === zoomed.current || page) return;
+    if (zoomToken.n === zoomed.current) return;
     zoomed.current = zoomToken.n;
-    zoom(zoomToken.by);
+    if (active) zoom(zoomToken.by);
   }, [zoomToken]);
 
   useEffect(() => {
@@ -303,9 +307,9 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
 
   useEffect(() => {
     const el = wrapRef.current;
-    if (!el || page) return;
+    if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
+      if (!page) e.preventDefault();
       // the focus views read like a page: the wheel scrolls, ctrl + wheel (or pinch) zooms
       if (columnsRef.current && !e.ctrlKey && !e.metaKey) {
         const step = e.deltaMode === 1 ? 20 : 1;
@@ -313,9 +317,12 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
         if (!l) return;
         const { x, y, k } = tf.current;
         const next = { k, x: scrolledTo(x, e.deltaX * step, l.width * k, el.clientWidth, 8, 8), y: scrolledTo(y, e.deltaY * step, l.height * k, el.clientHeight) };
-        if (next.x !== x || next.y !== y) moveTo(next);
+        if (next.x === x && next.y === y) return;
+        e.preventDefault();
+        moveTo(next);
         return;
       }
+      e.preventDefault();
       const rect = el.getBoundingClientRect();
       const cx = e.clientX - rect.left;
       const cy = e.clientY - rect.top;
@@ -338,13 +345,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     const el = tipRef.current;
     if (!el || grab.moved.current) return;
     const m = e.labelAt ?? midpoint(e.points);
-    let t = tf.current;
-    if (page && svgRef.current && wrapRef.current && laidRef.current) {
-      // the browser scales the picture: read the scale and offset off the drawn element
-      const svg = svgRef.current.getBoundingClientRect();
-      const wrap = wrapRef.current.getBoundingClientRect();
-      t = { k: svg.width / laidRef.current.layout.width, x: svg.left - wrap.left + wrapRef.current.scrollLeft, y: svg.top - wrap.top };
-    }
+    const t = tf.current;
     const deco = live?.edges.get(e.key);
     const words = ve.tip ?? (ve.dashed ? 'saving a record starts it' : ve.plain ? '' : edgeLabel(ve, styles));
     el.textContent = [words, deco?.label].filter(Boolean).join(' · ');
@@ -375,6 +376,16 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
   const layout = laid?.layout;
   const names = (id: string) => laidNodes.current.get(id)?.node.name ?? nodesNow.get(id)?.node.name ?? id;
 
+  /**
+   * A click that changes the whole picture ("+ 4 more") was the first of a double click: its second half would hit
+   * whatever stands there now. It counts once.
+   */
+  const turned = useRef(false);
+  const onceOnly = (e: MouseEvent) => {
+    if (e.detail < 2) turned.current = false;
+    else if (turned.current) e.stopPropagation();
+  };
+
   const nodeEl = (p: SysPNode) => {
     const vn = vnOf(p);
     const badge = live?.nodes.get(p.id);
@@ -385,8 +396,10 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
           vn={vn}
           styles={styles}
           cls={`${nodeClass(vn, nodeState(p.id))} ${liveNodeClass(badge)}${vn.tone ? ` sn-tone-${vn.tone}` : ''}${vn.action ? ' sn-go' : ''}`}
-          once={!!page || vn.action === 'more' || vn.action === 'list'}
-          onClick={() => onSelect({ type: 'node', id: p.id })}
+          onClick={() => {
+            turned.current = vn.action === 'more' || vn.action === 'list';
+            onSelect({ type: 'node', id: p.id });
+          }}
           onOpen={() => (vn.expandable ? toggle(p, vn) : onOpen?.(p.id))}
           onToggle={() => toggle(p, vn)}
           onMenu={onMenu && ((e) => onMenu(e, { node: p.id }))}
@@ -417,23 +430,69 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
     return { text, at: part };
   };
 
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!onStep || e.ctrlKey || e.altKey || e.metaKey) return;
+    // a box that says there is nothing is no stop
+    const boxes = layout?.nodes.filter((n) => vnOf(n).action) ?? [];
+    const at = boxes.find((n) => highlight?.selected.has(n.id));
+    if (isStep(e.key)) {
+      const to = nextBox(boxes, at?.id, e.key);
+      if (!to) return;
+      onStep(to);
+      reveal([to]);
+    } else if ((e.key === 'Enter' || e.key === ' ') && at) onOpen?.(at.id);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  /** Of what is drawn once for several lines: lit when one of them is. */
+  const shared = (keys: readonly string[]): VisualState => {
+    const lit = keys.some((k) => highlight?.near.has(k) || highlight?.edges.has(k));
+    return { selected: false, neighbour: lit, dimmed: !!highlight && !lit, textActive: false };
+  };
+  const lookOf = (ve: ViewEdge) => `${ve.dashed ? ' se-dash' : ''}${ve.plain ? ' se-plain' : ''}${ve.weak ? ' se-weak' : ''}`;
+  /** A piece of line that lines share: all of them look the same. */
+  const pieceEl = (key: string, keys: readonly string[], draw: (ve: ViewEdge) => preact.ComponentChildren) => {
+    const ve = edgesByKey.get(keys[0]);
+    if (!ve) return null;
+    return (
+      <g key={key} class={`${edgeClass(ve, shared(keys))} se-piece${lookOf(ve)}`}>
+        {draw(ve)}
+      </g>
+    );
+  };
+  const edgesByKey = new Map(layout?.wires ? layout.edges.map((e) => [e.key, veOf(e)]) : []);
+  /** What is lit is drawn last: over what is not. */
+  const litLast = <T extends { edges: string[] }>(all: readonly T[]): T[] => [...all].sort((a, b) => Number(shared(a.edges).neighbour) - Number(shared(b.edges).neighbour));
+
   return (
-    <div class={`sv-canvas${page ? ' sv-canvas-page' : ''}`} ref={wrapRef}>
+    <div class="sv-canvas" ref={wrapRef} onClickCapture={onceOnly} onDblClickCapture={onceOnly}>
       <svg
         ref={svgRef}
         class="sv-svg"
-        role="img"
-        aria-label={label ?? 'How the parts connect'}
-        viewBox={page && layout ? `0 0 ${layout.width} ${layout.height}` : undefined}
-        style={page && layout ? { maxWidth: `${layout.width}px`, minWidth: `${Math.round(layout.width * NARROW_K)}px` } : undefined}
-        {...(page ? {} : grab.on)}
+        // lower case: in an SVG the other way of writing it is no attribute at all
+        {...(onStep ? { tabindex: 0, role: 'group' as const, onKeyDown } : { role: 'img' as const })}
+        aria-label={`${label ?? 'How the parts connect'}${onStep ? ': go with the arrow keys, open with Enter' : ''}`}
+        {...grab.on}
         onClick={() => onSelect(undefined)}
         onContextMenu={onMenu && ((e) => onMenu(e, {}))}
       >
         {layout && layout.nodes.length ? (
           <g ref={vpRef}>
             {layout.nodes.filter((n) => n.container).map(nodeEl)}
-            <g>
+            {litLast(layout.wires ?? []).map((w) =>
+              pieceEl(`${w.edges[0]} ${w.points[0].x} ${w.points[0].y}`, w.edges, (ve) => {
+                const head = w.end ? arrowHead(w.points, edgeStrokeWidth(ve)) : null;
+                return (
+                  <>
+                    <path class="se-line" d={pathFor(head?.line ?? w.points)} style={{ strokeWidth: edgeStrokeWidth(ve) }} />
+                    {head ? <path class="se-head" d={head.head} /> : null}
+                  </>
+                );
+              }),
+            )}
+            <g class={layout.wires ? 'se-ways' : undefined}>
               {layout.edges.map((e) => {
                 const ve = veOf(e);
                 return (
@@ -441,7 +500,7 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
                     key={e.key}
                     e={e}
                     ve={ve}
-                    cls={`${edgeClass(ve, edgeState(e.key))} ${liveEdgeClass(live?.edges.get(e.key))}${ve.dashed ? ' se-dash' : ''}${ve.plain ? ' se-plain' : ''}${ve.weak ? ' se-weak' : ''}`}
+                    cls={`${edgeClass(ve, edgeState(e.key))} ${liveEdgeClass(live?.edges.get(e.key))}${lookOf(ve)}`}
                     deco={live?.edges.get(e.key)}
                     title={[ve.plain ? '' : (ve.tip ?? (page ? edgeLabel(ve, styles) : edgeTooltip(ve, names, styles))), live?.edges.get(e.key)?.title].filter(Boolean).join('\n')}
                     onEnter={() => showTip(e, ve)}
@@ -462,8 +521,16 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
                 {c.text}
               </text>
             ))}
+            {layout.labels?.map((l) => (
+              <g key={`${l.x} ${l.y}`} class={`se-label${shared(l.edges).dimmed ? ' se-dim' : ''}${shared(l.edges).neighbour ? ' se-lit' : ''}`} transform={`translate(${l.x},${l.y})`}>
+                <rect x={-l.w / 2} y={-8} width={l.w} height={16} rx={3} />
+                <text y={4} text-anchor="middle">
+                  {l.text}
+                </text>
+              </g>
+            ))}
             {layout.edges.map((e) => {
-              const words = wordsOf(e, veOf(e));
+              const words = layout.labels ? undefined : wordsOf(e, veOf(e));
               if (!words) return null;
               const w = textWidth(words.text, SMALL) + 8;
               return (
@@ -479,15 +546,13 @@ export function Canvas({ view, styles, highlight, textActive, live, focus, fitTo
         ) : null}
       </svg>
       <div class="sv-tip" ref={tipRef} />
-      {page ? null : (
-        <div class="sv-zoom" role="group" aria-label="Zoom">
-          {layout?.fallback ? <span class="sv-warntext">drawn as a plain grid</span> : null}
-          <IconButton name="minus" label="Zoom Out" hint="-" on={() => zoom(1 / 1.25)} />
-          <span class="sv-zoom-n">{zoomPct}%</span>
-          <IconButton name="plus" label="Zoom In" hint="=" on={() => zoom(1.25)} />
-          <IconButton name="fit" label="Fit to Window" hint="f" on={fitAll} />
-        </div>
-      )}
+      <div class="sv-zoom" role="group" aria-label="Zoom">
+        {layout?.fallback ? <span class="sv-warntext">drawn as a plain grid</span> : null}
+        <IconButton name="minus" label="Zoom Out" hint="-" on={() => zoom(1 / 1.25)} />
+        <span class="sv-zoom-n">{zoomPct}%</span>
+        <IconButton name="plus" label="Zoom In" hint="=" on={() => zoom(1.25)} />
+        <IconButton name="fit" label="Fit to Window" hint="f" on={fitAll} />
+      </div>
       {busy ? <div class="sv-progress" role="progressbar" aria-label="Drawing the map" /> : null}
       {showKey && layout?.edges.length ? <MapKey edges={layout.edges.map(veOf)} live={layout.edges.some((e) => WITH_TRAFFIC.has(live?.edges.get(e.key)?.state))} /> : null}
     </div>
@@ -547,8 +612,6 @@ interface BoxProps {
   vn: ViewNode;
   cls: string;
   styles: SystemModel['styles'];
-  /** A double click counts once: the first click may have changed the whole picture. */
-  once: boolean;
   onClick: () => void;
   onOpen: () => void;
   onToggle: () => void;
@@ -573,9 +636,11 @@ function KindMark({ styles, kind, y }: { styles: SystemModel['styles']; kind: st
   );
 }
 
-function Box({ p, vn, cls, styles, once, onClick, onOpen, onToggle, onMenu }: BoxProps) {
+function Box({ p, vn, cls, styles, onClick, onOpen, onToggle, onMenu }: BoxProps) {
   const end = boxEnd(vn);
   const tall = p.h > HEADER_H && !p.container;
+  // a box can be higher than its two lines of text, for all that goes into it: they stay in its middle
+  const down = tall ? (p.h - TALL_H) / 2 : 0;
   const icon = tall ? (p.h - 16) / 2 : (HEADER_H - 16) / 2;
   const room = p.w - NAME_X - end.w - 8;
   // the overview brings its own text and one width for a column: cut it to the box
@@ -594,11 +659,11 @@ function Box({ p, vn, cls, styles, once, onClick, onOpen, onToggle, onMenu }: Bo
       transform={`translate(${p.x},${p.y})`}
       onClick={(e) => {
         e.stopPropagation();
-        if (!once || e.detail < 2) onClick();
+        onClick();
       }}
       onDblClick={(e) => {
         e.stopPropagation();
-        if (!once) onOpen();
+        onOpen();
       }}
       onContextMenu={onMenu}
     >
@@ -606,11 +671,11 @@ function Box({ p, vn, cls, styles, once, onClick, onOpen, onToggle, onMenu }: Bo
       <rect class="sn-box" width={p.w} height={p.h} rx={4} />
       {p.container ? <path class="sn-rule" d={`M0 ${HEADER_H}H${p.w}`} /> : null}
       <KindMark styles={styles} kind={vn.node.kind} y={icon} />
-      <text class="sn-title" x={left} y={18.5}>
+      <text class="sn-title" x={left} y={18.5 + down}>
         {name}
       </text>
       {tall ? (
-        <text class="sn-sub" x={left} y={34.5}>
+        <text class="sn-sub" x={left} y={34.5 + down}>
           {cutTo(vn.sub ?? '', p.w - left - 8, SMALL)}
         </text>
       ) : more ? (

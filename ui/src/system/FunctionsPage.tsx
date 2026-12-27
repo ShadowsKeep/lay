@@ -2,17 +2,20 @@
  * Function and route pages: search for one, then see its ripple as a diagram. What starts it, what it
  * reads and changes, what it sets off and sends out, and who else feels that. Every box comes from the
  * scan; where the scan knows nothing the page says so ("nothing in the code", "decided at run time").
- * A click on a record shows its values, comments and code lines; the same facts are under "Show as a
- * list" for reading without the diagram.
+ * A click on a box lights up what leads to it and what it leads to, and shows its values, comments and code
+ * lines; a double click opens its own page. The same facts are under "Show as a list" for reading without the diagram.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { findFunctions, rippleFor, subjects, type ChangeRow, type RelyRow, type Ripple, type Site, type Use, type WakeRow } from '../../../src/system/ripple';
 import type { SystemModel, SystemNode } from '../../../src/system/types';
+import { drawing } from '../map/handle';
+import { many } from '../util';
 import { EditorLink } from './bits';
 import { Canvas } from './Canvas';
-import { columnLayout, sceneView } from './focus';
-import type { Selection, ViewGraph } from './graph';
-import { rippleScene, type Action } from './ripple-scene';
+import { sceneView } from './focus';
+import { pathOf } from './graph';
+import { rippleLayout } from './ripple-layout';
+import { opensTo, rippleScene, type Action } from './ripple-scene';
 import { howText, opText, valueText, wakeText, whyText } from './ripple-text';
 
 export interface FunctionsPageProps {
@@ -277,46 +280,86 @@ function RipplePage(props: RowProps & { quiet?: boolean; onBack?: () => void; on
   const { fn, app } = ripple;
   const page = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [picked, setPicked] = useState<Action | undefined>(undefined);
+  /** The box that is picked. */
+  const [sel, setSel] = useState<string | undefined>(undefined);
+  const [fitToken, setFitToken] = useState(0);
   useEffect(() => {
     if (!quiet) page.current?.focus({ preventScroll: true });
   }, []);
 
   const { scene, actions } = useMemo(() => rippleScene(model, ripple, open), [model, ripple, open]);
   const view = useMemo(() => sceneView(scene), [scene]);
-  const columns = useCallback((v: ViewGraph) => columnLayout(scene, v), [scene]);
+  const layout = useMemo(() => rippleLayout(scene, view), [scene, view]);
+  const picked = sel === undefined ? undefined : actions.get(sel);
+  const path = useMemo(() => (sel === undefined || !actions.has(sel) ? undefined : pathOf(view, sel)), [view, actions, sel]);
+  useLayoutEffect(() => {
+    drawing.fit = () => setFitToken((n) => n + 1);
+    return () => {
+      drawing.fit = undefined;
+    };
+  }, []);
+
+  /** How far the page was scrolled when a box was picked, and what is left free at its end to keep that. */
+  const scrolled = useRef(0);
+  const rest = useRef<HTMLDivElement>(null);
+  const choose = (id: string | undefined) => {
+    scrolled.current = page.current?.scrollTop ?? 0;
+    setSel(id);
+  };
+  // A shorter panel makes the page shorter, and the browser moves it: the second click of a double click would come down
+  // on another box. The page keeps its place.
+  useLayoutEffect(() => {
+    const [el, end] = [page.current, rest.current];
+    if (!el || !end) return;
+    end.style.height = '0';
+    const long = end.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop + Number.parseFloat(getComputedStyle(el).paddingBottom);
+    end.style.height = `${Math.max(0, scrolled.current ? scrolled.current + el.clientHeight - long : 0)}px`;
+    if (el.scrollTop !== scrolled.current) el.scrollTop = scrolled.current;
+  }, [sel]);
 
   // the panel takes the focus with it when it goes: put it back, so Escape still works
   const closePanel = () => {
-    setPicked(undefined);
-    page.current?.focus({ preventScroll: true });
+    if (document.activeElement?.closest('.rp-picked')) page.current?.focus({ preventScroll: true });
+    choose(undefined);
   };
+  // its list was folded, or a new scan does not have it any more
+  useLayoutEffect(() => {
+    if (sel !== undefined && !actions.has(sel)) closePanel();
+  }, [actions]);
 
-  const onBox = (sel: Selection | undefined) => {
-    const action = sel?.type === 'node' ? actions.get(sel.id) : undefined;
-    if (!action) setPicked(undefined);
-    else if (action.type === 'open') {
-      if (action.id !== fn.id) onSelect(action.id);
-    } else if (action.type === 'more') {
-      const next = new Set(open);
-      if (!next.delete(action.key)) next.add(action.key);
-      setOpen(next);
-    } else setPicked(action);
+  /** Shows the rest of a long list, or hides it again. */
+  const turn = (key: string) => {
+    const next = new Set(open);
+    if (!next.delete(key)) next.add(key);
+    setOpen(next);
   };
+  /** One click. "+ 4 more" is no part, but a way to see four. */
+  const pick = (id: string | undefined) => {
+    const action = id === undefined ? undefined : actions.get(id);
+    if (action?.type === 'more') turn(action.key);
+    else choose(action && id);
+  };
+  const openBox = (id: string) => {
+    const action = actions.get(id);
+    if (action?.type === 'more') return turn(action.key);
+    const to = opensTo(action, fn.id);
+    if (to) (to.page === 'function' ? onSelect : onOpenObject)(to.id);
+  };
+  const box = path && scene.boxes.find((b) => b.id === sel);
 
   const rows: RowProps = { model, ripple, names, onSelect, onOpenObject };
   const twentyRescan = !ripple.hasDetail && fn.pack === 'twenty';
 
   return (
     <div
-      class="sv-page"
+      class="sv-page rp-one"
       tabIndex={-1}
       ref={page}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return;
         e.preventDefault();
         e.stopPropagation();
-        if (picked) closePanel();
+        if (sel !== undefined) closePanel();
         else if (onBack) onBack();
         else onSelect(undefined);
       }}
@@ -336,22 +379,32 @@ function RipplePage(props: RowProps & { quiet?: boolean; onBack?: () => void; on
         ) : null}
       </div>
 
-      <div class="rp-diagram">
+      <div class="rp-diagram" style={{ '--drawing': `${layout.height + 64}px` }}>
         <Canvas
           page
           label={`what ${fn.name} starts from, changes and affects`}
           view={view}
           styles={model.styles}
+          highlight={path}
           textActive={false}
-          fitToken={0}
-          columns={columns}
-          onSelect={onBox}
+          fitToken={fitToken}
+          columns={() => layout}
+          onSelect={(s) => pick(s?.type === 'node' ? s.id : undefined)}
+          onStep={choose}
+          onOpen={openBox}
           onToggle={() => {}}
           onEdge={() => true}
         />
       </div>
 
-      {picked ? <Picked {...rows} action={picked} onClose={closePanel} /> : <p class="sv-dim rp-hint">Click a box for its values, comments and code lines.</p>}
+      <p class="sr" role="status">
+        {box ? `${box.title}, ${box.sub}. ${many(path.before, 'box', 'boxes')} before it, ${path.after} after it.` : ''}
+      </p>
+      {picked && picked.type !== 'more' ? (
+        <Picked {...rows} action={picked} onClose={closePanel} />
+      ) : (
+        <p class="sv-dim rp-hint">Click a box to light up what comes before and after it. Double-click a function, route or record to open it.</p>
+      )}
 
       {ripple.undetailed.length ? (
         <p class="rp-note">
@@ -367,6 +420,7 @@ function RipplePage(props: RowProps & { quiet?: boolean; onBack?: () => void; on
         <summary>Show as a list</summary>
         <RippleList {...rows} />
       </details>
+      <div ref={rest} />
     </div>
   );
 }
@@ -383,9 +437,10 @@ function SameList({ uses, self, names, onSelect }: { uses: Use[]; self: string; 
 /** What the clicked box stands for. */
 function Picked(props: RowProps & { action: Action; onClose: () => void }) {
   const { model, ripple, names, onSelect, onOpenObject, action, onClose } = props;
-  const id = action.type === 'record' || action.type === 'same' ? action.objectId : action.type === 'info' ? action.id : '';
+  const id = action.type === 'record' || action.type === 'same' ? action.objectId : action.type === 'info' || action.type === 'open' ? action.id : '';
   const name = names.get(id);
   const same = ripple.sameRecord.find((s) => s.objectId === id)?.uses;
+  const another = action.type === 'open' && id !== ripple.fn.id;
   let body = null;
   if (action.type === 'record' && action.side === 'change') {
     body = (
@@ -407,15 +462,21 @@ function Picked(props: RowProps & { action: Action; onClose: () => void }) {
     );
   } else if (action.type === 'same') {
     body = <SameList uses={same ?? []} self={ripple.fn.id} names={names} onSelect={onSelect} />;
-  } else if (action.type === 'info') {
+  } else if (!another) {
     // a box brings the lines of its own link; the subject's box has the place it is declared
-    const sites = action.sites ?? (id === ripple.fn.id && ripple.fn.file ? [{ file: ripple.fn.file, line: ripple.fn.line ?? 1 }] : []);
+    const sites = (action.type === 'info' ? action.sites : undefined) ?? (id === ripple.fn.id && ripple.fn.file ? [{ file: ripple.fn.file, line: ripple.fn.line ?? 1 }] : []);
     body = sites.length ? <Sites root={model.root} sites={sites} /> : <p class="sv-dim">No code line for this in the scan.</p>;
   }
   return (
-    <section class="rp-picked" aria-live="polite">
+    <section class="rp-picked" aria-label="What is picked">
       <div class="rp-head">
         {action.type === 'record' || action.type === 'same' ? <ObjectButton id={id} name={`fields of ${name ?? id}`} onOpen={onOpenObject} /> : <span class="rp-field">{(action.type === 'info' ? action.title : undefined) ?? name}</span>}
+        {/* for a finger, and for a person who does not know of the double click */}
+        {another ? (
+          <button class="btn" aria-label={`Open ${name ?? id}`} onClick={() => onSelect(id)}>
+            Open
+          </button>
+        ) : null}
         <button class="sv-ref rp-close" onClick={onClose}>
           Close
         </button>

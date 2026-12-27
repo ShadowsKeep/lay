@@ -19,9 +19,11 @@ import {
   formatDiff,
   formatIssueLine,
   heapRespawnPlan,
+  respawnEnv,
   isIgnoredWatchPath,
   main,
   runServe,
+  sameFacts,
   scanStats,
   targetHeapMB,
   watchModel,
@@ -442,6 +444,40 @@ describe('watcher', () => {
     expect(changedFilesBetween(sampleModel(), sampleModel())).toEqual([]);
     expect(changedFilesBetween(sampleModel(), sampleModelChanged())).toEqual(expect.arrayContaining([P.CLIENT, P.USERS, P.USE_USER]));
   });
+
+  it('sameFacts compares all that a map says, and not when it was made', () => {
+    const same = (change: (m: Model) => void): boolean => {
+      const other = structuredClone(sampleModel());
+      change(other);
+      return sameFacts(sampleModel(), other);
+    };
+    expect(same((m) => (m.generatedAt = 'later'))).toBe(true);
+    expect(same((m) => m.relations.pop())).toBe(false);
+    expect(same((m) => (m.relations[0].evidence[0].line += 1))).toBe(false);
+    expect(same((m) => (m.entities[1].name = 'other'))).toBe(false);
+    expect(same((m) => m.tsconfigs.push('other/tsconfig.json'))).toBe(false);
+    expect(same((m) => m.diagnostics.push({ level: 'info', message: 'one more' }))).toBe(false);
+    expect(same((m) => (m.dependenciesInstalled = !(m.dependenciesInstalled ?? true)))).toBe(false);
+  });
+
+  it('sameFacts makes no text of a whole map: that of a large one is longer than a string can be', () => {
+    const large = sampleModel();
+    large.relations = Array.from({ length: 5000 }, () => large.relations[0]);
+    const whole = JSON.stringify(large.relations).length;
+    const real = JSON.stringify;
+    let longest = 0;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation(((...args: Parameters<typeof real>) => {
+      const text = real(...args);
+      longest = Math.max(longest, text?.length ?? 0);
+      return text;
+    }) as typeof real);
+    try {
+      expect(sameFacts(large, structuredClone(large))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(longest).toBeLessThan(whole / 100);
+  });
 });
 
 describe('serve', () => {
@@ -603,6 +639,46 @@ describe('serve', () => {
     }
   });
 
+  it('watch: a file that is saved while the folder is read for the first time is read again after it', async () => {
+    const wroot = path.join(tmp, 'watch first');
+    mkdirSync(path.join(wroot, 'src'), { recursive: true });
+    writeFileSync(path.join(wroot, 'src', 'a.ts'), 'export const a = 1;\n');
+    const updates: string[][] = [];
+    class BusyIncremental {
+      constructor(readonly options: AnalyzeOptions) {}
+      async init(): Promise<Model> {
+        await sleep(200); // a Mac starts to listen a moment later
+        writeFileSync(path.join(wroot, 'src', 'a.ts'), 'export const a = 2;\n');
+        await sleep(200);
+        return sampleModel();
+      }
+      isRelevant(abs: string): boolean {
+        return abs.endsWith('.ts');
+      }
+      async update(paths: string[]): Promise<{ model: Model; changedFiles: string[] }> {
+        updates.push(paths);
+        return { model: sampleModelChanged(), changedFiles: [P.USERS] };
+      }
+      dispose(): void {}
+    }
+    const session = await runServe({
+      root: wroot,
+      outDir: defaultOutDir(wroot),
+      uiDir,
+      port: 0,
+      watch: true,
+      debounceMs: 30,
+      log: () => undefined,
+      analyzer: { analyze: async () => sampleModel(), IncrementalAnalyzer: BusyIncremental },
+    });
+    try {
+      for (const end = Date.now() + 8000; !updates.length && Date.now() < end; ) await sleep(50);
+      expect(updates.flat().map((p) => path.relative(wroot, p))).toContain(path.join('src', 'a.ts'));
+    } finally {
+      await session.stop();
+    }
+  });
+
   it('watch with a saved model serves it at once and swaps after the background analysis', async () => {
     const wroot = path.join(tmp, 'watch bg');
     mkdirSync(wroot, { recursive: true });
@@ -687,6 +763,35 @@ describe('serve', () => {
     } finally {
       await session.stop();
     }
+  });
+
+  it.each([
+    ['the project cannot be read', { fails: true }],
+    ['what it is compared with is not there', { diffRef: 'no-such-ref' }],
+    ['the address is not one of this computer', { host: '203.0.113.7' }],
+  ])('watch: an error at the start lets go of the thread that reads the code, or lay would never end: %s', async (_, { fails, ...options }: { fails?: boolean; diffRef?: string; host?: string }) => {
+    const wroot = mkdtempSync(path.join(tmp, 'watch fails '));
+    let disposed = 0;
+    class Incremental {
+      constructor(readonly options: AnalyzeOptions) {}
+      async init(): Promise<Model> {
+        if (fails) throw new Error('too many files');
+        return sampleModel();
+      }
+      isRelevant(): boolean {
+        return false;
+      }
+      async update(): Promise<{ model: Model; changedFiles: string[] }> {
+        return { model: sampleModel(), changedFiles: [] };
+      }
+      dispose(): void {
+        disposed++;
+      }
+    }
+    await expect(
+      runServe({ root: wroot, outDir: defaultOutDir(wroot), uiDir, port: 0, watch: true, log: () => undefined, analyzer: { analyze: async () => sampleModel(), IncrementalAnalyzer: Incremental }, ...options }),
+    ).rejects.toThrow();
+    expect(disposed).toBe(1);
   });
 
   it('watch with a saved model: the page is told when the background analysis ends, even if nothing changed', async () => {
@@ -912,6 +1017,13 @@ describe('heap respawn', () => {
   it('respawns with --max-old-space-size, preserving execArgv and argv', () => {
     const plan = heapRespawnPlan({ env: {}, heapLimitBytes: 4 * GB, totalMemBytes: 16 * GB, execArgv: ['--enable-source-maps'], argv });
     expect(plan).toEqual({ maxOldSpaceMB: 9830, args: ['--enable-source-maps', '--max-old-space-size=9830', 'C:/lay/dist/cli.js', 'check', '.', '--since', 'main'] });
+  });
+
+  it('has many files open at once itself, and leaves the program of `lay live run` as it is', () => {
+    const cli = ['node', 'cli.js'];
+    expect(respawnEnv({ KEEP: 'me' }, [...cli, 'serve', '.'])).toEqual({ KEEP: 'me', UV_THREADPOOL_SIZE: '16', LAY_NO_RESPAWN: '1' });
+    expect(respawnEnv({ KEEP: 'me' }, [...cli, 'live', 'run', '--', 'npm', 'start'])).toEqual({ KEEP: 'me', LAY_NO_RESPAWN: '1' });
+    expect(respawnEnv({ UV_THREADPOOL_SIZE: '6' }, [...cli, 'live', 'run', '--', 'npm', 'start']).UV_THREADPOOL_SIZE).toBe('6');
   });
 
   it('does not respawn when disabled, already large enough, or set explicitly', () => {

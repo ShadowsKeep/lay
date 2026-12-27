@@ -18,8 +18,9 @@ this page does not claim that it meets WCAG or any other standard. It lists what
 - **Security:** the rating of a package is a word (critical, high, moderate, low, not rated), its colour only repeats it.
   The arrow keys go from package to package in the side bar and on the page, and Enter opens one. While a check runs, a
   status message says so.
-- **Function and route pages:** the diagram's facts are also under "Show as a list", as text with buttons and
-  code lines.
+- **Function and route pages:** the arrow keys go from box to box in the diagram, Enter opens one, and a status message
+  says which box it is and how much comes before and after it. The same facts are also under "Show as a list", as text with
+  buttons and code lines.
 - **Names and roles:** menus, tabs, toolbars, buttons and status messages carry ARIA roles, and most controls have an
   accessible name.
 - **Themes:** light or dark, as the computer is set, or as you choose in the menu View or in Settings. Movement stops
@@ -33,8 +34,8 @@ this page does not claim that it meets WCAG or any other standard. It lists what
 ## Known limits
 
 - It has not been tested with a screen reader or a screen magnifier.
-- The map is built for a pointer. Keyboard support inside it is limited to finding a part (Ctrl+F) and fitting
-  the view. Use the trees, search and the text pages above for the same selections.
+- The System map is built for a pointer. Keyboard support inside it is limited to finding a part (Ctrl+F), its size
+  (= and -) and fitting the view. Use the trees, search and the text pages above for the same selections.
 - Some meaning is carried by colour: error and warning badges (they also show a count) and the diff overlay on
   the map (Changes lists added, removed and changed items as text).
 - The edge of a box on the map is fainter than 3 to 1. Its name and kind carry the meaning.

@@ -155,7 +155,7 @@ export default definePack({
     const options = ctx.options<Options>();
     // and what other packs saw in languages this one does not read
     const fromPacks = system.envReads.filter((r) => options.includeTests || !isTestFile(r.site.file));
-    const reads: EnvRead[] = [...findReads(ctx, !!options.includeTests), ...fromPacks.map((r) => ({ name: r.name, site: r.site, meta: false, optional: r.hasDefault }))];
+    const reads: EnvRead[] = [...findReads(ctx, options.includeTests ? 'too' : 'skip'), ...fromPacks.map((r) => ({ name: r.name, site: r.site, meta: false, optional: r.hasDefault }))];
     links(ctx, emit, system, declarations, reads);
 
     const reported = new Set<string>();

@@ -851,6 +851,29 @@ export function highlightFor(view: ViewGraph, index: SysIndex, sel: Selection | 
   return h.edges.size || h.neighbours.size ? h : undefined;
 }
 
+/** Everything that leads to a box, and everything that it leads to; undefined when it is not drawn. `before` and `after`: how many boxes. */
+export function pathOf(view: ViewGraph, id: string): (Highlight & { before: number; after: number }) | undefined {
+  if (!view.nodes.some((n) => n.id === id)) return undefined;
+  const near = new Set<string>();
+  // one way only: turning round at a box would light everything that box has to do with
+  const walk = (from: (e: ViewEdge) => string, to: (e: ViewEdge) => string): Set<string> => {
+    const seen = new Set([id]);
+    // what is added to a set while it is gone through comes too
+    for (const at of seen) {
+      for (const e of view.edges) {
+        if (from(e) !== at) continue;
+        near.add(e.key);
+        seen.add(to(e));
+      }
+    }
+    seen.delete(id);
+    return seen;
+  };
+  const before = walk((e) => e.to, (e) => e.from);
+  const after = walk((e) => e.from, (e) => e.to);
+  return { selected: new Set([id]), neighbours: new Set([...before, ...after]), edges: new Set(), near, before: before.size, after: after.size };
+}
+
 /**
  * Links of a node's descendants that leave its subtree (what the canvas draws on a collapsed
  * container, but which are not the container's own links).

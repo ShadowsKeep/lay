@@ -431,6 +431,8 @@ fn start(app: &AppHandle, project: Project, rescan: bool) -> Result<(), String> 
         .current_dir(&lay)
         // Node's input is a pipe that closes when this app ends, however it ends, and lay then stops.
         .env("LAY_EXIT_WITH_PARENT", "1")
+        // So many files open at once (manyAtOnce in src/analyze/ahead.ts); only the environment can say it.
+        .env("UV_THREADPOOL_SIZE", std::env::var("UV_THREADPOOL_SIZE").ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "16".into()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

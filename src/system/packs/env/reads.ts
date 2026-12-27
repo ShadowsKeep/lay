@@ -19,7 +19,11 @@ export const TEMPLATE_FILES = '**/*.{astro,vue,svelte}';
 
 export const ENV_HINT = /process\.env|import\.meta\.env|Deno\.env|Bun\.env/;
 
-export function findReads(ctx: PackContext, includeTests: boolean): EnvRead[] {
+/** A helper of another file is given the name of a variable: `env('API_KEY')`. */
+const GIVEN_NAME = /["'][A-Z][A-Z0-9_]+["']/;
+
+/** `tests`: what tests read is left out, comes too, or is all that is wanted. */
+export function findReads(ctx: PackContext, tests: 'skip' | 'too' | 'only'): EnvRead[] {
   const sources = new Sources(ctx);
   const evaluator = new Evaluator(sources);
   const { ts } = sources;
@@ -56,9 +60,11 @@ export function findReads(ctx: PackContext, includeTests: boolean): EnvRead[] {
   const isMeta = (expr: ts.Expression): boolean => expr.getText().startsWith('import.meta');
 
   for (const rel of ctx.sourceFiles) {
-    if (isGenerated(ctx, rel) || (!includeTests && isTestFile(rel))) continue;
+    if (isGenerated(ctx, rel) || (tests !== 'too' && isTestFile(rel) !== (tests === 'only'))) continue;
     const text = ctx.readText(rel);
-    if (!text) continue;
+    // an imported helper can read env for a file that never mentions it
+    const hinted = !!text && ENV_HINT.test(text);
+    if (!text || (!hinted && !GIVEN_NAME.test(text))) continue;
     const file = sources.file(rel);
     if (!file) continue;
     const scope = scopeOf(file);
@@ -72,8 +78,6 @@ export function findReads(ctx: PackContext, includeTests: boolean): EnvRead[] {
         if (ts.isIdentifier(key) || ts.isStringLiteral(key)) read(key.text, el, isMeta(init));
       }
     };
-    // an imported helper can read env for a file that never mentions it
-    const hinted = ENV_HINT.test(text);
     ctx.walk(file.sf, (node) => {
       if (hinted && (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) {
         const name = evaluator.envName(scope, node);
@@ -92,7 +96,7 @@ export function findReads(ctx: PackContext, includeTests: boolean): EnvRead[] {
     });
   }
 
-  for (const rel of ctx.glob(TEMPLATE_FILES)) {
+  for (const rel of tests === 'only' ? [] : ctx.glob(TEMPLATE_FILES)) {
     if (isGenerated(ctx, rel)) continue;
     const lines = (ctx.readText(rel) ?? '').split(/\r\n|\n|\r/);
     lines.forEach((line, i) => {
@@ -123,17 +127,23 @@ const PRIVATE_CONFIG = /(secret|credential|service[-_]?account|\.local\.)[^/]*\.
 /**
  * Which of `names` appear anywhere else: a string in code (lists read with process.env[name]), a test,
  * a compose file, script, Dockerfile, CI workflow or schema. A mention only silences "env/unused".
+ * The names are of variables that no code reads, so of the reads only those in tests are new.
  */
 export function mentioned(ctx: PackContext, names: ReadonlySet<string>, skip: ReadonlySet<string>): Set<string> {
   const found = new Set<string>();
   if (!names.size) return found;
   const sources = new Sources(ctx);
   const { ts } = sources;
-  for (const read of findReads(ctx, true)) if (names.has(read.name)) found.add(read.name);
-  for (const rel of ctx.glob(MENTIONING)) {
-    if (found.size === names.size) break;
+  for (const read of findReads(ctx, 'only')) if (names.has(read.name)) found.add(read.name);
+  if (found.size === names.size) return found;
+  const wanted = ctx.glob(MENTIONING).filter((rel) => {
     const base = rel.slice(rel.lastIndexOf('/') + 1);
-    if (skip.has(rel) || isGenerated(ctx, rel) || PRIVATE_CONFIG.test(base) || /^\.env(\.|$)/.test(base) || /(^|[-.])lock(\.|$)|package-lock/.test(base)) continue;
+    return !skip.has(rel) && !PRIVATE_CONFIG.test(base) && !/^\.env(\.|$)/.test(base) && !/(^|[-.])lock(\.|$)|package-lock/.test(base);
+  });
+  ctx.readSoon(wanted);
+  for (const rel of wanted) {
+    if (found.size === names.size) break;
+    if (isGenerated(ctx, rel)) continue;
     const text = ctx.readText(rel);
     if (!text || text.length > 1_000_000) continue;
     const hits = (text.match(/[A-Za-z_]\w*/g) ?? []).filter((t) => names.has(t) && !found.has(t));

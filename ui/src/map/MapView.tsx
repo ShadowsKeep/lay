@@ -279,7 +279,8 @@ export function MapView({ active }: { active: boolean }) {
   useEffect(() => {
     if (zoomToken.n === zoomed.current) return;
     zoomed.current = zoomToken.n;
-    zoom(zoomToken.by);
+    // the commands are for the map that is shown
+    if (active) zoom(zoomToken.by);
   }, [zoomToken]);
 
   // wheel zoom (non-passive so preventDefault works)

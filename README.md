@@ -95,7 +95,8 @@ In the commands below, `lay` is the installed package; from a source build, writ
 
 The icons at the left are the places: **System** (how your apps and services connect), **Code**, **Problems**,
 **Changes** and **Packs**. On the map, one click shows what a part is linked to, a double click opens it, and a right
-click has the rest.
+click has the rest. In the diagram of a function, one click lights up everything before and after a box, and a double click
+opens it.
 
 | Key | Does |
 | --- | --- |

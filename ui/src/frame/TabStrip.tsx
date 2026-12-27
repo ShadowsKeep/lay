@@ -18,6 +18,7 @@ export function TabActions() {
   const whole = useScreen((s) => !!s?.whole);
   const by = useStore((s) => s.broken.groupBy);
   const map = kind === 'system' && drawn;
+  const oneFunction = useStore((s) => activePage(s)?.kind === 'function' && activePage(s)?.id !== undefined);
   return (
     <div class="tab-actions" role="toolbar" aria-label="Page actions">
       {map ? (
@@ -40,7 +41,7 @@ export function TabActions() {
           <IconButton name="group" label="Group by Kind" pressed={by === 'kind'} on={() => setBroken({ groupBy: 'kind' })} />
         </>
       ) : null}
-      {map || kind === 'map' ? <CommandButton id="lay.map.fit" name="fit" /> : null}
+      {map || kind === 'map' || oneFunction ? <CommandButton id="lay.map.fit" name="fit" /> : null}
       <CommandButton id="lay.reload" name="reload" />
       <MenuButton
         cls="icon-button"

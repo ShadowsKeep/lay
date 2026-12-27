@@ -634,6 +634,24 @@ lay is made to work on monorepos of more than ten thousand files, also when depe
 - **Memory**: the CLI starts itself again with `--max-old-space-size` set to 60% of the memory, at most
   16 GB. It does not when you set that flag yourself or set `LAY_NO_RESPAWN=1`. All Programs of a scan share
   one cache of source files, so a file that several of them include is parsed once when their settings agree.
+  They are held together, which makes an update quick, until they take three tenths of what lay may use or the computer has
+  less than 1 GB left. From then on only the Program that is read is held: first each is built to see which files it has,
+  then built again to read those that are its own. The model is the same in both ways (`src/analyze/program.ts`, `Programs`).
+  A file that is saved between the two is read again with the next update, and so is all that names it. An update begins
+  with holding them again. What is saved while a folder is read for the first time is heard, and read again after it.
+- **Watching** (`watchModel` in `src/cli-main.ts`, `watchPackInputs` in `src/system/session.ts`): Windows can say that a file
+  changed when it was only read, and lay reads all of them. So it notes the times and the size of each file when it begins,
+  without opening it, and an event counts when they are not the same any more (`src/written.ts`). Whether a time is later
+  than another says nothing: a copy has the times of the file it was made of, which can be older.
+- Files are opened ahead where that is slow (`src/analyze/ahead.ts`). A virus scanner looks at every file that is opened for
+  the first time in a while, on Windows about 15 ms, and TypeScript asks for one file after the other. A second thread opens
+  the files that will be asked for, many at once, and throws away what it reads. Nothing depends on it. It is told the next
+  thousand files at most, because Windows forgets the first ones when there are more. The packs use it for the source files,
+  each `package.json` and what they name with `readSoon`; what they only look for with `glob` is not opened. A secrets file is
+  never opened, by its name or through a link.
+- **What the packs share** (`src/system/runtime/context.ts`): texts are kept for the next pack up to a sixteenth of what lay
+  may use, and the trees of the last 1,500 files. A file asked for again after that gets another tree with other nodes, so a
+  pack that compares nodes keeps its trees itself (`Sources` of the `http` pack).
 
 ## Beyond the code model
 

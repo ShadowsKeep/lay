@@ -19,16 +19,18 @@ const shown = (p) => p.text('.tab-strip [role=tab][aria-selected=true]');
 const page = (p) => p.text('.pages .sv-page');
 /** Boxes of the drawing on a function's page. */
 const boxes = (p) => p.js(() => [...document.querySelectorAll('.rp-diagram g.sn')].map((e) => e.querySelector('title').textContent.replace(/\n/g, ' / ')));
-const box = async (p, id) => {
+const box = async (p, id, times = 1) => {
   await p.see('.rp-diagram g.sn');
+  // all of the drawing is in sight then
+  await p.press('F');
   await p.click(
     await p.js((id) => {
       const e = [...document.querySelectorAll('.rp-diagram g.sn')].find((g) => g.dataset.nid === id);
       if (!e) throw new Error(`no box ${id}`);
-      e.scrollIntoView({ block: 'center', inline: 'center' });
       const r = e.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }, id),
+    { times },
   );
 };
 /** Things that are wider than the page they are on, and no bar to move them. */
@@ -135,12 +137,10 @@ export default function ({ group, check }) {
     check('a drawing that is wider than the page can be moved sideways to its end', async (p) => {
       await p.size(620, 700);
       await fn(p, 'parcel-webhook');
-      const end = await p.js(() => {
-        const wrap = [...document.querySelectorAll('.rp-diagram, .rp-diagram *')].find((e) => e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX));
-        wrap.scrollLeft = 99999;
-        return Math.max(...[...document.querySelectorAll('.rp-diagram g.sn')].map((e) => e.getBoundingClientRect().right)) <= wrap.getBoundingClientRect().right + 1;
-      });
-      assert.ok(end);
+      const over = () => p.js(() => Math.max(...[...document.querySelectorAll('.rp-diagram g.sn')].map((e) => e.getBoundingClientRect().right)) - document.querySelector('.rp-diagram').getBoundingClientRect().right);
+      assert.ok((await over()) > 0);
+      await p.wheel('.rp-diagram', 0, { dx: 3000 });
+      assert.ok((await over()) <= 0);
     });
     check('a click on a record shows its fields, comments and code lines', async (p) => {
       await fn(p, 'parcel-webhook');
@@ -182,12 +182,12 @@ export default function ({ group, check }) {
       await box(p, WEBHOOK);
       assert.match(await p.text('.rp-picked'), /parcel-webhook\.ts:\d+/);
     });
-    check('a click on a route or another function opens its page', async (p) => {
+    check('a double click on a route or another function opens its page', async (p) => {
       await fn(p, 'parcel-webhook');
-      await box(p, 'start:twenty:endpoint:shop-shipping/POST /s/shippo/webhook');
+      await box(p, 'start:twenty:endpoint:shop-shipping/POST /s/shippo/webhook', 2);
       await p.see('h1 :: POST /s/shippo/webhook');
       await fn(p, 'parcel-webhook');
-      await box(p, 'off:twenty:function:shop-shipping/label-on-parcel');
+      await box(p, 'off:twenty:function:shop-shipping/label-on-parcel', 2);
       await p.see('h1 :: label-on-parcel');
     });
     check('a click on a record that the next function changes says who changes it', async (p) => {

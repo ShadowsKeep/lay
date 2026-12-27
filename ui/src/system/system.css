@@ -336,7 +336,8 @@
   padding: 0 6px;
   font-size: var(--fs-xs, 10.5px);
   color: var(--fg-2);
-  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  background: var(--bg);
+  border-radius: 3px;
   pointer-events: none;
   white-space: nowrap;
 }
@@ -1031,25 +1032,36 @@
   display: flex;
   gap: 16px;
 }
+.system-view .rp-one {
+  container-type: size;
+}
+/* as high as the drawing, and never so high that nothing of the page is left beside it: the page, not the window, which
+   has the panel in it too */
 .system-view .rp-diagram {
+  display: flex;
+  flex-direction: column;
+  height: min(var(--drawing), max(240px, 60vh));
+  height: min(var(--drawing), max(240px, 70cqh));
   margin: 14px 0 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.system-view .sv-canvas-page {
-  flex: none;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 26px;
+/* lines that share their way are drawn once; the line of each only takes the pointer, and shows where that one goes */
+.system-view .se-piece {
+  pointer-events: none;
 }
-.system-view .sv-canvas-page .sv-svg {
-  position: static;
-  display: block;
-  width: 100%;
-  height: auto;
-  margin: 0 auto;
-  touch-action: auto;
+.system-view .se-ways .se {
+  opacity: 1;
+}
+.system-view .se-ways .se:not(:hover) .se-line,
+.system-view .se-ways .se:not(:hover) .se-head {
+  opacity: 0;
+}
+.system-view .se-ways .se-hit {
   cursor: default;
+}
+.system-view .se-lit rect {
+  stroke: var(--c-accent);
 }
 .system-view .se-weak .se-line {
   stroke-dasharray: 2 4;
@@ -1074,6 +1086,9 @@
 }
 .system-view .rp-close {
   margin-left: auto;
+}
+.system-view .rp-picked > .rp-head {
+  align-items: center;
 }
 .system-view .rp-list > summary {
   margin: 16px 0 8px;
@@ -1204,7 +1219,7 @@
 
 /* the key keeps clear of the zoom buttons: what does not fit goes to a second line, out of sight */
 .system-view .sv-canvas > .sv-legend {
-  right: 150px;
+  max-width: calc(100% - 158px);
   height: 18px;
   flex-wrap: wrap;
   overflow: hidden;

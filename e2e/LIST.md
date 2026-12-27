@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1777 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1815 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -422,6 +422,61 @@ do not change it by hand. How it works is in [README.md](README.md).
 - at 1400 by 420: nothing is cut off, every button has a name, and the zoom buttons cover no box
 - a long name is not wider than its box
 - the ticks of "Shown on the Map" can all be reached in a low window, and lie over nothing
+
+## The diagram of a function
+
+`diagram.mjs`, 38 lines
+
+
+### Picking
+
+- one click lights up what leads to a box and what it leads to, and the page stays
+- the rest goes dim: boxes, lines and words
+- a line that is lit goes from box to box without a hole
+- another box takes its place; a click beside the boxes, and Escape, put all of it back
+- a double click on a function opens its page
+- a double click on a route opens its page, and on a record the page of its fields
+- a double click on the function itself, or on a service, opens nothing and leaves it picked
+- for a finger: the panel under the drawing has "Open"
+- "+ 5 more" shows them with one click, a double click counts once, and what is picked stays picked
+- the first click of a double click does not move the drawing, also when a long panel under it goes
+- what is picked in a long list is let go when the list is folded: the next Escape goes back
+- on the page of a route its first box, a web request, can be picked
+- a box that says there is nothing cannot be picked
+- the pointer on a line shows that one line, in colour, and a click on it does nothing
+- a drawing that was clicked has no frame around it, here and on the Code map
+
+### With the keys
+
+- Tab comes to the drawing, the arrow keys go from box to box, Enter opens
+- it is said aloud what is picked, and how much comes before and after it
+- Space opens "+ 5 more" and does not move the page
+- Space on "+ 5 more" in a high drawing leaves the box that is picked in sight
+- a box that is out of sight comes into sight
+
+### Zoom and move
+
+- it opens so that its words can be read, from its first column
+- larger, smaller and all of it: with the buttons, with = - and F, and from the tab bar
+- Ctrl and the wheel make it larger around the pointer
+- the wheel moves a high drawing to its end, and from there the page
+- a drawing that is all in sight leaves the wheel to the page
+- it is dragged with the mouse, to its last column, and nothing is picked by that
+- it is not moved out of sight
+- the System map keeps its own size meanwhile
+- it never fills the window: the page beside it can be scrolled, and its end is reached
+- with the panel at the bottom open, all of its frame and what a click shows under it are in sight
+- fitted, all of it stays in sight when a long list is opened
+- zoomed by hand, it keeps its size when a long list is opened
+
+### Its lines
+
+- the words on them cover no other words and no box: fill-numbers
+- the words on them cover no other words and no box: fill-numbers with a long list
+- the words on them cover no other words and no box: print-label
+- the words on them cover no other words and no box: add-up
+- the words are inside their frame
+- the key under the drawing names only the kinds that are on it
 
 ## Right clicks, the command list and the search
 
@@ -1582,7 +1637,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 - "fields of parcel" opens the fields of the record
 - a click on an outside service shows the code line of the call
 - a click on the function itself shows where it is declared
-- a click on a route or another function opens its page
+- a double click on a route or another function opens its page
 - a click on a record that the next function changes says who changes it
 - a click on a box that says "nothing" does nothing
 - what it reads: the fields and who sets them

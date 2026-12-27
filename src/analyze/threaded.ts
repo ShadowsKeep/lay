@@ -140,7 +140,7 @@ export class ThreadedAnalyzer {
     // The thread may use as much as this one: the TypeScript programs of a large project are big. Not more than the ceiling.
     const heapMb = Math.floor(getHeapStatistics().heap_size_limit / MB);
     const worker = new Worker(this.threaded.entry, {
-      workerData: { options: plain },
+      workerData: { options: plain, limitMb: limit },
       resourceLimits: { maxOldGenerationSizeMb: limit !== undefined ? Math.min(heapMb, limit) : heapMb, stackSizeMb: STACK_MB },
     });
     if (!this.threaded.hold) worker.unref();

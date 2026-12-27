@@ -19,6 +19,8 @@ describe('a folder that is being opened', () => {
     expect(stageOf([], 'scanning')).toBe(0);
     expect(stageOf(['discovering programs in /shop'], 'scanning')).toBe(0);
     expect(stageOf(['discovering programs in /shop', 'building 3 programs'], 'scanning')).toBe(1);
+    // a folder that is read one program at a time, when the first lines are out of the log
+    expect(stageOf(['read 40 of 149 programs'], 'scanning')).toBe(1);
     expect(stageOf(['extracted facts', 'building 3 programs'], 'scanning')).toBe(2);
     expect(stageOf(['scanned in 3 s'], 'scanning')).toBe(3);
     expect(stageOf([], 'opening')).toBe(STAGES.length - 1);

@@ -41,7 +41,9 @@ everything lay can do.
 | Packs | what lay can read, and what it found with it |
 
 In a list, click a row to see its code under the list, and double click to go to the map. The side bar has the filters.
-On the map, click a part to see its links in the panel, double click to open it, and right click for the rest. Below the
+On the map, click a part to see its links in the panel, double click to open it, and right click for the rest. In the
+diagram of a function or route, one click lights up everything before and after a box, and a double click opens it. Every
+map is moved by dragging, zoomed with `Ctrl` and the wheel or `=` and `-`, and fitted with `F`. Below the
 places are **Connect AI** (the commands for your assistant) and the wheel, for Settings and the list of keys.
 
 ## The window

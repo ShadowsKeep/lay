@@ -3,6 +3,7 @@
 | You see | Do this |
 | --- | --- |
 | the scan takes many minutes | add `include` / `exclude` to a `lay.config.json`, or pass it with `--config` |
+| "the programs of this folder do not fit in memory together: reading them one at a time" | nothing: the map is the same, it only takes longer. `include` / `exclude` make it quicker |
 | `heap out of memory`, or "lay stopped reading the code because it used more than..." | scan less with `include` / `exclude`, or raise the ceiling with the `LAY_MAX_MEMORY_MB` setting |
 | "This project has N source files, more than the 50,000 lay reads at once" | narrow it with `include` / `exclude`, or set `"maxFiles"` in `lay.config.json` (0 for no limit) |
 | a package you use is marked as broken | add its name to `"ignorePackages"` in `lay.config.json` (`"@scope/*"` and `"*"` work). It stays on the map, never red |

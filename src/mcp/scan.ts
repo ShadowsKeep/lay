@@ -3,9 +3,11 @@
  * project and writes lay's own output folder. `--local-packs` is never passed, so no project code runs.
  */
 import { spawn } from 'node:child_process';
+import { manyAtOnce } from '../analyze/ahead.js';
 import { ToolError } from './projects.js';
 
-const SCAN_TIMEOUT_MS = 15 * 60_000;
+/** A folder with 35,000 files takes half an hour. This only ends one that hangs: the AI tool can cancel it at any time. */
+const SCAN_TIMEOUT_MS = 60 * 60_000;
 const MAX_STDOUT = 8 * 1024 * 1024;
 
 export interface ScanRun {
@@ -30,7 +32,7 @@ export function runScan(run: ScanRun): Promise<Record<string, unknown>> {
     // LAY_NO_RESPAWN: no grandchild that would outlive a cancelled scan
     const child = spawn(process.execPath, [...run.execArgv, run.cliPath, 'scan', ...run.args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...run.env, LAY_NO_RESPAWN: '1' },
+      env: { ...run.env, ...manyAtOnce(run.env), LAY_NO_RESPAWN: '1' },
       windowsHide: true,
     });
     let stdout = '';

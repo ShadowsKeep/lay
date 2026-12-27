@@ -2,9 +2,12 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import env from '../src/system/packs/env/index.js';
+import { findReads } from '../src/system/packs/env/reads.js';
 import http from '../src/system/packs/http/index.js';
-import { runPackOnFixture } from '../src/system/testing.js';
+import { ContextCore } from '../src/system/runtime/context.js';
+import { lightModel, runPackOnFixture } from '../src/system/testing.js';
 import type { SystemModel } from '../src/system/types.js';
+import { folder } from './one-at-a-time.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures/system-http/env');
@@ -88,5 +91,32 @@ describe('env pack', () => {
   it('is deterministic', async () => {
     const strip = (s: SystemModel) => JSON.stringify({ ...s, generatedAt: '', packs: s.packs.map((p) => ({ ...p, ms: 0 })) });
     expect(strip(await run())).toBe(strip(system));
+  });
+});
+
+describe('looking for reads', () => {
+  const files = {
+    'env.ts': 'export const env = (name: string) => process.env[name];\n',
+    'direct.ts': 'export const url = process.env.API_URL;\n',
+    'helped.ts': "import { env } from './env';\nexport const key = env('API_KEY');\n",
+    'plain.ts': "import { env } from './env';\nexport const word = 'nothing to see';\n",
+    'some.test.ts': 'const limit = process.env.TEST_LIMIT;\n',
+    'page.vue': '<script>process.env.VUE_NAME</script>\n',
+  };
+  const look = async (tests: 'skip' | 'too' | 'only') => {
+    const root = folder(files);
+    const ctx = new ContextCore(root, await lightModel(root), {}, () => {}).forPack('env', () => {});
+    const parsed = new Set<string>();
+    const names = findReads({ ...ctx, packages: ctx.packages, ast: (rel) => (parsed.add(rel), ctx.ast(rel)) }, tests).map((r) => r.name);
+    return { names, parsed: [...parsed].sort() };
+  };
+
+  it('parses only files that can hold one, a helper of another file included', async () => {
+    expect(await look('skip')).toEqual({ names: ['API_URL', 'API_KEY', 'VUE_NAME'], parsed: ['direct.ts', 'env.ts', 'helped.ts'] });
+  });
+
+  it('adds the tests, or looks at them alone', async () => {
+    expect((await look('too')).names).toEqual(['API_URL', 'API_KEY', 'TEST_LIMIT', 'VUE_NAME']);
+    expect(await look('only')).toEqual({ names: ['TEST_LIMIT'], parsed: ['some.test.ts'] });
   });
 });

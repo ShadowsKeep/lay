@@ -26,6 +26,13 @@ export type Action =
   | { type: 'info'; id: string; title?: string; sites?: Site[] }
   | { type: 'more'; key: string };
 
+/** The page that a double click on a box opens. The function's own page is open already; a service or a timer has none. */
+export function opensTo(action: Action | undefined, self: string): { page: 'function' | 'fields'; id: string } | undefined {
+  if (action?.type === 'open') return action.id === self ? undefined : { page: 'function', id: action.id };
+  if (action?.type === 'record' || action?.type === 'same') return { page: 'fields', id: action.objectId };
+  return undefined;
+}
+
 export interface RippleDiagram {
   scene: Scene;
   actions: Map<string, Action>;
@@ -69,8 +76,8 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
 
   const add = (box: Box, action?: Action): string => {
     if (boxes.has(box.id)) return box.id;
-    // a box the user can click gets the clickable look
-    if (action && action.type !== 'more') box = { ...box, list: box.members };
+    // one that can be picked looks like it
+    if (action && action.type !== 'more') box = { ...box, picks: true };
     boxes.set(box.id, box);
     if (action) actions.set(box.id, action);
     return box.id;
@@ -80,9 +87,14 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
   const line = (from: string, to: string, kind: string, extra: Partial<Line> = {}) => {
     const key = `${kind}|${from}|${to}`;
     const have = lines.get(key);
+    // the same words in the same order, whichever was found first: lines that say the same go into a box as one
+    const said = (...labels: Array<string | undefined>) => {
+      const place = (word: string) => RANK.indexOf(word as How) + 1 || RANK.length + 1;
+      return [...new Set(labels.flatMap((l) => l?.split(', ') ?? []))].sort((a, b) => place(a) - place(b)).join(', ');
+    };
     // a line that is certain for one reason stays certain, and says only what is certain
     if (!have || (have.weak && !extra.weak)) lines.set(key, { from, to, kind, links: [], ...extra });
-    else if (extra.label && !(extra.weak && !have.weak)) have.label = [...new Set([...(have.label?.split(', ') ?? []), ...extra.label.split(', ')])].join(', ');
+    else if (extra.label && !(extra.weak && !have.weak)) have.label = said(have.label, extra.label);
   };
 
   /** The first CAP of a list, plus one box that stands for the rest; `draw` gets each item's box id. */
@@ -94,11 +106,12 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
     const hidden = items.slice(shown.length);
     const opened = open.has(key);
     const id = `more:${key}`;
+    const title = opened ? 'Show fewer' : `+ ${hidden.length} more`;
     add(
       {
         id,
-        node: synthetic(id, 'more', 'more'),
-        title: opened ? 'Show fewer' : `+ ${hidden.length} more`,
+        node: synthetic(id, 'more', title),
+        title,
         sub: opened ? `hide the extra ${noun}` : `click to show the ${noun}`,
         col,
         group: key,
@@ -130,7 +143,7 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
   captions.started = 'started by';
   const route = subject.kind === 'endpoint';
   if (route) {
-    const id = add({ id: 'start:request', node: synthetic('start:request', 'endpoint', 'request'), title: 'a web request', sub: 'to this route', col: 0, group: 'started', members: [] });
+    const id = add({ id: 'start:request', node: synthetic('start:request', 'endpoint', 'request'), title: 'a web request', sub: 'to this route', col: 0, group: 'started', members: [] }, { type: 'info', id: 'start:request', title: 'a web request', ...(subject.file ? { sites: [{ file: subject.file, line: subject.line ?? 1 }] } : {}) });
     line(id, self, 'http');
   }
   const starters = ripple.wake.map((w, i) => {
@@ -421,7 +434,8 @@ export function rippleScene(model: SystemModel, ripple: Ripple, open: ReadonlySe
   list(
     [...after],
     'after',
-    3,
+    // the box for the rest stands right of everything that changes one of them
+    Math.max(3, ...[...after.values()].map((a) => afterCol(a.by))),
     'records',
     ([objectId, a]) => {
       const id = add({ id: `after:${objectId}`, node: nodeOf(objectId, 'object'), title: a.object, sub: `changed by ${a.by.length === 1 ? nodeOf(a.by[0]).name : many(a.by.length, 'function')}`, col: afterCol(a.by), group: 'after', members: [objectId] }, { type: 'record', objectId, side: 'after' });
