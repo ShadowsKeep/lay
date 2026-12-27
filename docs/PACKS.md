@@ -204,6 +204,7 @@ the function node's `notFollowed` attribute (a list of names), so the page says 
 | --- | --- |
 | TS/JS files in the code model | `ctx.sourceFiles` |
 | Any file (YAML, `.astro`, `.env.example`) | `ctx.glob(patterns)`, `ctx.readText`, `ctx.readJson`, `ctx.readYaml` |
+| Many files that are not in `sourceFiles` | `ctx.readSoon(files)` before you read them, in the order you will: where a virus scanner makes opening files slow, lay opens them ahead. A pack that also has to run on lay 0.7.1 asks for it with `ctx.readSoon?.(files)` |
 | A syntax tree | `ctx.ast(rel)`, `ctx.walk(sf, visit)`, `ctx.ts` |
 | A tree of another language | `ctx.parse(rel, grammar)` ([below](#other-languages)) |
 | An outside service | `ctx.service(hostOrPackage)` gives the node every pack uses for it |
@@ -464,7 +465,8 @@ stay. The scan says how many issues it left out. Changing the list makes the nex
 
 ### Guards against overloading the computer
 
-- **Memory.** While lay reads the code, it watches its own memory. It stops, and says what to do, when it
+- **Memory.** While lay reads the code, it watches its own memory. A folder whose apps do not fit in it together is read one
+  app at a time, which takes longer. It stops, and says what to do, when it
   uses more than half of the computer's memory (at least 1.5 GB). Set `LAY_MAX_MEMORY_MB` to choose your own
   ceiling (256 or more). The map that was saved earlier stays on screen.
 - **Priority.** lay runs below normal priority, so other programs stay quick. Set `LAY_PRIORITY=normal` to

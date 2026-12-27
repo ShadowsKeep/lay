@@ -28,6 +28,7 @@ import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
 import { readArgs } from './args.js';
+import { manyAtOnce } from './analyze/ahead.js';
 import { isVendorDir } from './analyze/util.js';
 import type { Entity, EntityKind, Evidence, Issue, IssueKind, IssueSeverity, Model, RelationKind, TypecheckInfo } from './model/types.js';
 import { ISSUE_KINDS, RELATION_KINDS, STRUCTURE_KINDS, SYMBOL_KINDS, compareIssues, compareStrings, isStructureKind } from './model/types.js';
@@ -85,6 +86,7 @@ import type { SystemModel } from './system/types.js';
 import { SYSTEM_USAGE } from './system/usage.js';
 import { VERSION } from './version.js';
 import { findProgram } from './which.js';
+import { writes } from './written.js';
 
 const IS_WIN = process.platform === 'win32';
 
@@ -831,10 +833,12 @@ export function watchModel(o: ModelWatcherOptions): ModelWatcher {
 
   if (o.watchFs !== false) {
     try {
+      const wrote = writes();
       // Event names are relative, so they resolve against `root` as the analyzer spells it.
-      fsWatcher = fsWatch(watchablePath(root), { recursive: true, persistent: true }, (_event, filename) => {
+      fsWatcher = fsWatch(watchablePath(root), { recursive: true, persistent: true }, (event, filename) => {
         if (filename === null || filename === undefined) return;
-        push(path.resolve(root, String(filename)));
+        const abs = path.resolve(root, String(filename));
+        if (!isIgnoredWatchPath(root, abs) && wrote(event, abs)) push(abs);
       });
       fsWatcher.on('error', (err) => o.onError?.(err));
     } catch (err) {
@@ -870,6 +874,23 @@ export function watchModel(o: ModelWatcherOptions): ModelWatcher {
   };
 }
 
+/** What changes in a folder while it is read for the first time, which can take minutes. The watcher starts after that. */
+function changesMeanwhile(root: string): { names: ReadonlySet<string>; close(): void } {
+  const names = new Set<string>();
+  const wrote = writes();
+  let watching: FSWatcher | undefined;
+  try {
+    watching = fsWatch(watchablePath(root), { recursive: true, persistent: false }, (event, filename) => {
+      const abs = filename && path.resolve(root, String(filename));
+      if (abs && !isIgnoredWatchPath(root, abs) && wrote(event, abs)) names.add(abs);
+    });
+    watching.on('error', () => undefined);
+  } catch {
+    /* the watcher will say why it cannot start */
+  }
+  return { names, close: () => watching?.close() };
+}
+
 function readDirents(dir: string): Dirent[] {
   try {
     return readdirSync(dir, { withFileTypes: true });
@@ -893,9 +914,18 @@ export function changedFilesBetween(before: Model, after: Model): string[] {
   return [...changed].sort(compareStrings);
 }
 
-function factsKey(m: Model): string {
-  const v2 = m as Partial<Model>;
-  return JSON.stringify([m.entities, m.relations, m.diagnostics, m.tsconfigs, v2.issues ?? [], v2.typecheck?.enabled ?? false, v2.dependenciesInstalled ?? true]);
+/** Do two scans say the same? One item after the other: the text of a whole large map is longer than a string can be. */
+export function sameFacts(a: Model, b: Model): boolean {
+  const facts = (m: Partial<Model>): unknown[][] => [
+    [m.typecheck?.enabled ?? false, m.dependenciesInstalled ?? true],
+    m.tsconfigs ?? [],
+    m.diagnostics ?? [],
+    m.issues ?? [],
+    m.entities ?? [],
+    m.relations ?? [],
+  ];
+  const others = facts(b);
+  return facts(a).every((list, i) => list.length === others[i].length && list.every((item, n) => JSON.stringify(item) === JSON.stringify(others[i][n])));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1020,14 +1050,21 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
 
   let incremental: IncrementalLike | undefined;
   let backgroundInit = false;
+  let meanwhile: ReturnType<typeof changesMeanwhile> | undefined;
   if (o.watch) {
     const mod = await getAnalyzer();
     incremental = openIncremental(mod, analyzeOpts, o.analyzer === undefined);
     if (!model) {
       if (!mismatched) log(o.rescan ? `scanning ${o.root}` : `no model at ${modelPath(o.outDir)}; scanning ${o.root}`);
       const t0 = performance.now();
-      model = await incremental.init();
-      await saveScan(o.outDir, model, wanted);
+      meanwhile = changesMeanwhile(o.root);
+      try {
+        model = await incremental.init();
+        await saveScan(o.outDir, model, wanted);
+      } catch (err) {
+        meanwhile.close();
+        throw err;
+      }
       log(`scanned in ${formatMs(performance.now() - t0)}`);
     } else backgroundInit = true;
   } else if (!model) {
@@ -1143,7 +1180,7 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
         refreshing = false;
         if (stopped) return;
         const changed = changedFilesBetween(stale, fresh);
-        if (changed.length > 0 || factsKey(stale) !== factsKey(fresh)) {
+        if (changed.length > 0 || !sameFacts(stale, fresh)) {
           await swap(fresh, changed);
           log(`[${clock()}] r${revision} · initial analysis: ${changeSummary(changed)} · ${formatMs(performance.now() - t0)}`);
         } else {
@@ -1188,6 +1225,8 @@ export async function runServe(o: ServeOptions): Promise<ServeSession> {
       },
       onError: (err) => log(`[${clock()}] update failed: ${errorMessage(err)}`),
     });
+    for (const name of meanwhile?.names ?? []) watcher.push(name);
+    meanwhile?.close();
   }
 
   // Compose files, env examples, manifests, lay.config.json...: only packs read these.
@@ -2529,7 +2568,7 @@ function respawnWithHeap(plan: HeapRespawnPlan): Promise<boolean> {
     let child: ReturnType<typeof spawn>;
     try {
       // an AI tool starts `mcp` in the background: no console window for it
-      child = spawn(process.execPath, plan.args, { stdio: 'inherit', env: { ...process.env, LAY_NO_RESPAWN: '1' }, windowsHide: process.argv[2] === 'mcp' });
+      child = spawn(process.execPath, plan.args, { stdio: 'inherit', env: { ...process.env, ...manyAtOnce(process.env), LAY_NO_RESPAWN: '1' }, windowsHide: process.argv[2] === 'mcp' });
     } catch {
       resolve(false);
       return;

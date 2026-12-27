@@ -1,6 +1,8 @@
 /** A request written in a helper, drawn at the code that asks for it. All projects are made up. */
-import { afterAll, describe, expect, it } from 'vitest';
+import ts from 'typescript';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import http from '../src/system/packs/http/index.js';
+import { ContextCore } from '../src/system/runtime/context.js';
 import { runPackOnFixture } from '../src/system/testing.js';
 import { makeProject, removeProjects, serverStub, sites } from './helpers/project.js';
 
@@ -88,6 +90,25 @@ describe('a request written in a helper', () => {
     expect(from(system, 'app/one.ts')).toEqual(['GET /api/widgets/:id']);
     expect(from(system, 'app/new.ts')).toEqual(['POST /api/widgets']);
     expect(from(system, 'app/ns.ts')).toEqual(['GET /api/categories']);
+  });
+
+  it('is drawn the same in a folder so large that the shared store has let go of the trees', async () => {
+    const files = {
+      'app/a.ts': "import { request } from '../src/api/request';\nexport const load = () => request('/widgets');\n",
+      'app/list.ts': "import { api } from '../src/api';\nexport const load = () => api.widgets();\n",
+    };
+    const shared = await app(files);
+    const ast = vi.spyOn(ContextCore.prototype, 'ast').mockImplementation(function (this: ContextCore, rel) {
+      const text = this.readText(rel);
+      return text === undefined ? undefined : ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+    });
+    try {
+      const system = await app(files);
+      expect(from(system, 'app/list.ts')).toEqual(['GET /api/widgets']);
+      expect(sites(system)).toEqual(sites(shared));
+    } finally {
+      ast.mockRestore();
+    }
   });
 
   it('keeps a token refresh inside the helper, whatever its shape', async () => {

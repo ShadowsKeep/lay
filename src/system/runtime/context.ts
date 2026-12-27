@@ -6,12 +6,14 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
+import { InOrder, ReadAhead, startHelper } from '../../analyze/ahead.js';
+import { limitMb } from '../../analyze/memory.js';
 import { type Scope, createScope } from '../../analyze/scope.js';
 import type { Entity, EntityId, Evidence, Model } from '../../model/types.js';
 import { compareStrings } from '../../model/types.js';
 import type { LayConfig, PackageInfo, PackContext } from '../types.js';
 import { ParseSession } from './parsers.js';
-import { isSecretFile } from './secrets.js';
+import { isSecretFile, isSecretName } from './secrets.js';
 import { serviceNode } from './services.js';
 import {
   LineTable,
@@ -33,7 +35,14 @@ import {
 } from './util.js';
 
 const AST_CACHE_SIZE = 1500;
-const TEXT_CACHE_CHARS = 96 * 1024 * 1024;
+
+/**
+ * How much text (MB) is kept for the next pack, when lay may use `limit` MB. Several packs look through every source
+ * file: what is not kept is read again for each of them.
+ */
+export function textsMb(limit: number): number {
+  return Math.max(96, limit / 16);
+}
 
 interface SymbolSpan {
   id: EntityId;
@@ -299,7 +308,12 @@ export class ContextCore {
   private files?: string[];
   private texts = new Map<string, { text: string | null; table?: LineTable }>();
   private textChars = 0;
+  private readonly mostChars = textsMb(limitMb()) * 1024 * 1024;
   private asts = new Map<string, ts.SourceFile | null>();
+  /** Nearly every scan reads each package.json and source file once: some packs look for a word in all of them. */
+  private readonly usual: InOrder;
+  /** Those that a pack said it reads next. */
+  private next?: InOrder;
   readonly parsers = new ParseSession((rel) => this.readText(rel));
   private pkgs?: PackageInfo[];
   private pkgByDir?: Map<string, PackageInfo>;
@@ -314,7 +328,13 @@ export class ContextCore {
   /** See aboveScope(). */
   private above?: Set<string>;
 
-  constructor(root: string, model: Model, config: LayConfig, private readonly logSink: (message: string) => void) {
+  constructor(
+    root: string,
+    model: Model,
+    config: LayConfig,
+    private readonly logSink: (message: string) => void,
+    private readonly ahead: ReadAhead = new ReadAhead(() => startHelper(true)),
+  ) {
     this.root = absPosix(root);
     this.rootName = model.rootName || basename(this.root) || this.root;
     this.config = config;
@@ -326,10 +346,32 @@ export class ContextCore {
     this.sourceFiles = Object.freeze(
       sortedUnique(this.model.entities.filter((e) => e.kind === 'file' && typeof e.file === 'string' && e.file).map((e) => e.file as string)),
     );
+    this.usual = this.inOrder(() => [...this.allFiles().filter((rel) => basename(rel) === 'package.json'), ...this.sourceFiles]);
   }
 
   log(message: string): void {
     this.logSink(message);
+  }
+
+  /** The scan is over. */
+  dispose(): void {
+    this.parsers.dispose();
+    this.ahead.close();
+  }
+
+  readSoon(files: readonly string[]): void {
+    this.usual.pause();
+    this.next = this.inOrder(() => files);
+  }
+
+  /** What `ahead` may open of these: no more than a pack may read. Where a link goes is looked at there. */
+  private inOrder(files: () => readonly string[]): InOrder {
+    return new InOrder(this.ahead, () =>
+      files().flatMap((rel) => {
+        const safe = safeRel(rel);
+        return safe !== undefined && !isSecretName(safe) && this.readable(safe) ? [path.join(this.root, safe)] : [];
+      }),
+    );
   }
 
   allFiles(): string[] {
@@ -402,8 +444,7 @@ export class ContextCore {
   }
 
   glob(patterns: string | readonly string[]): string[] {
-    const m = globMatcher(patterns);
-    return this.allFiles().filter(m);
+    return this.allFiles().filter(globMatcher(patterns));
   }
 
   private textEntry(rel: string): { text: string | null; table?: LineTable } {
@@ -415,12 +456,17 @@ export class ContextCore {
     if (safe !== undefined && this.readable(safe)) {
       const abs = path.join(this.root, safe);
       if (isSecretFile(abs)) this.refused.add(safe);
-      else text = readTextFile(abs) ?? null;
+      else {
+        const from = performance.now();
+        text = readTextFile(abs) ?? null;
+        this.ahead.took(abs, performance.now() - from);
+        if (!this.next?.at(abs)) this.usual.at(abs);
+      }
     }
     const entry = { text } as { text: string | null; table?: LineTable };
     if (text !== null) {
       this.textChars += text.length;
-      if (this.textChars > TEXT_CACHE_CHARS) {
+      if (this.textChars > this.mostChars) {
         // drop the oldest half of the cache
         const keys = Array.from(this.texts.keys());
         for (const k of keys.slice(0, Math.ceil(keys.length / 2))) {
@@ -606,6 +652,7 @@ export class ContextCore {
         return core.packages();
       },
       glob: (patterns) => core.glob(patterns),
+      readSoon: (files) => core.readSoon(files),
       readText: (rel) => core.readText(rel),
       readJson: <T>(rel: string) => core.readJson<T>(rel),
       readYaml: <T>(rel: string) => core.readYaml<T>(rel, log),

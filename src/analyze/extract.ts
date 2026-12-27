@@ -206,7 +206,8 @@ function variableKeyword(list: ts.VariableDeclarationList): string {
   return 'var';
 }
 
-export function collectSymbols(sf: ts.SourceFile, rel: string, checker: ts.TypeChecker): SymbolPass {
+/** Without a checker the types in the signatures are missing. The ids come from the text alone. */
+export function collectSymbols(sf: ts.SourceFile, rel: string, checker?: ts.TypeChecker): SymbolPass {
   const text = sf.text;
   const lines = new LineIndex(text);
   const fileId = `file:${rel}`;
@@ -227,6 +228,7 @@ export function collectSymbols(sf: ts.SourceFile, rel: string, checker: ts.TypeC
   const fullText = (n: ts.Node): string => truncate(collapseWhitespace(text.slice(n.getStart(sf), n.end)).replace(/;$/, ''), 300);
 
   const typeText = (nameNode: ts.Node, enclosing: ts.Node): string => {
+    if (!checker) return 'unknown';
     try {
       const t = checker.getTypeAtLocation(nameNode);
       return truncate(collapseWhitespace(checker.typeToString(t, enclosing)), 200);

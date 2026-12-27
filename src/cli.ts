@@ -85,6 +85,7 @@ export const {
   openInBrowser,
   resolveEntity,
   runServe,
+  sameFacts,
   scanStats,
   targetHeapMB,
   watchModel,

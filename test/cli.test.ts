@@ -22,6 +22,7 @@ import {
   isIgnoredWatchPath,
   main,
   runServe,
+  sameFacts,
   scanStats,
   targetHeapMB,
   watchModel,
@@ -442,6 +443,40 @@ describe('watcher', () => {
     expect(changedFilesBetween(sampleModel(), sampleModel())).toEqual([]);
     expect(changedFilesBetween(sampleModel(), sampleModelChanged())).toEqual(expect.arrayContaining([P.CLIENT, P.USERS, P.USE_USER]));
   });
+
+  it('sameFacts compares all that a map says, and not when it was made', () => {
+    const same = (change: (m: Model) => void): boolean => {
+      const other = structuredClone(sampleModel());
+      change(other);
+      return sameFacts(sampleModel(), other);
+    };
+    expect(same((m) => (m.generatedAt = 'later'))).toBe(true);
+    expect(same((m) => m.relations.pop())).toBe(false);
+    expect(same((m) => (m.relations[0].evidence[0].line += 1))).toBe(false);
+    expect(same((m) => (m.entities[1].name = 'other'))).toBe(false);
+    expect(same((m) => m.tsconfigs.push('other/tsconfig.json'))).toBe(false);
+    expect(same((m) => m.diagnostics.push({ level: 'info', message: 'one more' }))).toBe(false);
+    expect(same((m) => (m.dependenciesInstalled = !(m.dependenciesInstalled ?? true)))).toBe(false);
+  });
+
+  it('sameFacts makes no text of a whole map: that of a large one is longer than a string can be', () => {
+    const large = sampleModel();
+    large.relations = Array.from({ length: 5000 }, () => large.relations[0]);
+    const whole = JSON.stringify(large.relations).length;
+    const real = JSON.stringify;
+    let longest = 0;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation(((...args: Parameters<typeof real>) => {
+      const text = real(...args);
+      longest = Math.max(longest, text?.length ?? 0);
+      return text;
+    }) as typeof real);
+    try {
+      expect(sameFacts(large, structuredClone(large))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(longest).toBeLessThan(whole / 100);
+  });
 });
 
 describe('serve', () => {
@@ -598,6 +633,46 @@ describe('serve', () => {
       expect(logs.some((l) => /r1 · 1 file changed \(src\/api\/users\.ts\) · \d+/.test(l))).toBe(true);
       ac.abort();
       await reader.cancel().catch(() => undefined);
+    } finally {
+      await session.stop();
+    }
+  });
+
+  it('watch: a file that is saved while the folder is read for the first time is read again after it', async () => {
+    const wroot = path.join(tmp, 'watch first');
+    mkdirSync(path.join(wroot, 'src'), { recursive: true });
+    writeFileSync(path.join(wroot, 'src', 'a.ts'), 'export const a = 1;\n');
+    const updates: string[][] = [];
+    class BusyIncremental {
+      constructor(readonly options: AnalyzeOptions) {}
+      async init(): Promise<Model> {
+        await sleep(200); // a Mac starts to listen a moment later
+        writeFileSync(path.join(wroot, 'src', 'a.ts'), 'export const a = 2;\n');
+        await sleep(200);
+        return sampleModel();
+      }
+      isRelevant(abs: string): boolean {
+        return abs.endsWith('.ts');
+      }
+      async update(paths: string[]): Promise<{ model: Model; changedFiles: string[] }> {
+        updates.push(paths);
+        return { model: sampleModelChanged(), changedFiles: [P.USERS] };
+      }
+      dispose(): void {}
+    }
+    const session = await runServe({
+      root: wroot,
+      outDir: defaultOutDir(wroot),
+      uiDir,
+      port: 0,
+      watch: true,
+      debounceMs: 30,
+      log: () => undefined,
+      analyzer: { analyze: async () => sampleModel(), IncrementalAnalyzer: BusyIncremental },
+    });
+    try {
+      for (const end = Date.now() + 8000; !updates.length && Date.now() < end; ) await sleep(50);
+      expect(updates.flat().map((p) => path.relative(wroot, p))).toContain(path.join('src', 'a.ts'));
     } finally {
       await session.stop();
     }

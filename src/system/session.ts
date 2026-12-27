@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import type { PartsEvent, SystemState } from '../model/api.js';
 import type { Model } from '../model/types.js';
 import { isCounting } from '../security/installed/index.js';
+import { writes } from '../written.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
 import { type ProjectOptions, loadProject } from './project.js';
 import { CONFIG_FILE } from './runtime/config.js';
@@ -205,12 +206,13 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     }, options.debounceMs ?? 250);
   };
   const watchers: FSWatcher[] = [];
-  const start = (dir: string, recursive: boolean, listener: (filename: string) => void): void => {
+  const start = (dir: string, recursive: boolean, listener: (filename: string, written: () => boolean) => void): void => {
+    const wrote = writes();
     try {
       // Long path only: Node 24 aborts the process on a Windows 8.3 short one. Event names are relative
       // to the watched directory, so the callers keep resolving them against their own spelling of it.
-      const w = fsWatch(realpathSync.native(dir), { recursive, persistent: false }, (_event, filename) => {
-        if (filename !== null && filename !== undefined) listener(String(filename));
+      const w = fsWatch(realpathSync.native(dir), { recursive, persistent: false }, (event, filename) => {
+        if (filename !== null && filename !== undefined) listener(String(filename), () => wrote(event, path.resolve(dir, String(filename))));
       });
       w.on('error', () => undefined);
       watchers.push(w);
@@ -219,16 +221,18 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     }
   };
 
-  start(root, true, (filename) => {
+  start(root, true, (filename, written) => {
     const abs = path.resolve(root, filename);
     const rel = path.relative(root, abs).replace(/\\/g, '/');
     // before the rules of the scan, which leave lockfiles out
-    if ((isCounting(rel) || abs === options.configPath) && !/(^|\/)(node_modules|vendor|\.git)\//.test(rel)) addInstalled();
+    const counts = (isCounting(rel) || abs === options.configPath) && !/(^|\/)(node_modules|vendor|\.git)\//.test(rel);
+    if (counts && !written()) return;
+    if (counts) addInstalled();
     if (!rel || rel.startsWith('..') || ignore.file(rel) || own.includes(abs.toLowerCase())) return;
     const outRel = path.relative(path.resolve(options.outDir), abs);
     if (path.resolve(options.outDir) !== root && outRel && !outRel.startsWith('..') && !path.isAbsolute(outRel)) return;
     if (rel !== CONFIG_FILE && (!isPackInput(rel) || options.handledByAnalyzer(abs))) return;
-    add(rel);
+    if (counts || written()) add(rel);
   });
 
   // --config may point outside the scan root
@@ -236,8 +240,8 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     const file = path.resolve(options.configPath);
     const rel = path.relative(root, file);
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
-      start(path.dirname(file), false, (filename) => {
-        if (filename !== path.basename(file)) return;
+      start(path.dirname(file), false, (filename, written) => {
+        if (filename !== path.basename(file) || !written()) return;
         add(filename);
         addInstalled();
       });

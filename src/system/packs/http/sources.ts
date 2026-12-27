@@ -44,15 +44,25 @@ const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'
 export class Sources {
   readonly ts: typeof import('typescript');
   private readonly known: Set<string>;
+  private readonly kept: Map<string, FileScope> | undefined;
 
-  constructor(readonly ctx: PackContext) {
+  /** `keep`: for a pack that compares nodes. A file asked for twice has other nodes when the context let go of its tree. */
+  constructor(
+    readonly ctx: PackContext,
+    keep = false,
+  ) {
+    this.kept = keep ? new Map() : undefined;
     this.ts = ctx.ts;
     this.known = new Set(ctx.sourceFiles);
   }
 
   file(rel: string): FileScope | undefined {
+    const before = this.kept?.get(rel);
+    if (before) return before;
     const sf = this.ctx.ast(rel);
-    return sf ? { rel, sf } : undefined;
+    const file = sf && { rel, sf };
+    if (file) this.kept?.set(rel, file);
+    return file;
   }
 
   /** Strip parentheses, casts, "!", "satisfies" and "await". */
@@ -229,18 +239,35 @@ export class Sources {
     return undefined;
   }
 
+  private readonly exports = new WeakMap<ts.SourceFile, Array<{ st: ts.Statement; isDefault: boolean }>>();
+
+  /** The statements of a file that export something: it is asked once for every name that others import from it. */
+  private exporting(sf: ts.SourceFile): Array<{ st: ts.Statement; isDefault: boolean }> {
+    const { ts } = this;
+    let found = this.exports.get(sf);
+    if (!found) {
+      found = [];
+      for (const st of sf.statements) {
+        const kinds = ts.canHaveModifiers(st) ? ts.getModifiers(st)?.map((m) => m.kind) : undefined;
+        if (!ts.isExportAssignment(st) && !ts.isExportDeclaration(st) && !kinds?.includes(ts.SyntaxKind.ExportKeyword)) continue;
+        found.push({ st, isDefault: !!kinds?.includes(ts.SyntaxKind.DefaultKeyword) });
+      }
+      this.exports.set(sf, found);
+    }
+    return found;
+  }
+
   /** The declaration behind `export ... name` of a repo file. */
   exported(rel: string, name: string, depth = 0): Decl | undefined {
     const { ts } = this;
     const file = depth > 6 ? undefined : this.file(rel);
     if (!file) return undefined;
-    const has = (n: ts.Node, kind: ts.SyntaxKind) => ts.canHaveModifiers(n) && !!ts.getModifiers(n)?.some((m) => m.kind === kind);
     const local = (localName: string) => {
       const hit = this.inStatements(file, file.sf.statements, localName);
       return hit && this.follow(hit, depth + 1);
     };
     const stars: string[] = [];
-    for (const st of file.sf.statements) {
+    for (const { st, isDefault } of this.exporting(file.sf)) {
       if (ts.isExportAssignment(st)) {
         if (name !== 'default') continue;
         const e = this.unwrap(st.expression);
@@ -264,9 +291,8 @@ export class Sources {
         }
         continue;
       }
-      if (!has(st, ts.SyntaxKind.ExportKeyword)) continue;
       if (name === 'default') {
-        if (!has(st, ts.SyntaxKind.DefaultKeyword)) continue;
+        if (!isDefault) continue;
         if (ts.isFunctionDeclaration(st)) return { kind: 'function', fn: st, file };
         if (ts.isClassDeclaration(st)) return { kind: 'class', node: st, file };
       } else if (ts.isVariableStatement(st) || ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) {

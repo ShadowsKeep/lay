@@ -260,6 +260,11 @@ export interface PackContext {
   readonly packages: readonly PackageInfo[];
   /** Repo files (any type) matching POSIX glob(s) (`*`, `**`, `?`, `{a,b}`), default ignores applied, sorted. */
   glob(patterns: string | readonly string[]): string[];
+  /**
+   * These files will be read next, in this order. Where a virus scanner makes opening files slow, lay opens them
+   * ahead. It changes nothing else, and it is worth it for some hundred files that are not in `sourceFiles`.
+   */
+  readSoon(files: readonly string[]): void;
   readText(rel: string): string | undefined;
   readJson<T = unknown>(rel: string): T | undefined;
   /** YAML (docker-compose etc). Returns undefined on parse error (and logs it). */

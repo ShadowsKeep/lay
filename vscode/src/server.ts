@@ -117,7 +117,8 @@ export class LayServers {
     mkdirSync(cwd, { recursive: true });
     const child = spawn(execPath, [cli, 'serve', folder, '--watch'], {
       cwd,
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1', LAY_EXIT_WITH_PARENT: '1', LAY_NO_RESPAWN: '1', LAY_HOST: 'vscode' },
+      // UV_THREADPOOL_SIZE: so many files open at once (manyAtOnce in src/analyze/ahead.ts)
+      env: { ...env, UV_THREADPOOL_SIZE: env.UV_THREADPOOL_SIZE || '16', ELECTRON_RUN_AS_NODE: '1', LAY_EXIT_WITH_PARENT: '1', LAY_NO_RESPAWN: '1', LAY_HOST: 'vscode' },
       stdio: 'pipe',
       windowsHide: true,
     });

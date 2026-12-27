@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **A folder with very many apps opens.** lay held the TypeScript programs of all of them in memory at the same time, and
+  stopped when that was too much. Now it reads them one at a time when they do not fit together, or when the computer has
+  little memory left, and says so. The map is the same, it only takes longer.
+- **Large folders are read sooner**, most of all on Windows. Its virus scanner looks at every file that is opened for the
+  first time in a while, and lay waited for one file after the other. Now many are opened at once, ahead of the reading. The
+  packs also read and parsed the same files several times over in a folder with thousands of them.
+- Fixed: in a folder with more than 1,500 source files, a request made through a helper in another file could be missing on
+  the map, or be drawn at the helper in place of the code that asks for it.
+- Fixed: on Windows, lay took a file that somebody had only read for one that was saved. It heard of its own reading too, and
+  read the project a second time right after it was opened.
+- Fixed: a very large map that was opened again was never renewed: "Invalid string length" at the end of the reading.
+- Fixed: a file saved while `lay serve --watch` or the app read a folder for the first time stayed as it was on the map until
+  it was saved once more.
+- A scan that an AI tool asks for may take an hour now; it was stopped after 15 minutes.
+- Packs can say which files they read next with `ctx.readSoon(files)`, see [PACKS.md](docs/PACKS.md).
+- Fixed: after a file was made or deleted while lay was watching, a link to it from another package could stay missing, or a
+  broken one unsaid, until the next scan.
+
 ## 0.7.1 (2026-12-26)
 
 - Fixed: on a Mac `Shift+F10` opened no menu, because browsers there have no right click for it. `Option` with an arrow went

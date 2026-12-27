@@ -14,13 +14,14 @@ import { VERSION } from '../version.js';
 import { type ExtractEnv, type SymbolPass, collectRelations, collectSymbols, collectTypecheckIssues, pathAliasesOf } from './extract.js';
 import { type TypecheckDecision, type TypecheckMode, decideTypecheck, dependenciesInstalled, typecheckInfo } from './issues.js';
 import {
-  type BuiltProgram,
   type Discovery,
+  type ProgramFile,
+  type ProgramSpec,
+  Programs,
   SourceFileCache,
-  buildPrograms,
+  affectsGlobalScope,
   discoverPrograms,
   discoverWorkspacePackages,
-  isCandidateSourceFile,
 } from './program.js';
 import { PackageIndex } from './routes.js';
 import { type Scope, createScope } from './scope.js';
@@ -69,6 +70,11 @@ export interface AnalyzeOptions {
    * message that says how to narrow it, instead of drawing a map of part of it. 0 = no limit. Default 50,000.
    */
   maxFiles?: number;
+  /**
+   * How much memory (MB) may be in use before lay stops holding the programs of all apps at once and reads one at a
+   * time. The map is the same; an update takes longer. Default: a quarter of what Node allows the thread. 0 = always.
+   */
+  holdMb?: number;
 }
 
 /** The default of AnalyzeOptions.maxFiles: far above an ordinary project, below what would exhaust a computer. */
@@ -80,7 +86,7 @@ export const ANALYZER_TOOL_VERSION = VERSION;
 interface Owned {
   rel: string;
   key: string;
-  sf: ts.SourceFile;
+  file: ProgramFile;
   programIndex: number;
 }
 
@@ -98,17 +104,20 @@ function partitionFacts(p: FilePartition): string {
   return JSON.stringify([p.file, p.symbols, p.relations, p.diagnostics, p.issues, p.typecheckIssues]);
 }
 
-/** A file whose edits can change other files' types without an import edge (scripts, augmentations). */
-function affectsGlobalScope(sf: ts.SourceFile): boolean {
-  if (!ts.isExternalModule(sf) && !(sf as { commonJsModuleIndicator?: unknown }).commonJsModuleIndicator) return true;
-  return sf.statements.some(
-    (st) => ts.isModuleDeclaration(st) && (ts.isStringLiteral(st.name) || (st.flags & ts.NodeFlags.GlobalAugmentation) !== 0),
-  );
+/** One program, opened to read its files. */
+interface Reader {
+  program: ts.Program;
+  spec: ProgramSpec;
+  /** What the first pass over a file found, for the second. Holds on to the program's files. */
+  passes: Map<string, SymbolPass>;
+  env: ExtractEnv;
 }
+
+const LET_GO = 'the programs of this folder do not fit in memory together: reading them one at a time';
 
 interface RunContext {
   discovery: Discovery;
-  built: BuiltProgram[];
+  programs: Programs;
   ownership: Ownership;
   packages: PackageIndex;
   workspace: WorkspaceIndex;
@@ -124,17 +133,32 @@ function publicFacts(p: FilePartition): string {
   ]);
 }
 
+/** `keys` by the program that owns them, in the order of the programs. */
+function byProgram(keys: Iterable<string>, ownership: Ownership): Array<[number, string[]]> {
+  const groups = new Map<number, string[]>();
+  for (const key of keys) {
+    const i = ownership.owned.get(key)!.programIndex;
+    const group = groups.get(i);
+    if (group) group.push(key);
+    else groups.set(i, [key]);
+  }
+  return Array.from(groups).sort((a, b) => a[0] - b[0]);
+}
+
 export class IncrementalAnalyzer {
   private readonly rootAbs: string;
   private readonly rootName: string;
   private readonly excludes: string[];
   private readonly cache = new SourceFileCache();
-  private built: BuiltProgram[] = [];
+  private programs: Programs | undefined;
   private discovery: Discovery | undefined;
   private partitions = new Map<string, FilePartition>();
   private model: Model | undefined;
   private decision: TypecheckDecision | undefined;
   private disposed = false;
+  /** Source files that are there and in no program, a build tool's settings mostly (relKey). */
+  private readonly outside = new Set<string>();
+  private toldLetGo = false;
   private readonly mode: TypecheckMode;
   private readonly scope: Scope | undefined;
 
@@ -178,83 +202,106 @@ export class IncrementalAnalyzer {
 
   dispose(): void {
     this.disposed = true;
-    this.built = [];
+    this.programs?.drop();
+    this.programs = undefined;
     this.partitions.clear();
     this.cache.clear();
     this.model = undefined;
   }
 
-  private computeOwnership(built: BuiltProgram[]): Ownership {
+  private computeOwnership(programs: Programs): Ownership {
+    const { specs } = programs;
     const owned = new Map<string, Owned>();
     const relOfAbsKey = new Map<string, string>();
-    const countByProgram = built.map(() => 0);
-    const claim = (i: number, wanted?: (rel: string, fileName: string) => boolean) => {
-      const b = built[i];
-      for (const sf of b.program.getSourceFiles()) {
-        if (!isCandidateSourceFile(b.program, sf)) continue;
-        const rel = relativeTo(this.rootAbs, sf.fileName);
-        if (rel === undefined || isIgnoredRel(rel, this.excludes, this.rootAbs)) continue;
-        if (this.scope && !this.scope.file(rel)) continue;
-        if (wanted && !wanted(rel, sf.fileName)) continue;
-        const key = relKey(rel);
-        const absKey = pathKey(sf.fileName);
-        if (owned.has(key)) {
-          if (!relOfAbsKey.has(absKey)) relOfAbsKey.set(absKey, owned.get(key)!.rel);
+    const countByProgram = specs.map(() => 0);
+    // The files of each program that can be part of the map.
+    const files = specs.map((_, i) =>
+      programs.files(i).own.flatMap((file) => {
+        const rel = relativeTo(this.rootAbs, file.name);
+        if (rel === undefined || isIgnoredRel(rel, this.excludes, this.rootAbs)) return [];
+        if (this.scope && !this.scope.file(rel)) return [];
+        return [{ rel, key: relKey(rel), file }];
+      }),
+    );
+    const claim = (i: number, wanted?: (rel: string, absKey: string) => boolean) => {
+      for (const { rel, key, file } of files[i]) {
+        if (wanted && !wanted(rel, file.key)) continue;
+        const owner = owned.get(key);
+        if (owner) {
+          if (!relOfAbsKey.has(file.key)) relOfAbsKey.set(file.key, owner.rel);
           continue;
         }
-        owned.set(key, { rel, key, sf, programIndex: i });
-        relOfAbsKey.set(absKey, rel);
+        owned.set(key, { rel, key, file, programIndex: i });
+        relOfAbsKey.set(file.key, rel);
         countByProgram[i]++;
       }
     };
-    const all = built.map((_, i) => i);
-    const top = all.filter((i) => built[i].spec.kind === 'tsconfig' && built[i].spec.nestedDir === undefined);
+    const all = specs.map((_, i) => i);
+    const top = all.filter((i) => specs[i].kind === 'tsconfig' && specs[i].nestedDir === undefined);
     // Deepest folder first, so a nested project owns its files before an enclosing one.
-    const depth = (i: number) => (built[i].spec.nestedDir as string).split('/').filter(Boolean).length;
-    const nested = all.filter((i) => built[i].spec.nestedDir !== undefined).sort((a, b) => depth(b) - depth(a));
+    const depth = (i: number) => (specs[i].nestedDir as string).split('/').filter(Boolean).length;
+    const nested = all.filter((i) => specs[i].nestedDir !== undefined).sort((a, b) => depth(b) - depth(a));
     // Apps side by side: a file another program loads still belongs to the config that lists it, and
     // one no config lists to the app whose folder holds it (each resolves with that app's settings).
-    const roots = new Map(all.map((i) => [i, new Set(built[i].spec.rootNames.map(pathKey))]));
-    const listed = (i: number) => (_rel: string, fileName: string) => roots.get(i)!.has(pathKey(fileName));
+    const roots = new Map(all.map((i) => [i, new Set(specs[i].rootNames.map(pathKey))]));
+    const listed = (i: number) => (_rel: string, absKey: string) => roots.get(i)!.has(absKey);
     const ownFolder = (i: number) => (rel: string) => {
-      const dir = built[i].spec.nestedDir as string;
+      const dir = specs[i].nestedDir as string;
       return dir === '' || rel.startsWith(`${dir}/`);
     };
     if (nested.length) for (const i of top) claim(i, listed(i));
-    for (const i of nested) claim(i, (rel, fileName) => ownFolder(i)(rel) && listed(i)(rel, fileName));
+    for (const i of nested) claim(i, (rel, absKey) => ownFolder(i)(rel) && listed(i)(rel, absKey));
     for (const i of nested) claim(i, listed(i));
     for (const i of nested) claim(i, ownFolder(i));
     for (const i of top) claim(i);
     // What is outside every app is nobody's: the inferred program, not whichever app imported it.
-    const inferred = all.filter((i) => built[i].spec.kind === 'inferred');
+    const inferred = all.filter((i) => specs[i].kind === 'inferred');
     for (const i of inferred) claim(i, listed(i));
     for (const i of inferred) claim(i);
     for (const i of nested) claim(i);
     return { owned, relOfAbsKey, countByProgram };
   }
 
-  private makeEnvs(ctx: RunContext, declMapOf: (rel: string) => Map<string, EntityId> | undefined): ExtractEnv[] {
+  private envOf(ctx: RunContext, program: ts.Program, declMapOf: (rel: string) => Map<string, EntityId> | undefined): ExtractEnv {
     const getCanonical = (s: string) => (IS_WIN ? s.toLowerCase() : s);
-    const { ownership } = ctx;
-    return ctx.built.map((b) => {
-      const options = b.program.getCompilerOptions();
-      return {
-        program: b.program,
-        checker: b.program.getTypeChecker(),
-        relOf: (fileName: string) => ownership.relOfAbsKey.get(pathKey(fileName)),
-        declMapOf,
-        moduleResolutionCache: ts.createModuleResolutionCache(this.rootAbs, getCanonical, options),
-        moduleResolutionHost: ts.sys,
-        pathAliases: pathAliasesOf(options),
-        packages: ctx.packages,
-        workspace: ctx.workspace,
-        stripRoot: (m: string) => this.stripRoot(m),
-      };
-    });
+    const options = program.getCompilerOptions();
+    return {
+      program,
+      checker: program.getTypeChecker(),
+      relOf: (fileName: string) => ctx.ownership.relOfAbsKey.get(pathKey(fileName)),
+      declMapOf,
+      moduleResolutionCache: ts.createModuleResolutionCache(this.rootAbs, getCanonical, options),
+      moduleResolutionHost: ts.sys,
+      pathAliases: pathAliasesOf(options),
+      packages: ctx.packages,
+      workspace: ctx.workspace,
+      stripRoot: (m: string) => this.stripRoot(m),
+    };
+  }
+
+  /**
+   * The ids of the declarations in a file that another program owns, from this program's own copy of it: the other
+   * program may not have been read yet, or be gone already.
+   */
+  private declarationsIn(ctx: RunContext, program: ts.Program): (rel: string) => Map<string, EntityId> | undefined {
+    const known = new Map<string, Map<string, EntityId> | undefined>();
+    return (rel) => {
+      if (known.has(rel)) return known.get(rel);
+      const o = ctx.ownership.owned.get(relKey(rel));
+      const sf = o && program.getSourceFile(o.file.name);
+      let map: Map<string, EntityId> | undefined;
+      try {
+        map = sf && collectSymbols(sf, o.rel).declMap;
+      } catch {
+        map = undefined;
+      }
+      known.set(rel, map);
+      return map;
+    };
   }
 
   /** Discover + build programs, ownership, package/workspace indexes and the typecheck decision. */
-  private prepare(old?: BuiltProgram[]): RunContext {
+  private prepare(earlier: { old?: Programs; changed?: ReadonlySet<string>; created?: boolean; afresh?: boolean } = {}): RunContext {
     const discovery = discoverPrograms(this.rootAbs, this.options.tsconfig, this.excludes, this.scope);
     this.checkFileLimit(discovery);
     const { length } = discovery.specs;
@@ -263,60 +310,118 @@ export class IncrementalAnalyzer {
     if (!this.model) this.progress(`building ${length} ${length === 1 ? 'program' : 'programs'}: ${first}${length > 3 ? ` and ${length - 3} more` : ''}`);
     // Apps found in sub folders are type-checked with 'on' only (see typecheckEligible).
     if (this.mode !== 'on') for (const spec of discovery.specs) spec.shareGlobalTypes = spec.nestedDir !== undefined;
+    if (!this.model) this.findOutside(discovery);
+    const { old, changed, created, afresh } = earlier;
+    const programs = new Programs(discovery.specs, this.cache, this.options.holdMb, { ...(old ? { old } : {}), ...(changed ? { changed } : {}), ...(afresh ? { afresh } : {}) });
+    // Those that were let go need not all be built again.
+    if (old && old.held.length < old.specs.length) {
+      const kept = created ? 0 : programs.adopt(old, changed ?? new Set());
+      this.progress(`read again: ${length - kept} of ${length} programs`);
+    }
     // A folder with many apps takes minutes here.
-    const built = buildPrograms(discovery.specs, this.cache, old, (count) => {
-      if (!quiet && count % 10 === 0 && count < length) this.progress(`built ${count} of ${length} programs`);
-    });
-    const ownership = this.computeOwnership(built);
+    for (let i = 0; i < length; i++) {
+      this.sayLetGo(programs, () => programs.files(i));
+      if (!quiet && (i + 1) % 10 === 0 && i + 1 < length) this.progress(`built ${i + 1} of ${length} programs`);
+    }
+    const ownership = this.computeOwnership(programs);
     const packages = new PackageIndex(this.rootAbs);
     // A scoped scan of a monorepo still knows the names of its other workspace packages.
     const outside = this.scope ? discoverWorkspacePackages(this.rootAbs, this.excludes) : [];
     const workspace = new WorkspaceIndex(this.rootAbs, discovery.packageDirs, packages, outside);
     const depsInstalled = dependenciesInstalled(this.rootAbs, discovery.packageDirs, packages);
     const decision = decideTypecheck(this.mode, depsInstalled, ownership.owned.size);
-    return { discovery, built, ownership, packages, workspace, depsInstalled, decision };
+    return { discovery, programs, ownership, packages, workspace, depsInstalled, decision };
+  }
+
+  /** The source files beside those that the programs begin with: one that is saved later and is not among these is new. */
+  private findOutside({ specs, packageDirs }: Discovery): void {
+    const listed = new Set(specs.flatMap((s) => s.rootNames.map(pathKey)));
+    const folders = new Set([this.rootAbs, ...packageDirs.map((dir) => absPosix(path.resolve(this.rootAbs, dir)))]);
+    for (const spec of specs) for (const name of [...spec.rootNames, ...(spec.configPath ? [spec.configPath] : [])]) folders.add(name.slice(0, name.lastIndexOf('/')));
+    for (const folder of folders) {
+      let names: string[];
+      try {
+        names = fs.readdirSync(folder);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        const file = `${folder}/${name}`;
+        const rel = hasSourceExtension(name) && !listed.has(pathKey(file)) ? relativeTo(this.rootAbs, file) : undefined;
+        if (rel) this.outside.add(relKey(rel));
+      }
+    }
+  }
+
+  /**
+   * True if files of this program can be type-checked. 'auto' checks the projects the root names, not the ones found by
+   * looking through its sub folders: whether each of those is installed, and with which TypeScript, is not something lay
+   * can tell.
+   */
+  private checksTypesOf(spec: ProgramSpec): boolean {
+    return this.mode !== 'auto' || (spec.kind === 'tsconfig' && spec.nestedDir === undefined);
   }
 
   /** True if semantic diagnostics are computed for this owned file. */
-  private typecheckEligible(ctx: RunContext, key: string): boolean {
-    if (!ctx.decision.enabled) return false;
-    const o = ctx.ownership.owned.get(key);
-    if (!o) return false;
-    const spec = ctx.built[o.programIndex].spec;
-    // 'auto' checks the projects the root names, not the ones found by looking through its sub folders:
-    // whether each of those is installed, and with which TypeScript, is not something lay can tell.
-    if (this.mode === 'auto' && (spec.kind !== 'tsconfig' || spec.nestedDir !== undefined)) return false;
+  private typecheckEligible(o: Owned, sf: ts.SourceFile, spec: ProgramSpec): boolean {
+    if (!this.checksTypesOf(spec)) return false;
     if (isDeclarationFile(o.rel)) return false;
     if (isJsFile(o.rel)) {
-      const pragma = (o.sf as { checkJsDirective?: { enabled: boolean } }).checkJsDirective;
+      const pragma = (sf as { checkJsDirective?: { enabled: boolean } }).checkJsDirective;
       if (pragma ? !pragma.enabled : !spec.checkJs) return false;
     }
     return true;
   }
 
-  /** Typecheck issues for `keys` (after their extraction, so the checker does not influence printed signatures). */
-  private typecheck(keys: string[], ctx: RunContext, envs: ExtractEnv[], passes: Map<string, SymbolPass>, parts: Map<string, FilePartition>): number {
-    const t0 = Date.now();
+  /** Say so, once, when a build shows that the programs do not fit in memory together. */
+  private sayLetGo<T>(programs: Programs, build: () => T): T {
+    const result = build();
+    if (programs.letGo && !this.toldLetGo) {
+      this.toldLetGo = true;
+      this.progress(LET_GO);
+    }
+    return result;
+  }
+
+  /** What reading files of program `i` takes. `known`: the declarations of files read before. */
+  private open(ctx: RunContext, i: number, known: (key: string) => Map<string, EntityId> | undefined): Reader {
+    const program = this.sayLetGo(ctx.programs, () => ctx.programs.at(i));
+    const passes = new Map<string, SymbolPass>();
+    const elsewhere = this.declarationsIn(ctx, program);
+    const env = this.envOf(ctx, program, (rel) => {
+      const key = relKey(rel);
+      return passes.get(key)?.declMap ?? known(key) ?? elsewhere(rel);
+    });
+    return { program, spec: ctx.programs.specs[i], passes, env };
+  }
+
+  /** Typecheck issues for `keys` (after their extraction, so the checker does not influence printed signatures). Returns how many files. */
+  private typecheck(keys: string[], ctx: RunContext, { program, spec, passes, env }: Reader, parts: Map<string, FilePartition>): number {
     let n = 0;
     for (const key of keys) {
       const part = parts.get(key);
       if (!part) continue;
       part.typecheckIssues = [];
       part.typechecked = false;
-      if (!this.typecheckEligible(ctx, key)) continue;
+      if (!ctx.decision.enabled) continue;
       const o = ctx.ownership.owned.get(key)!;
-      const pass = passes.get(key);
-      if (!pass) continue;
+      const sf = program.getSourceFile(o.file.name);
+      if (!sf || !this.typecheckEligible(o, sf, spec)) continue;
       try {
-        part.typecheckIssues = collectTypecheckIssues(o.sf, pass, envs[o.programIndex]);
+        // An update checks at its end, when what the extraction knew of the file may be gone.
+        const pass = passes.get(key) ?? collectSymbols(sf, o.rel, env.checker);
+        part.typecheckIssues = collectTypecheckIssues(sf, pass, env);
       } catch {
         part.typecheckIssues = [];
       }
       part.typechecked = true;
       n++;
     }
-    if (n) this.progress(`typecheck: ${n} ${n === 1 ? 'file' : 'files'} in ${Date.now() - t0} ms`);
     return n;
+  }
+
+  private sayTypechecked(files: number, ms: number): void {
+    if (files) this.progress(`typecheck: ${files} ${files === 1 ? 'file' : 'files'} in ${ms} ms`);
   }
 
   private globalDiagnostics(ctx: RunContext): Diagnostic[] {
@@ -346,30 +451,29 @@ export class IncrementalAnalyzer {
     return msg.replace(new RegExp(r + '/?', 'gi'), '').replace(new RegExp(r2 + '\\\\?', 'gi'), '').replace(/\r?\n/g, ' ');
   }
 
-  /** Extract facts for `keys`: pass 1 for all, then pass 2 for all. */
-  private extract(
-    keys: string[],
-    ownership: Ownership,
-    envs: ExtractEnv[],
-    passes: Map<string, SymbolPass>,
-  ): Map<string, FilePartition> {
+  /** Extract facts for `keys`, files of one program: pass 1 for all, then pass 2 for all. A file that is gone gets none. */
+  private extract(keys: string[], ownership: Ownership, { program, passes, env }: Reader): Map<string, FilePartition> {
     const out = new Map<string, FilePartition>();
     const failed = new Map<string, string>();
+    const files: Array<{ key: string; o: Owned; sf: ts.SourceFile }> = [];
     for (const key of keys) {
       const o = ownership.owned.get(key)!;
+      const sf = program.getSourceFile(o.file.name);
+      if (sf) files.push({ key, o, sf });
+    }
+    for (const { key, o, sf } of files) {
       try {
-        passes.set(key, collectSymbols(o.sf, o.rel, envs[o.programIndex].checker));
+        passes.set(key, collectSymbols(sf, o.rel, env.checker));
       } catch (e) {
         failed.set(key, this.stripRoot(String((e as Error)?.message ?? e)));
         passes.delete(key);
       }
     }
-    for (const key of keys) {
-      const o = ownership.owned.get(key)!;
+    for (const { key, o, sf } of files) {
       const pass = passes.get(key);
-      const absPath = toPosix(o.sf.fileName);
+      const absPath = toPosix(sf.fileName);
       if (!pass) {
-        const lines = new LineIndex(o.sf.text);
+        const lines = new LineIndex(sf.text);
         const lastLine = Math.max(1, lines.lineCount);
         out.set(key, {
           rel: o.rel,
@@ -380,7 +484,7 @@ export class IncrementalAnalyzer {
             name: basename(o.rel),
             file: o.rel,
             range: { start: { line: 1, col: 1 }, end: { line: lastLine, col: lines.lineText(lastLine - 1).length + 1 } },
-            hash: sha1Hex12(o.sf.text),
+            hash: sha1Hex12(sf.text),
             loc: lines.lineCount,
           },
           symbols: [],
@@ -389,7 +493,7 @@ export class IncrementalAnalyzer {
           issues: [],
           typecheckIssues: [],
           typechecked: false,
-          affectsGlobal: affectsGlobalScope(o.sf),
+          affectsGlobal: affectsGlobalScope(sf),
           declMap: new Map(),
           imports: [],
           hasUnresolved: false,
@@ -401,7 +505,7 @@ export class IncrementalAnalyzer {
       let rp: ReturnType<typeof collectRelations>;
       const diagnostics: Diagnostic[] = [];
       try {
-        rp = collectRelations(o.sf, pass, envs[o.programIndex]);
+        rp = collectRelations(sf, pass, env);
       } catch (e) {
         rp = { relations: [], diagnostics: [], issues: [], imports: [], hasUnresolved: false };
         diagnostics.push({ level: 'warn', message: `failed to analyze: ${this.stripRoot(String((e as Error)?.message ?? e))}`, file: o.rel });
@@ -416,7 +520,7 @@ export class IncrementalAnalyzer {
         issues: rp.issues,
         typecheckIssues: [],
         typechecked: false,
-        affectsGlobal: affectsGlobalScope(o.sf),
+        affectsGlobal: affectsGlobalScope(sf),
         declMap: pass.declMap,
         imports: rp.imports,
         hasUnresolved: rp.hasUnresolved,
@@ -467,15 +571,27 @@ export class IncrementalAnalyzer {
     this.progress(
       ctx.decision.enabled ? `typecheck: on (${this.mode})` : `typecheck: off (${ctx.decision.reason ?? this.mode})`,
     );
-    const passes = new Map<string, SymbolPass>();
-    const envs = this.makeEnvs(ctx, (rel) => passes.get(relKey(rel))?.declMap);
     const keys = Array.from(ownership.owned.keys()).sort(compareStrings);
-    const t1 = Date.now();
-    const parts = this.extract(keys, ownership, envs, passes);
-    this.progress(`extracted facts in ${Date.now() - t1} ms`);
-    this.typecheck(keys, ctx, envs, passes, parts);
-    this.partitions = parts;
-    this.built = ctx.built;
+    const groups = byProgram(keys, ownership);
+    const parts = new Map<string, FilePartition>();
+    let readMs = 0;
+    let checkMs = 0;
+    let checked = 0;
+    groups.forEach(([i, own], n) => {
+      const t1 = Date.now();
+      const reader = this.open(ctx, i, (key) => parts.get(key)?.declMap);
+      for (const [key, part] of this.extract(own, ownership, reader)) parts.set(key, part);
+      const t2 = Date.now();
+      checked += this.typecheck(own, ctx, reader, parts);
+      readMs += t2 - t1;
+      checkMs += Date.now() - t2;
+      if (groups.length >= 20 && (n + 1) % 10 === 0 && n + 1 < groups.length) this.progress(`read ${n + 1} of ${groups.length} programs`);
+    });
+    this.progress(`extracted facts in ${readMs} ms`);
+    this.sayTypechecked(checked, checkMs);
+    this.partitions = new Map(keys.flatMap((key) => (parts.has(key) ? [[key, parts.get(key)!]] : [])));
+    this.programs = ctx.programs;
+    this.programs.settle();
     this.discovery = ctx.discovery;
     this.decision = ctx.decision;
     this.model = this.assemble(ctx);
@@ -489,6 +605,14 @@ export class IncrementalAnalyzer {
    * importers while a re-extracted file's public facts change. Rebuilds structure.
    */
   async update(changedAbsPaths: string[]): Promise<{ model: Model; changedFiles: string[] }> {
+    const first = await this.updateOnce(changedAbsPaths);
+    if (this.disposed || !this.programs?.moved.size) return first;
+    // Whose files are whose was decided with what those programs loaded before.
+    const then = await this.updateOnce(changedAbsPaths);
+    return { model: then.model, changedFiles: Array.from(new Set([...first.changedFiles, ...then.changedFiles])).sort(compareStrings) };
+  }
+
+  private async updateOnce(changedAbsPaths: string[]): Promise<{ model: Model; changedFiles: string[] }> {
     if (this.disposed) throw new Error('IncrementalAnalyzer disposed');
     if (!this.model || !this.discovery) {
       const model = await this.init();
@@ -499,22 +623,38 @@ export class IncrementalAnalyzer {
     const relevantKeys = new Set(relevant.map((p) => relKey(relativeTo(this.rootAbs, p) as string)));
     for (const p of relevant) this.cache.invalidate(p);
 
-    const oldBuilt = this.built;
+    const oldPrograms = this.programs;
+    const oldSpecs = oldPrograms?.specs ?? [];
     const oldPartitions = this.partitions;
     const prevTypecheck = this.decision?.enabled ?? false;
-    // A reused program keeps "cannot find" answers, and among apps side by side a new file may be one
-    // that only another app's program asked for: look everything up again.
-    const created =
-      oldBuilt.some((b) => b.spec.nestedDir !== undefined) &&
-      relevant.some((p) => {
-        const rel = relativeTo(this.rootAbs, p);
-        return rel !== undefined && !oldPartitions.has(relKey(rel)) && fs.existsSync(p);
-      });
-    const ctx = this.prepare(created ? undefined : oldBuilt);
-    const { discovery, built, ownership } = ctx;
+    let [created, gone] = [false, false];
+    const there: Array<{ key: string; file: string }> = [];
+    for (const p of relevant) {
+      const key = relKey(relativeTo(this.rootAbs, p) as string);
+      if (!fs.existsSync(p)) {
+        gone = true;
+        this.outside.delete(key);
+        continue;
+      }
+      there.push({ key, file: p });
+      if (!oldPartitions.has(key) && !this.outside.has(key)) created = true;
+    }
+    const unsettled: ReadonlySet<string> = oldPrograms?.unsettled ?? new Set();
+    for (const key of unsettled) this.cache.invalidate(key);
+    const ctx = this.prepare({
+      ...(oldPrograms ? { old: oldPrograms } : {}),
+      changed: new Set([...relevant.map(pathKey), ...unsettled]),
+      created,
+      // A program that builds on an earlier one keeps its answers to where a file is.
+      afresh: created || gone,
+    });
+    const { discovery, programs, ownership } = ctx;
+    // One that went away while the programs were read is not outside: it is new when it comes back.
+    for (const { key, file } of there) if (!ownership.owned.has(key) && !programs.missed(file) && fs.existsSync(file)) this.outside.add(key);
+    // Files whose facts may come from two texts of one file: they are read again whatever the file is like now.
+    const torn = new Set([...(unsettled.size ? [...oldPrograms!.reading(unsettled), ...programs.reading(unsettled)] : []), ...(oldPrograms?.moved ?? [])]);
     // What a file's program is configured with, and for loose files which declarations they can see.
-    const settings = (b: BuiltProgram) =>
-      JSON.stringify([b.spec.key, b.spec.options, b.spec.kind === 'inferred' ? b.spec.rootNames.filter(isDeclarationFile) : []]);
+    const settings = (s: ProgramSpec) => JSON.stringify([s.key, s.options, s.kind === 'inferred' ? s.rootNames.filter(isDeclarationFile) : []]);
     const typecheckOn = ctx.decision.enabled;
 
     const added = new Set<string>();
@@ -526,17 +666,18 @@ export class IncrementalAnalyzer {
       const old = oldPartitions.get(key);
       if (!old) continue;
       // A tsconfig that appeared, went or changed gives a file other settings.
-      if (old.programIndex !== o.programIndex || old.rel !== o.rel || settings(oldBuilt[old.programIndex]) !== settings(built[o.programIndex])) {
+      if (old.programIndex !== o.programIndex || old.rel !== o.rel || settings(oldSpecs[old.programIndex]) !== settings(programs.specs[o.programIndex])) {
         modified.add(key);
         continue;
       }
-      if (relevantKeys.has(key) && sha1Hex12(o.sf.text) !== old.file.hash) modified.add(key);
+      if (relevantKeys.has(key) && o.file.hash !== old.file.hash) modified.add(key);
     }
 
-    this.built = built;
+    this.programs = programs;
     this.discovery = discovery;
     this.decision = ctx.decision;
-    if (!added.size && !deleted.size && !modified.size && typecheckOn === prevTypecheck) {
+    if (!added.size && !deleted.size && !modified.size && !torn.size && typecheckOn === prevTypecheck) {
+      programs.settle();
       return { model: this.model, changedFiles: [] };
     }
     const changedSet = new Set<string>([...added, ...deleted, ...modified]);
@@ -566,6 +707,7 @@ export class IncrementalAnalyzer {
     }
 
     let wave = new Set<string>([...modified, ...added]);
+    if (torn.size) for (const [key, o] of ownership.owned) if (torn.has(programs.specs[o.programIndex].key)) wave.add(key);
     for (const c of changedSet) {
       for (const k of importers.get(c) ?? []) wave.add(k);
       for (const k of referrers.get(c) ?? []) wave.add(k);
@@ -574,14 +716,11 @@ export class IncrementalAnalyzer {
     // A global (non-module) script can be referenced from anywhere without an import.
     let global = false;
     for (const k of [...modified, ...deleted]) if (oldPartitions.get(k) && !oldPartitions.get(k)!.isModule) global = true;
-    for (const k of added) {
-      const sf = ownership.owned.get(k)!.sf;
-      if (!ts.isExternalModule(sf) && !(sf as { commonJsModuleIndicator?: unknown }).commonJsModuleIndicator) global = true;
-    }
+    for (const k of added) if (ownership.owned.get(k)!.file.isScript) global = true;
     if (typecheckOn) {
       // Augmentations (`declare global`, `declare module 'x'`) change other files' types without import edges.
       for (const k of [...modified, ...deleted]) if (oldPartitions.get(k)?.affectsGlobal) global = true;
-      for (const k of [...modified, ...added]) if (affectsGlobalScope(ownership.owned.get(k)!.sf)) global = true;
+      for (const k of [...modified, ...added]) if (ownership.owned.get(k)!.file.affectsGlobal) global = true;
       // Typecheck just turned on: every file needs its diagnostics.
       if (!prevTypecheck) global = true;
     }
@@ -589,48 +728,68 @@ export class IncrementalAnalyzer {
 
     const newPartitions = new Map<string, FilePartition>();
     for (const [key, p] of oldPartitions) {
-      if (deleted.has(key) || modified.has(key)) continue;
+      // What is known of a file's earlier text says nothing of where its declarations are now.
+      if (deleted.has(key) || modified.has(key) || unsettled.has(pathKey(p.absPath))) continue;
       // Typecheck turned off: drop the kept partitions' typecheck issues.
       newPartitions.set(key, typecheckOn || !p.typechecked ? p : { ...p, typecheckIssues: [], typechecked: false });
     }
-    const passes = new Map<string, SymbolPass>();
-    const envs = this.makeEnvs(ctx, (rel) => {
-      const k = relKey(rel);
-      return passes.get(k)?.declMap ?? newPartitions.get(k)?.declMap;
-    });
+    const known = (key: string) => newPartitions.get(key)?.declMap;
 
     const done = new Set<string>();
     const reextracted: string[] = [];
-    let queue = Array.from(wave)
-      .filter((k) => ownership.owned.has(k))
-      .sort(compareStrings);
+    const waiting = new Set(Array.from(wave).filter((k) => ownership.owned.has(k)));
     let rounds = 0;
-    while (queue.length) {
-      rounds++;
-      const parts = this.extract(queue, ownership, envs, passes);
-      const next = new Set<string>();
-      for (const key of queue) {
-        const part = parts.get(key)!;
-        const old = oldPartitions.get(key);
-        newPartitions.set(key, part);
-        done.add(key);
-        reextracted.push(key);
-        for (const imp of part.imports) addImporter(relKey(imp), key);
-        // With typecheck on, every importer is re-checked (transitive reverse-import closure): a removed member
-        // surfaces in files that reach it through barrels even when no public fact of the barrel changed.
-        let propagate = typecheckOn || changedSet.has(key);
-        if (!propagate && old) {
-          propagate = publicFacts(old) !== publicFacts(part) || this.typeFingerprintChanged(oldBuilt, built, old, part);
+    let checked = 0;
+    let checkMs = 0;
+    const check = (keys: string[], reader: Reader) => {
+      const from = Date.now();
+      checked += this.typecheck(keys, ctx, reader, newPartitions);
+      checkMs += Date.now() - from;
+    };
+    const unchecked: string[] = [];
+    while (waiting.size) {
+      // Everything one program can do before the next: it may have to be built for this.
+      const groups = byProgram(waiting, ownership);
+      const [i] = groups.find(([n]) => programs.holding(n)) ?? groups[0];
+      const reader = this.open(ctx, i, known);
+      const read: string[] = [];
+      for (;;) {
+        const queue = Array.from(waiting)
+          .filter((k) => ownership.owned.get(k)!.programIndex === i)
+          .sort(compareStrings);
+        if (!queue.length) break;
+        rounds++;
+        for (const key of queue) {
+          waiting.delete(key);
+          done.add(key);
         }
-        if (propagate) for (const k of importers.get(key) ?? []) if (!done.has(k) && ownership.owned.has(k)) next.add(k);
+        const parts = this.extract(queue, ownership, reader);
+        for (const key of queue) {
+          const part = parts.get(key);
+          if (!part) continue; // gone since the programs were built (Programs.unsettled)
+          const old = oldPartitions.get(key);
+          newPartitions.set(key, part);
+          reextracted.push(key);
+          read.push(key);
+          for (const imp of part.imports) addImporter(relKey(imp), key);
+          // With typecheck on, every importer is re-checked (transitive reverse-import closure): a removed member
+          // surfaces in files that reach it through barrels even when no public fact of the barrel changed.
+          let propagate = typecheckOn || changedSet.has(key);
+          if (!propagate && old) {
+            propagate = publicFacts(old) !== publicFacts(part) || this.typeFingerprintChanged(oldPrograms?.holding(old.programIndex), reader.program, old, part);
+          }
+          // Deleted files: their importers were already in the first wave.
+          if (propagate) for (const k of importers.get(key) ?? []) if (!done.has(k) && ownership.owned.has(k)) waiting.add(k);
+        }
       }
-      // Deleted files: their importers were already in the first wave.
-      queue = Array.from(next)
-        .filter((k) => !done.has(k))
-        .sort(compareStrings);
+      if (!typecheckOn || !this.checksTypesOf(reader.spec)) continue;
+      // Checked at the end, so that the checker does not influence what is still to be printed; but not at the price of
+      // building the program again.
+      if (programs.letGo) check(read, reader);
+      else unchecked.push(...read);
     }
-
-    if (typecheckOn) this.typecheck(reextracted, ctx, envs, passes, newPartitions);
+    for (const [i, keys] of byProgram(unchecked, ownership)) check(keys, this.open(ctx, i, known));
+    this.sayTypechecked(checked, checkMs);
 
     const changedFiles = new Set<string>();
     for (const k of deleted) changedFiles.add(oldPartitions.get(k)!.rel);
@@ -643,6 +802,7 @@ export class IncrementalAnalyzer {
       if (!old || partitionFacts(old) !== partitionFacts(now)) changedFiles.add(now.rel);
     }
 
+    programs.settle();
     this.partitions = newPartitions;
     this.model = this.assemble(ctx);
     this.progress(`update: ${changedSet.size} changed, ${reextracted.length} re-extracted in ${rounds} ${rounds === 1 ? 'round' : 'rounds'}`);
@@ -650,12 +810,12 @@ export class IncrementalAnalyzer {
   }
 
   /** Compare the printed types of a module's value exports in the old vs new program. */
-  private typeFingerprintChanged(oldBuilt: BuiltProgram[], built: BuiltProgram[], old: FilePartition, now: FilePartition): boolean {
-    const fp = (b: BuiltProgram | undefined, absPath: string): string | undefined => {
-      if (!b) return undefined;
-      const sf = b.program.getSourceFile(absPath) ?? b.program.getSourceFile(path.resolve(absPath));
+  private typeFingerprintChanged(oldProgram: ts.Program | undefined, program: ts.Program, old: FilePartition, now: FilePartition): boolean {
+    const fp = (p: ts.Program | undefined, absPath: string): string | undefined => {
+      if (!p) return undefined;
+      const sf = p.getSourceFile(absPath) ?? p.getSourceFile(path.resolve(absPath));
       if (!sf) return undefined;
-      const checker = b.program.getTypeChecker();
+      const checker = p.getTypeChecker();
       try {
         const modSym = checker.getSymbolAtLocation(sf);
         if (!modSym) return '';
@@ -671,8 +831,8 @@ export class IncrementalAnalyzer {
         return undefined;
       }
     };
-    const a = fp(oldBuilt[old.programIndex], old.absPath);
-    const b = fp(built[now.programIndex], now.absPath);
+    const a = fp(oldProgram, old.absPath);
+    const b = fp(program, now.absPath);
     return a === undefined || b === undefined || a !== b;
   }
 }

@@ -8,12 +8,15 @@
  *   side in one folder), and an inferred Program takes the source files none of them lists: one for
  *   each repository in the folder.
  * All Programs share one SourceFile cache so overlapping programs parse each file once and
- * incremental updates can reuse unchanged SourceFile objects.
+ * incremental updates can reuse unchanged SourceFile objects. When a folder's Programs do not fit in
+ * memory together, they are held one at a time (see Programs).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
 import { readJsonFile } from '../text.js';
+import { ReadAhead } from './ahead.js';
+import { clearRubbish, freeMb, limitMb, tooMuch, usedMb } from './memory.js';
 import { type Scope, literalPrefix, scopeGlob } from './scope.js';
 import { compareStrings } from '../model/types.js';
 import {
@@ -24,6 +27,7 @@ import {
   isIgnoredRel,
   pathKey,
   relativeTo,
+  sha1Hex12,
   toPosix,
 } from './util.js';
 
@@ -627,6 +631,7 @@ export function discoverPrograms(rootAbs: string, explicitTsconfig: string | und
 export class SourceFileCache {
   private readonly files = new Map<string, ts.SourceFile>();
   private readonly byPath = new Map<string, Set<string>>();
+  private readonly known = new Map<string, string>();
 
   get(fileName: string, settingsKey: string, create: () => ts.SourceFile | undefined): ts.SourceFile | undefined {
     const pk = pathKey(fileName);
@@ -643,12 +648,35 @@ export class SourceFileCache {
     return sf;
   }
 
+  /** pathKey of a file name, as one string for all who keep it. */
+  nameOf(fileName: string): string {
+    const pk = pathKey(fileName);
+    const known = this.known.get(pk);
+    if (known !== undefined) return known;
+    this.known.set(pk, pk);
+    return pk;
+  }
+
   invalidate(absPath: string): void {
     const pk = pathKey(absPath);
     const set = this.byPath.get(pk);
     if (!set) return;
     for (const k of set) this.files.delete(k);
     this.byPath.delete(pk);
+  }
+
+  /** Let go of every file that is not among these (pathKey). */
+  keep(names: ReadonlySet<string>): void {
+    for (const [pk, keys] of this.byPath) {
+      if (names.has(pk)) continue;
+      for (const k of keys) this.files.delete(k);
+      this.byPath.delete(pk);
+    }
+  }
+
+  /** The files in it (pathKey). */
+  names(): string[] {
+    return Array.from(this.byPath.keys());
   }
 
   clear(): void {
@@ -709,7 +737,26 @@ function useFirstCopy(host: ts.CompilerHost, known: Map<string, ts.ResolvedTypeR
     });
 }
 
-export function createHost(options: ts.CompilerOptions, cache: SourceFileCache, lookups = buildLookups()): ts.CompilerHost {
+/** What a host says while it builds a program. */
+interface FileNews {
+  /** A source file is there, and will be read next. */
+  found(name: string): void;
+  /** A file was read, in so many ms. No text: it is gone. */
+  read(name: string, text: string | undefined, ms: number): void;
+}
+
+/** A program keeps its host, and the host must not keep the one it told: that one holds other programs. `end`: it is built. */
+function newsFor(found: FileNews['found'], read: FileNews['read']): { news: FileNews; end(): void } {
+  let to: FileNews | undefined = { found, read };
+  return {
+    news: { found: (name) => to?.found(name), read: (name, text, ms) => to?.read(name, text, ms) },
+    end: () => {
+      to = undefined;
+    },
+  };
+}
+
+export function createHost(options: ts.CompilerOptions, cache: SourceFileCache, lookups = buildLookups(), told?: FileNews): ts.CompilerHost {
   const host = ts.createCompilerHost(options, true);
   const original = host.getSourceFile.bind(host);
   host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
@@ -718,8 +765,22 @@ export function createHost(options: ts.CompilerOptions, cache: SourceFileCache, 
       original(fileName, languageVersionOrOptions, onError, false),
     );
   };
+  if (told) {
+    const read = host.readFile.bind(host);
+    host.readFile = (name) => {
+      const from = performance.now();
+      const text = read(name);
+      told.read(name, text, performance.now() - from);
+      return text;
+    };
+  }
   // Module resolution asks these over and over, mostly about files that are not there.
-  host.fileExists = remember(lookups.files, host.fileExists.bind(host));
+  const exists = host.fileExists.bind(host);
+  host.fileExists = remember(lookups.files, (name) => {
+    const there = exists(name);
+    if (there && told && hasSourceExtension(name)) told.found(name);
+    return there;
+  });
   if (host.directoryExists) host.directoryExists = remember(lookups.directories, host.directoryExists.bind(host));
   if (host.realpath) host.realpath = remember(lookups.realpaths, host.realpath.bind(host));
   // Never write anything.
@@ -729,30 +790,252 @@ export function createHost(options: ts.CompilerOptions, cache: SourceFileCache, 
   return host;
 }
 
-export interface BuiltProgram {
-  spec: ProgramSpec;
-  program: ts.Program;
+/** A file edits of which can change other files' types without an import edge (scripts, augmentations). */
+export function affectsGlobalScope(sf: ts.SourceFile): boolean {
+  if (isScript(sf)) return true;
+  return sf.statements.some(
+    (st) => ts.isModuleDeclaration(st) && (ts.isStringLiteral(st.name) || (st.flags & ts.NodeFlags.GlobalAugmentation) !== 0),
+  );
 }
 
-/** `built`: called after each one, with how many there are now. */
-export function buildPrograms(specs: ProgramSpec[], cache: SourceFileCache, old?: BuiltProgram[], built?: (count: number) => void): BuiltProgram[] {
-  const oldByKey = new Map<string, ts.Program>();
-  for (const b of old ?? []) oldByKey.set(b.spec.key, b.program);
-  const out: BuiltProgram[] = [];
-  const lookups = buildLookups();
-  for (const spec of specs) {
-    const host = createHost(spec.options, cache, lookups);
-    if (spec.shareGlobalTypes) useFirstCopy(host, lookups.globalTypes);
-    const program = ts.createProgram({
-      rootNames: spec.rootNames,
-      options: spec.options,
-      host,
-      oldProgram: oldByKey.get(spec.key),
-    });
-    out.push({ spec, program });
-    built?.(out.length);
+/** Neither an ES module nor CommonJS: what it declares is there for everybody. */
+function isScript(sf: ts.SourceFile): boolean {
+  return !ts.isExternalModule(sf) && !(sf as { commonJsModuleIndicator?: unknown }).commonJsModuleIndicator;
+}
+
+/** What lay knows of a program's file without the program. */
+export interface ProgramFile {
+  /** As the program spells it. */
+  name: string;
+  /** pathKey of the name. */
+  key: string;
+  isScript: boolean;
+  affectsGlobal: boolean;
+  /** Of its text; only for the files named as changed. */
+  hash?: string;
+}
+
+export interface ProgramFiles {
+  /** Everything it loaded, the files of packages too (pathKey). */
+  loaded: ReadonlySet<string>;
+  /** Those that can be the project's own (isCandidateSourceFile), in the program's order. */
+  own: ProgramFile[];
+}
+
+/** What a build of the same programs before this one left behind. */
+export interface EarlierPrograms {
+  /** To build on, where it still has the program. */
+  old?: Programs;
+  /** The files that changed since (pathKey). */
+  changed?: ReadonlySet<string>;
+  /** A file is new, or gone: an earlier program would keep its answer to where that file is. Build on none. */
+  afresh?: boolean;
+}
+
+/**
+ * How much memory (MB) the programs may take before lay stops holding them all: a quarter of what this thread may use,
+ * because a program grows when it is read, and the map needs room too.
+ */
+export function defaultHoldMb(): number {
+  return limitMb() / 4;
+}
+
+/** What nothing holds any more is cleared up after so much of it: each time would take longer than the reading. */
+const RUBBISH_MB = 400;
+
+/**
+ * The programs of a folder. Each is built when it is asked for and then held, so that the files they share are read once
+ * and an update is quick. A folder full of apps does not fit in memory that way: from the moment what they need is
+ * over `holdMb`, or the computer has little left, only the program asked for last is held, and one that is asked for
+ * again is built again. The programs of the next update begin with holding them all.
+ */
+export class Programs {
+  private readonly built = new Map<number, ts.Program>();
+  private readonly lists: Array<ProgramFiles | undefined>;
+  private lookups = buildLookups();
+  /** What the program that was built last loaded. */
+  private last: ReadonlySet<string>;
+  /** Only one program is held at a time. */
+  letGo = false;
+  /** The memory in use after it was cleared up last. */
+  private cleared = -Infinity;
+  /** A hash of the text of each of the project's files, as it was read first (pathKey). */
+  private readonly texts: Map<string, string>;
+  /**
+   * Files that were saved, or went away, between two times that they were read (pathKey). What one program says of them
+   * comes from another text than what the next one says.
+   */
+  readonly unsettled = new Set<string>();
+  /**
+   * Programs that were built again and have other files than before, though none that was named as changed says why: a
+   * package names another main file now, or was installed (ProgramSpec.key).
+   */
+  readonly moved = new Set<string>();
+
+  constructor(
+    readonly specs: ProgramSpec[],
+    private readonly cache: SourceFileCache,
+    private readonly holdMb: number = defaultHoldMb(),
+    private earlier: EarlierPrograms = {},
+    private readonly ahead: ReadAhead = new ReadAhead(),
+  ) {
+    this.lists = specs.map(() => undefined);
+    this.last = earlier.old?.last ?? new Set();
+    this.texts = earlier.old?.texts ?? new Map();
+    for (const key of earlier.changed ?? []) this.texts.delete(key);
   }
-  return out;
+
+  /** The programs in memory. */
+  get held(): number[] {
+    return Array.from(this.built.keys());
+  }
+
+  /** The keys of the programs that loaded one of these files (pathKey). */
+  reading(names: ReadonlySet<string>): string[] {
+    return this.specs.flatMap((spec, i) => (Array.from(names).some((name) => this.lists[i]?.loaded.has(name)) ? [spec.key] : []));
+  }
+
+  /** Was this file not there when a program asked for it? */
+  missed(file: string): boolean {
+    return this.texts.get(pathKey(file)) === '' || this.lookups.files.get(file) === false;
+  }
+
+  /** A program that is in memory. */
+  holding(i: number): ts.Program | undefined {
+    return this.built.get(i);
+  }
+
+  at(i: number): ts.Program {
+    this.makeRoom(i);
+    let program = this.built.get(i);
+    if (program) return program;
+    if (this.letGo && usedMb() > this.cleared + RUBBISH_MB) {
+      clearRubbish();
+      this.cleared = usedMb();
+    }
+    const spec = this.specs[i];
+    const known = this.lists[i];
+    if (known) this.ahead.again(known.loaded);
+    else this.ahead.soon(spec.rootNames);
+    const { news, end } = newsFor((name) => this.ahead.soon([name]), (name, text, ms) => {
+      this.ahead.took(name, ms);
+      this.compare(name, text);
+    });
+    const host = createHost(spec.options, this.cache, this.lookups, news);
+    if (spec.shareGlobalTypes) useFirstCopy(host, this.lookups.globalTypes);
+    program = ts.createProgram({ rootNames: spec.rootNames, options: spec.options, host, oldProgram: this.earlier.afresh ? undefined : this.earlier.old?.bySpec(spec) });
+    end();
+    this.built.set(i, program);
+    const list = this.list(program);
+    if (known && !sameFiles(known, list)) this.moved.add(spec.key);
+    if (!known || this.moved.has(spec.key)) this.lists[i] = list;
+    this.last = (this.lists[i] as ProgramFiles).loaded;
+    this.makeRoom(i);
+    return program;
+  }
+
+  /** What program `i` loaded. It is built for the answer once. */
+  files(i: number): ProgramFiles {
+    if (!this.lists[i]) this.at(i);
+    return this.lists[i] as ProgramFiles;
+  }
+
+  /**
+   * Take over the programs that cannot have changed, or what they loaded if they were let go: same settings, and none of
+   * the changed files among theirs. Not for a file that is new, which any of them may have looked for. Returns how many.
+   */
+  adopt(old: Programs, changed: ReadonlySet<string>): number {
+    const before = new Map(old.specs.map((spec, i) => [spec.key, i]));
+    let n = 0;
+    this.specs.forEach((spec, i) => {
+      const j = before.get(spec.key);
+      const list = j === undefined ? undefined : old.lists[j];
+      if (j === undefined || !list || !sameSpec(spec, old.specs[j])) return;
+      for (const key of changed) if (list.loaded.has(key)) return;
+      this.lists[i] = list;
+      const program = this.earlier.afresh ? undefined : old.built.get(j);
+      if (program) this.built.set(i, program);
+      n++;
+    });
+    return n;
+  }
+
+  /** The files are read: let go of what only the reading needed, the earlier programs first of all. */
+  settle(): void {
+    this.earlier = {};
+    this.lookups = buildLookups();
+    this.ahead.close();
+  }
+
+  drop(): void {
+    this.built.clear();
+    this.settle();
+  }
+
+  private bySpec(spec: ProgramSpec): ts.Program | undefined {
+    return this.built.get(this.specs.findIndex((s) => s.key === spec.key));
+  }
+
+  private compare(name: string, text: string | undefined): void {
+    if (!hasSourceExtension(name) || name.includes('/node_modules/')) return;
+    const key = this.cache.nameOf(name);
+    const hash = text === undefined ? '' : sha1Hex12(text);
+    const first = this.texts.get(key);
+    if (first === undefined) this.texts.set(key, hash);
+    else if (first !== hash) this.unsettled.add(key);
+  }
+
+  /** Do they need too much? Most of what is in use can be what nothing holds any more: that is cleared up first. */
+  private tooBig(): boolean {
+    const over = (): boolean => tooMuch({ used: usedMb(), share: this.holdMb, free: freeMb() });
+    if (this.specs.length < 2 || !over() || usedMb() < this.cleared + RUBBISH_MB) return false;
+    clearRubbish();
+    this.cleared = usedMb();
+    return over();
+  }
+
+  /** Before and after program `i` is built: when they do not fit, let go of all but this one. */
+  private makeRoom(i: number): void {
+    if (!this.letGo) {
+      if (!this.tooBig()) return;
+      this.letGo = true;
+      // The others go now: the next one begins with clearing them up.
+      this.cleared = -Infinity;
+    }
+    for (const other of this.built.keys()) if (other !== i) this.built.delete(other);
+    const { old, afresh } = this.earlier;
+    if (old) for (const other of old.built.keys()) if (afresh || old.specs[other].key !== this.specs[i].key) old.built.delete(other);
+    // Apps beside each other share files: what the last one read may be what this one needs.
+    this.cache.keep(this.lists[i]?.loaded ?? this.last);
+  }
+
+  private list(program: ts.Program): ProgramFiles {
+    const loaded = new Set<string>();
+    const own: ProgramFile[] = [];
+    for (const sf of program.getSourceFiles()) {
+      const key = this.cache.nameOf(sf.fileName);
+      loaded.add(key);
+      if (!isCandidateSourceFile(program, sf)) continue;
+      own.push({
+        name: sf.fileName,
+        key,
+        isScript: isScript(sf),
+        affectsGlobal: affectsGlobalScope(sf),
+        ...(this.earlier.changed?.has(key) ? { hash: sha1Hex12(sf.text) } : {}),
+      });
+    }
+    return { loaded, own };
+  }
+}
+
+function sameFiles(a: ProgramFiles, b: ProgramFiles): boolean {
+  return a.own.length === b.own.length && a.own.every((file, i) => file.key === b.own[i].key);
+}
+
+/** The same program would come out of both, as long as the files are the same. */
+function sameSpec(a: ProgramSpec, b: ProgramSpec): boolean {
+  const facts = (s: ProgramSpec) => JSON.stringify([s.key, s.kind, s.options, s.nestedDir ?? null, s.shareGlobalTypes ?? false, s.rootNames]);
+  return facts(a) === facts(b);
 }
 
 /** True if a program SourceFile may become a model file (path filters applied by the caller). */

@@ -65,15 +65,20 @@ export class Follower {
   private readonly names = new Set<string>();
   private readonly owners = new Set<ts.Node>();
   private readonly aliasCache = new Map<string, { at: number; names: Set<string> }>();
+  /** The functions each file imports, under their names there. */
+  private readonly importCache = new Map<string, Array<{ name: string; fn: ts.Node }>>();
   private readonly rawCache = new Map<ts.Node, Found[]>();
   private defaults: (rel: string) => Client | undefined = () => undefined;
   private prepared = false;
+  private readonly relOf: ReadonlyMap<ts.SourceFile, string>;
 
   constructor(
     private readonly finder: CallFinder,
     private readonly direct: ReadonlyArray<{ file: FileScope; call: HttpCall }>,
     private readonly files: readonly FileScope[],
-  ) {}
+  ) {
+    this.relOf = new Map(files.map((f) => [f.sf, f.rel]));
+  }
 
   private get sources(): Sources {
     return this.finder.sources;
@@ -121,7 +126,7 @@ export class Follower {
   }
 
   private isEntry(fn: ts.FunctionLikeDeclaration): boolean {
-    const rel = this.files.find((f) => f.sf === fn.getSourceFile())?.rel;
+    const rel = this.relOf.get(fn.getSourceFile());
     if (!rel || !/(^|\/)(app|pages)\//.test(rel)) return false;
     return HANDLERS.some((name) => {
       const decl = this.sources.exported(rel, name);
@@ -410,22 +415,35 @@ export class Follower {
     return undefined;
   }
 
+  private imported(file: FileScope): Array<{ name: string; fn: ts.Node }> {
+    let found = this.importCache.get(file.rel);
+    if (!found) {
+      const { ts } = this;
+      found = [];
+      for (const st of file.sf.statements) {
+        if (!ts.isImportDeclaration(st) || !st.importClause) continue;
+        const bindings: ts.Identifier[] = st.importClause.name ? [st.importClause.name] : [];
+        const named = st.importClause.namedBindings;
+        if (named && ts.isNamedImports(named)) bindings.push(...named.elements.map((el) => el.name));
+        for (const id of bindings) {
+          const decl = this.sources.resolve(file, id);
+          if (decl?.kind === 'function') found.push({ name: id.text, fn: decl.fn });
+        }
+      }
+      this.importCache.set(file.rel, found);
+    }
+    return found;
+  }
+
   /** Local names of this file that stand for a request function under another name. */
   private aliases(file: FileScope): Set<string> {
     const cached = this.aliasCache.get(file.rel);
     if (cached?.at === this.owners.size) return cached.names;
     const { ts } = this;
     const names = new Set<string>();
+    for (const { name, fn } of this.imported(file)) if (this.owners.has(fn)) names.add(name);
     for (const st of file.sf.statements) {
-      if (ts.isImportDeclaration(st) && st.importClause) {
-        const bindings: ts.Identifier[] = st.importClause.name ? [st.importClause.name] : [];
-        const named = st.importClause.namedBindings;
-        if (named && ts.isNamedImports(named)) bindings.push(...named.elements.map((el) => el.name));
-        for (const id of bindings) {
-          const decl = this.sources.resolve(file, id);
-          if (decl?.kind === 'function' && this.owners.has(decl.fn)) names.add(id.text);
-        }
-      } else if (ts.isVariableStatement(st)) {
+      if (ts.isVariableStatement(st)) {
         for (const d of st.declarationList.declarations) {
           const init = d.initializer && this.sources.unwrap(d.initializer);
           if (!ts.isIdentifier(d.name) || !init) continue;

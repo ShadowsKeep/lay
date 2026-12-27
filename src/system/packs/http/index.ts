@@ -55,7 +55,7 @@ const sourcesOf = (ctx: PackContext): string[] => {
 };
 
 function collect(ctx: PackContext): State {
-  const sources = new Sources(ctx);
+  const sources = new Sources(ctx, true);
   const finder = new CallFinder(sources);
   const files = sourcesOf(ctx);
 
@@ -81,7 +81,7 @@ function collect(ctx: PackContext): State {
   const add = (file: FileScope, found: HttpCall) => {
     // for a followed call, the helper's package or the asking one may set the base later
     const origin = found.origin?.getSourceFile();
-    const made = (origin && scanned.find((f) => f.sf === origin)?.rel) || file.rel;
+    const made = (origin && scannedAs.get(origin)) || file.rel;
     const later = found.lib === 'axios' && [made, file.rel].some((rel) => intercepted.has(ctx.packageFor(rel)?.dir ?? ''));
     const call = later ? { ...found, laterBase: true } : found;
     state.calls.push({ call, site: ctx.evidenceAt(file.sf, call.node) });
@@ -89,11 +89,13 @@ function collect(ctx: PackContext): State {
 
   const state: State = { calls: [], sdks: [] };
   const scanned: FileScope[] = [];
+  const scannedAs = new Map<unknown, string>();
   const direct: Array<{ file: FileScope; call: HttpCall }> = [];
   for (const rel of files) {
     const file = sources.file(rel);
     if (!file) continue;
     scanned.push(file);
+    scannedAs.set(file.sf, rel);
     for (const call of finder.find(file, defaultsOf(rel))) {
       direct.push({ file, call });
       add(file, call);

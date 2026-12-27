@@ -613,17 +613,24 @@ var Sources = class {
 	ctx;
 	ts;
 	known;
-	constructor(ctx) {
+	kept;
+	/** `keep`: for a pack that compares nodes. A file asked for twice has other nodes when the context let go of its tree. */
+	constructor(ctx, keep = false) {
 		this.ctx = ctx;
+		this.kept = keep ? /* @__PURE__ */ new Map() : void 0;
 		this.ts = ctx.ts;
 		this.known = new Set(ctx.sourceFiles);
 	}
 	file(rel) {
+		const before = this.kept?.get(rel);
+		if (before) return before;
 		const sf = this.ctx.ast(rel);
-		return sf ? {
+		const file = sf && {
 			rel,
 			sf
-		} : void 0;
+		};
+		if (file) this.kept?.set(rel, file);
+		return file;
 	}
 	/** Strip parentheses, casts, "!", "satisfies" and "await". */
 	unwrap(expr) {
@@ -827,18 +834,36 @@ var Sources = class {
 			return { kind: "opaque" };
 		}
 	}
+	exports = /* @__PURE__ */ new WeakMap();
+	/** The statements of a file that export something: it is asked once for every name that others import from it. */
+	exporting(sf) {
+		const { ts } = this;
+		let found = this.exports.get(sf);
+		if (!found) {
+			found = [];
+			for (const st of sf.statements) {
+				const kinds = ts.canHaveModifiers(st) ? ts.getModifiers(st)?.map((m) => m.kind) : void 0;
+				if (!ts.isExportAssignment(st) && !ts.isExportDeclaration(st) && !kinds?.includes(ts.SyntaxKind.ExportKeyword)) continue;
+				found.push({
+					st,
+					isDefault: !!kinds?.includes(ts.SyntaxKind.DefaultKeyword)
+				});
+			}
+			this.exports.set(sf, found);
+		}
+		return found;
+	}
 	/** The declaration behind `export ... name` of a repo file. */
 	exported(rel, name, depth = 0) {
 		const { ts } = this;
 		const file = depth > 6 ? void 0 : this.file(rel);
 		if (!file) return void 0;
-		const has = (n, kind) => ts.canHaveModifiers(n) && !!ts.getModifiers(n)?.some((m) => m.kind === kind);
 		const local = (localName) => {
 			const hit = this.inStatements(file, file.sf.statements, localName);
 			return hit && this.follow(hit, depth + 1);
 		};
 		const stars = [];
-		for (const st of file.sf.statements) {
+		for (const { st, isDefault } of this.exporting(file.sf)) {
 			if (ts.isExportAssignment(st)) {
 				if (name !== "default") continue;
 				const e = this.unwrap(st.expression);
@@ -875,9 +900,8 @@ var Sources = class {
 				}
 				continue;
 			}
-			if (!has(st, ts.SyntaxKind.ExportKeyword)) continue;
 			if (name === "default") {
-				if (!has(st, ts.SyntaxKind.DefaultKeyword)) continue;
+				if (!isDefault) continue;
 				if (ts.isFunctionDeclaration(st)) return {
 					kind: "function",
 					fn: st,
