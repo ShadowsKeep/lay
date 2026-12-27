@@ -36,6 +36,15 @@ export interface SysPEdge {
   labelRoom?: readonly [number, number];
 }
 
+/** A piece of line that is drawn once, for all the lines that run there. */
+export interface Wire {
+  points: Point[];
+  /** Keys of those lines. */
+  edges: string[];
+  /** It goes into a box: an arrow stands there. */
+  end?: boolean;
+}
+
 export interface SysLayout {
   width: number;
   height: number;
@@ -46,6 +55,10 @@ export interface SysLayout {
   fallback?: boolean;
   /** Column headings of the focus views. */
   captions?: Array<{ x: number; y: number; text: string; col: number }>;
+  /** Of a drawing whose lines share their way (a function's diagram): what is drawn, piece by piece. */
+  wires?: Wire[];
+  /** The words on such lines, once for all that say the same; `x` and `y` are the middle. */
+  labels?: Array<{ text: string; x: number; y: number; w: number; edges: string[] }>;
 }
 
 /** A box with a name, and one with a second line below it. */

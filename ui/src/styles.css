@@ -112,6 +112,10 @@ kbd {
   outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
+/* a drawing that was clicked: browsers frame it as if the keyboard had come to it */
+svg:focus:not(:focus-visible) {
+  outline: none;
+}
 
 ::-webkit-scrollbar {
   width: 9px;

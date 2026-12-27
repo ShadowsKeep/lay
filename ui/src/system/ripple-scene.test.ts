@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { DETAIL_ATTR, encodeDetail, type AccessDetail } from '../../../src/system/access-detail';
 import { rippleFor } from '../../../src/system/ripple';
 import type { AttrValue, SystemLink, SystemModel, SystemNode } from '../../../src/system/types';
-import { columnLayout, sceneView, type Scene } from './focus';
-import { rippleScene, shortName } from './ripple-scene';
+import { sceneView, type Scene } from './focus';
+import { rippleLayout } from './ripple-layout';
+import { opensTo, rippleScene, shortName } from './ripple-scene';
 
 const node = (kind: string, name: string, attrs?: Record<string, AttrValue>): SystemNode => ({ id: `t:${kind}:${name}`, kind, name, pack: 't', ...(attrs ? { attrs } : {}) });
 const link = (from: SystemNode, kind: string, to: SystemNode, attrs?: Record<string, AttrValue>): SystemLink => ({
@@ -58,7 +59,7 @@ describe('the diagram of a function', () => {
     expect(scene.lines.find((l) => l.to === `user:${chase.id}`)!.label).toBe('selects');
   });
 
-  it('says what a click does', () => {
+  it('says what a box stands for', () => {
     expect(actions.get(`user:${chase.id}`)).toEqual({ type: 'open', id: chase.id });
     expect(actions.get(`change:${invoices.id}`)).toEqual({ type: 'record', objectId: invoices.id, side: 'change' });
     expect(actions.get(`read:${invoices.id}`)).toEqual({ type: 'record', objectId: invoices.id, side: 'read' });
@@ -66,7 +67,7 @@ describe('the diagram of a function', () => {
 
   it('can be laid out and drawn', () => {
     const view = sceneView(scene);
-    const layout = columnLayout(scene, view);
+    const layout = rippleLayout(scene, view);
     expect(layout.nodes).toHaveLength(scene.boxes.length);
     expect(layout.edges).toHaveLength(scene.lines.length);
     expect(new Set(view.edges.map((e) => e.key)).size).toBe(view.edges.length);
@@ -100,7 +101,7 @@ describe('long lists', () => {
     const { scene, actions } = draw(system, save.id);
     const users = inGroup(scene, 'users');
     expect(users).toHaveLength(9);
-    expect(users[8].title).toBe('+ 4 more');
+    expect([users[8].title, users[8].node.name]).toEqual(['+ 4 more', '+ 4 more']);
     expect(actions.get(users[8].id)).toEqual({ type: 'more', key: 'users' });
     expect(inGroup(draw(system, save.id, ['users']).scene, 'users').filter((b) => b.tone !== 'more')).toHaveLength(12);
   });
@@ -345,5 +346,77 @@ describe('a function woken by one record that may also be woken by another', () 
 
   it('says may wake on the line from the second', () => {
     expect(scene.lines.filter((l) => l.from === `change:${beta.id}` && l.to === `off:${watch.id}`)).toEqual([expect.objectContaining({ kind: 'triggers', label: 'may wake', weak: true })]);
+  });
+});
+
+describe('what a double click opens', () => {
+  it('is the page of another function or route, and the fields of a record', () => {
+    expect(opensTo({ type: 'open', id: 'b' }, 'a')).toEqual({ page: 'function', id: 'b' });
+    expect(opensTo({ type: 'record', objectId: 'r', side: 'change' }, 'a')).toEqual({ page: 'fields', id: 'r' });
+    expect(opensTo({ type: 'same', objectId: 'r' }, 'a')).toEqual({ page: 'fields', id: 'r' });
+  });
+
+  it('is nothing for the function itself, for what has no page, and for a box that says there is nothing', () => {
+    expect(opensTo({ type: 'open', id: 'a' }, 'a')).toBeUndefined();
+    expect(opensTo({ type: 'info', id: 'a' }, 'a')).toBeUndefined();
+    expect(opensTo({ type: 'more', key: 'users' }, 'a')).toBeUndefined();
+    expect(opensTo(undefined, 'a')).toBeUndefined();
+  });
+});
+
+describe('the boxes of the diagram on the screen', () => {
+  const system = model([save, invoices, chase], [link(save, 'writes', invoices, detail({ op: 'update', fields: ['status'] })), link(chase, 'reads', invoices, detail({ op: 'find', where: ['status'] }))]);
+  const { scene } = draw(system, save.id);
+  const action = (id: string) => sceneView(scene).nodes.find((n) => n.id === id)!.action;
+
+  it('can be picked, but those that say there is nothing', () => {
+    for (const b of scene.boxes) expect([b.id, action(b.id)]).toEqual([b.id, b.tone === 'note' ? undefined : 'open']);
+  });
+});
+
+describe('the rest of a long list of what is changed further on', () => {
+  const run = node('function', 'run');
+  const bill = node('object', 'bill');
+  const [job, watch] = [node('function', 'job'), node('function', 'watch')];
+  const records = Array.from({ length: 14 }, (_, i) => node('object', `r${String(i).padStart(2, '0')}`));
+  const system = model(
+    [run, bill, job, watch, ...records],
+    [
+      link(run, 'writes', bill, detail({ op: 'update', fields: ['state'] })),
+      link(run, 'emits', job),
+      link(bill, 'triggers', watch, { event: ['bill.updated'] }),
+      ...records.map((r, i) => link(i < 9 ? job : watch, 'writes', r)),
+    ],
+  );
+
+  it('stands right of everything that changes one of them', () => {
+    for (const open of [[], ['after']]) {
+      const { scene } = draw(system, run.id, open);
+      expect(box(scene, 'more:after')).toBeDefined();
+      const col = new Map(scene.boxes.map((b) => [b.id, b.col]));
+      expect(scene.lines.filter((l) => col.get(l.to)! <= col.get(l.from)!)).toEqual([]);
+    }
+  });
+});
+
+describe('the words on the lines into a folded list', () => {
+  it('are the same words in the same order, whichever of those functions comes first', () => {
+    const [a, b] = [node('object', 'a'), node('object', 'b')];
+    const all = Array.from({ length: 14 }, (_, i) => node('function', `u${String(i).padStart(2, '0')}`));
+    // the last ones are folded: of a they only read first, of b they select first
+    const uses = all.flatMap((u, i) => [link(u, 'reads', a, detail(i % 2 ? { op: 'find', where: ['x'], fields: ['x'] } : { op: 'find', fields: ['x'] })), link(u, 'reads', b, detail(i % 2 ? { op: 'find', fields: ['x'] } : { op: 'find', where: ['x'], fields: ['x'] }))]);
+    const { scene } = draw(model([save, a, b, ...all], [...[a, b].map((r) => link(save, 'writes', r, detail({ op: 'update', fields: ['x'] }))), ...uses]), save.id);
+    expect(scene.lines.filter((l) => l.to === 'more:users').map((l) => l.label)).toEqual(['selects, reads', 'selects, reads']);
+  });
+});
+
+describe('the page of a route', () => {
+  it('has a first box that can be picked like the others', () => {
+    const [route, r] = [{ ...node('endpoint', 'POST /x'), file: 'src/x.ts', line: 7 }, node('object', 'a')];
+    const system = model([route, r], [link(route, 'writes', r, detail({ op: 'update', fields: ['x'] }))]);
+    const { scene, actions } = rippleScene(system, rippleFor(system, route.id)!, new Set());
+    const box = scene.boxes.find((b) => b.title === 'a web request')!;
+    expect(box.picks).toBe(true);
+    expect(actions.get(box.id)).toMatchObject({ type: 'info', title: 'a web request', sites: [{ file: 'src/x.ts', line: 7 }] });
   });
 });

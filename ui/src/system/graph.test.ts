@@ -17,6 +17,7 @@ import {
   matchesText,
   neighbours,
   nodeStyleOf,
+  pathOf,
   resolveSelection,
   revealIn,
   selectionString,
@@ -296,5 +297,34 @@ describe('detail and display helpers', () => {
     expect(nodeStyleOf(undefined, 'custom-thing').glyph).toBe('cust');
     expect(linkStyleOf(undefined, 'writes').color).toBe('var(--mutual)');
     expect(linkStyleOf(undefined, 'something').color).toBe('var(--rk-mixed)');
+  });
+});
+
+describe('pathOf', () => {
+  // start -> fn -> bill -> reader, writer; fn -> log -> writer; reader -> out
+  const LINES = ['start>fn', 'fn>bill', 'bill>reader', 'bill>writer', 'fn>log', 'log>writer', 'reader>out'];
+  const edges = LINES.map((key) => ({ key, from: key.split('>')[0], to: key.split('>')[1] }));
+  const drawing = (lines = edges) => ({ nodes: [...new Set([...lines.flatMap((e) => [e.from, e.to]), 'alone'])].map((id) => ({ id })), edges: lines }) as unknown as Parameters<typeof pathOf>[0];
+  const path = (id: string, lines = edges) => {
+    const h = pathOf(drawing(lines), id);
+    return h && { box: [...h.selected], boxes: [...h.neighbours].sort(), lines: [...h.near].sort(), before: h.before, after: h.after };
+  };
+
+  it('is everything that leads to a box and everything that it leads to', () => {
+    expect(path('bill')).toEqual({ box: ['bill'], boxes: ['fn', 'out', 'reader', 'start', 'writer'], lines: ['bill>reader', 'bill>writer', 'fn>bill', 'reader>out', 'start>fn'], before: 2, after: 3 });
+  });
+
+  it('never turns round: what else comes out of a box before it stays dark', () => {
+    expect(path('reader')).toEqual({ box: ['reader'], boxes: ['bill', 'fn', 'out', 'start'], lines: ['bill>reader', 'fn>bill', 'reader>out', 'start>fn'], before: 3, after: 1 });
+    expect(path('start')!.lines).toEqual([...LINES].sort());
+  });
+
+  it('comes to an end in a circle', () => {
+    expect(path('bill', [...edges, { key: 'out>fn', from: 'out', to: 'fn' }])!.lines).toEqual([...LINES, 'out>fn'].sort());
+  });
+
+  it('is the box alone when it has no lines, and nothing when it is not drawn', () => {
+    expect(path('alone')).toEqual({ box: ['alone'], boxes: [], lines: [], before: 0, after: 0 });
+    expect(path('gone')).toBeUndefined();
   });
 });

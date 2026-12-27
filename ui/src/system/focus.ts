@@ -429,6 +429,8 @@ export interface Box {
   rest?: string[];
   /** Click: list these nodes in the side panel. */
   list?: string[];
+  /** Click: pick it. What a double click opens is for the page to say. */
+  picks?: true;
 }
 
 export interface Line {
@@ -1268,7 +1270,7 @@ export function sceneView(scene: Scene, flags?: ReadonlyMap<string, readonly Nod
       title: x.title,
       sub: x.sub,
       tone: x.tone,
-      action: x.more ? 'more' : x.go ? 'open' : x.list ? 'list' : undefined,
+      action: x.more ? 'more' : x.go || x.picks ? 'open' : x.list ? 'list' : undefined,
     };
   });
   const edges: ViewEdge[] = scene.lines.map((l) => {
@@ -1300,8 +1302,8 @@ export function sceneView(scene: Scene, flags?: ReadonlyMap<string, readonly Nod
 const COL_GAP = 110;
 const ROW_GAP = 10;
 const GROUP_GAP = 24;
-const CAPTION_H = 17;
-const PAD = 14;
+export const CAPTION_H = 17;
+export const PAD = 14;
 const MIN_W = 172;
 const MAX_W = 268;
 
@@ -1310,9 +1312,8 @@ export function boxWidth(title: string, sub: string): number {
   return Math.max(MIN_W, Math.min(MAX_W, Math.ceil(w)));
 }
 
-/** Boxes stacked in columns, groups under captions, right-angled lines between columns. Instant. */
-export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
-  const vn = new Map(view.nodes.map((n) => [n.id, n]));
+/** The boxes of a scene in their columns, groups under captions: how high and wide everything is, before anything has a place from left to right. */
+export function stackBoxes(scene: Scene, heightOf: (box: Box) => number) {
   const cols = [...new Set(scene.boxes.map((x) => x.col))].sort((a, b) => a - b);
   const widths = cols.map((c) =>
     Math.max(
@@ -1320,28 +1321,38 @@ export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
       ...scene.boxes.filter((x) => x.col === c && scene.captions[x.group]).map((x) => Math.min(MAX_W, Math.ceil(textWidth(scene.captions[x.group], SMALL)))),
     ),
   );
-  const placed = new Map<string, SysPNode & { col: number }>();
-  const captions: NonNullable<SysLayout['captions']> = [];
-  const heights: number[] = [];
-  let x = PAD;
-  cols.forEach((c, i) => {
+  /** `at`: which column it stands in, counted from the left. */
+  const boxes: Array<{ box: Box; at: number; y: number; h: number }> = [];
+  const captions: Array<{ text: string; at: number; y: number }> = [];
+  const heights = cols.map((c, at) => {
     const column = scene.boxes.filter((box) => box.col === c);
     let y = PAD;
     for (const group of [...new Set(column.map((box) => box.group))]) {
       if (y > PAD) y += GROUP_GAP - ROW_GAP;
       if (scene.captions[group]) {
-        captions.push({ x, y: y + 11, text: scene.captions[group], col: c });
+        captions.push({ text: scene.captions[group], at, y: y + 11 });
         y += CAPTION_H;
       }
       for (const box of column.filter((it) => it.group === group)) {
-        const h = box.sub ? TALL_H : LEAF_H;
-        placed.set(box.id, { id: box.id, x, y, w: widths[i], h, depth: 0, container: false, vn: vn.get(box.id)!, col: c });
+        const h = heightOf(box);
+        boxes.push({ box, at, y, h });
         y += h + ROW_GAP;
       }
     }
-    heights.push(y - ROW_GAP + PAD);
-    x += widths[i] + COL_GAP;
+    return y - ROW_GAP + PAD;
   });
+  return { cols, widths, boxes, captions, heights };
+}
+
+/** Boxes stacked in columns, groups under captions, right-angled lines between columns. Instant. */
+export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
+  const vn = new Map(view.nodes.map((n) => [n.id, n]));
+  const { cols, widths, boxes, captions: heads, heights } = stackBoxes(scene, (box) => (box.sub ? TALL_H : LEAF_H));
+  const left = (i: number) => PAD + widths.slice(0, i).reduce((sum, w) => sum + w + COL_GAP, 0);
+  const placed = new Map<string, SysPNode & { col: number }>(
+    boxes.map(({ box, at, y, h }) => [box.id, { id: box.id, x: left(at), y, w: widths[at], h, depth: 0, container: false, vn: vn.get(box.id)!, col: cols[at] }]),
+  );
+  const captions: NonNullable<SysLayout['captions']> = heads.map((c) => ({ x: left(c.at), y: c.y, text: c.text, col: cols[c.at] }));
   const height = Math.max(0, ...heights);
   cols.forEach((c, i) => {
     if (!scene.centred.includes(c)) return;
@@ -1382,7 +1393,6 @@ export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
     if (!list.includes(d.way)) list.push(d.way);
     ways.set(d.gap, list);
   }
-  const left = (i: number) => PAD + widths.slice(0, i).reduce((sum, w) => sum + w + COL_GAP, 0);
   const wayX = (gap: number, way: string): number => {
     const list = ways.get(gap)!;
     const from = left(gap) + widths[gap];
@@ -1403,7 +1413,7 @@ export function columnLayout(scene: Scene, view: ViewGraph): SysLayout {
     return { key: e.key, from: e.from, to: e.to, points, ve: e, labelAt: { x: (p.x + q.x) / 2, y: q.y }, labelRoom };
   });
   return {
-    width: cols.length ? x - COL_GAP + PAD : 0,
+    width: cols.length ? left(cols.length) - COL_GAP + PAD : 0,
     height,
     nodes: [...placed.values()],
     edges,

@@ -2,7 +2,7 @@
  * Everything the page can do, once: the menus, the keys, the icons, the command list and the list of keys come from
  * here. Where VS Code has the same command, its id, name and keys are used.
  */
-import { codeMap } from './map/handle';
+import { codeMap, drawing } from './map/handle';
 import { askDesktop, desktop, folderName, keepInApp } from './desktop';
 import { widthOf } from './frame/sizes';
 import { keyResult, keysShown, type Bound, type Press } from './keys';
@@ -37,6 +37,8 @@ export const GUIDE = 'https://github.com/ShadowsKeep/lay#readme';
 const now = () => store.state;
 const kind = () => activePage(now())?.kind;
 const onMap = () => kind() === 'system' && !!screen.get()?.view;
+/** Something is drawn that can be made larger and smaller. */
+const onDrawing = () => kind() === 'map' || onMap() || (kind() === 'function' && !!drawing.fit);
 const wholeMap = () => onMap() && !!screen.get()?.whole;
 /** The pages with a list that a field narrows, in the page or in its side bar. */
 export const hasFilter = () => ['broken', 'table', 'cycles'].includes(kind() ?? '');
@@ -174,9 +176,9 @@ export const COMMANDS: readonly Command[] = [
     run: () => setSetting('workbench.editor.enablePreview', !valueOf(now().settings, 'workbench.editor.enablePreview')),
   },
 
-  { id: 'lay.map.fit', category: 'Map', title: 'Fit to Window', keys: ['F'], when: () => kind() === 'map' || onMap(), run: () => (kind() === 'map' ? requestFit() : act().fit()) },
-  { id: 'lay.map.zoomIn', category: 'Map', title: 'Zoom In', keys: ['=', '+'], when: () => kind() === 'map' || onMap(), run: () => requestZoom(1.25) },
-  { id: 'lay.map.zoomOut', category: 'Map', title: 'Zoom Out', keys: ['-'], when: () => kind() === 'map' || onMap(), run: () => requestZoom(0.8) },
+  { id: 'lay.map.fit', category: 'Map', title: 'Fit to Window', keys: ['F'], when: onDrawing, run: () => (kind() === 'map' ? requestFit() : onMap() ? act().fit() : drawing.fit!()) },
+  { id: 'lay.map.zoomIn', category: 'Map', title: 'Zoom In', keys: ['=', '+'], when: onDrawing, run: () => requestZoom(1.25) },
+  { id: 'lay.map.zoomOut', category: 'Map', title: 'Zoom Out', keys: ['-'], when: onDrawing, run: () => requestZoom(0.8) },
   // the Code map has no list of its own to narrow: the search over parts and code finds what is on it
   { id: 'editor.action.nextMatchFindAction', title: 'Find Next', keys: ['F3'], when: onMap, run: () => act().nextMatch(1) },
   { id: 'editor.action.previousMatchFindAction', title: 'Find Previous', keys: ['Shift+F3'], when: onMap, run: () => act().nextMatch(-1) },
