@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-27)
 
 - **A folder with very many apps opens.** lay held the TypeScript programs of all of them in memory at the same time, and
   stopped when that was too much. Now it reads them one at a time when they do not fit together, or when the computer has
@@ -21,6 +21,8 @@
   the map, or be drawn at the helper in place of the code that asks for it.
 - Fixed: on Windows, lay took a file that somebody had only read for one that was saved. It heard of its own reading too, and
   read the project a second time right after it was opened.
+- Fixed: `lay watch`, and the app, did not end after an error at the start, such as a folder with too many files. The app went on
+  opening it and never showed why.
 - Fixed: a very large map that was opened again was never renewed: "Invalid string length" at the end of the reading.
 - Fixed: a file saved while `lay serve --watch` or the app read a folder for the first time stayed as it was on the map until
   it was saved once more.
