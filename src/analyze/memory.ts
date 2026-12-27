@@ -8,8 +8,15 @@ const MB = 1024 * 1024;
 /** The memory this thread uses, in MB. */
 export const usedMb = (): number => getHeapStatistics().used_heap_size / MB;
 
+let told = Infinity;
+
+/** For a thread: how much lay may use, in MB. Node says there how much the whole program may, whatever limit the thread has. */
+export function mayUse(mb: number | undefined): void {
+  told = mb ?? Infinity;
+}
+
 /** The most this thread may use, in MB. */
-export const limitMb = (): number => getHeapStatistics().heap_size_limit / MB;
+export const limitMb = (): number => Math.min(told, getHeapStatistics().heap_size_limit / MB);
 
 /** What the computer (or the container) has left, in MB. A Mac counts what it keeps ready as used: there it is not known. */
 export function freeMb(): number {

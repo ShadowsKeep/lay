@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SMALL_MB, clearRubbish, tooMuch } from '../src/analyze/memory.js';
+import { SMALL_MB, clearRubbish, limitMb, mayUse, tooMuch } from '../src/analyze/memory.js';
+import { defaultHoldMb, rubbishMb } from '../src/analyze/program.js';
 
 describe('when the programs of a folder are not held together any more', () => {
   it('is when they take more than their share', () => {
@@ -23,7 +24,28 @@ describe('when the programs of a folder are not held together any more', () => {
   });
 });
 
+describe('how much lay may use', () => {
+  it('is what a thread is told: Node knows there only what the whole program may use', () => {
+    const all = limitMb();
+    try {
+      mayUse(600);
+      expect(limitMb()).toBe(600);
+      expect(defaultHoldMb()).toBe(180);
+      mayUse(all + 1000);
+      expect(limitMb()).toBe(all);
+    } finally {
+      mayUse(undefined);
+    }
+    expect(limitMb()).toBe(all);
+  });
+});
+
 describe('clearing up', () => {
+  it('comes after 400 MB, and earlier where lay may use little: the limit counts what is not cleared up yet', () => {
+    expect(rubbishMb(9000)).toBe(400);
+    expect(rubbishMb(600)).toBe(100);
+  });
+
   it('takes away what nothing holds any more, without a flag for Node', async () => {
     expect((globalThis as { gc?: unknown }).gc).toBeUndefined();
     const refs = Array.from({ length: 50 }, () => new WeakRef({ text: 'x'.repeat(1000) }));

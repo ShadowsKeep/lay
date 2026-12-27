@@ -833,15 +833,20 @@ export interface EarlierPrograms {
 }
 
 /**
- * How much memory (MB) the programs may take before lay stops holding them all: a quarter of what this thread may use,
+ * How much memory (MB) the programs may take before lay stops holding them all: three tenths of what this thread may use,
  * because a program grows when it is read, and the map needs room too.
  */
 export function defaultHoldMb(): number {
-  return limitMb() / 4;
+  return limitMb() * 0.3;
 }
 
-/** What nothing holds any more is cleared up after so much of it: each time would take longer than the reading. */
-const RUBBISH_MB = 400;
+/**
+ * What nothing holds any more is cleared up after so much of it (MB): each time would take longer than the reading. Where
+ * lay may use little it is less, because the limit counts it too.
+ */
+export function rubbishMb(limit = limitMb()): number {
+  return Math.min(400, limit / 6);
+}
 
 /**
  * The programs of a folder. Each is built when it is asked for and then held, so that the files they share are read once
@@ -909,7 +914,7 @@ export class Programs {
     this.makeRoom(i);
     let program = this.built.get(i);
     if (program) return program;
-    if (this.letGo && usedMb() > this.cleared + RUBBISH_MB) {
+    if (this.letGo && usedMb() > this.cleared + rubbishMb()) {
       clearRubbish();
       this.cleared = usedMb();
     }
@@ -988,7 +993,7 @@ export class Programs {
   /** Do they need too much? Most of what is in use can be what nothing holds any more: that is cleared up first. */
   private tooBig(): boolean {
     const over = (): boolean => tooMuch({ used: usedMb(), share: this.holdMb, free: freeMb() });
-    if (this.specs.length < 2 || !over() || usedMb() < this.cleared + RUBBISH_MB) return false;
+    if (this.specs.length < 2 || !over() || usedMb() < this.cleared + rubbishMb()) return false;
     clearRubbish();
     this.cleared = usedMb();
     return over();

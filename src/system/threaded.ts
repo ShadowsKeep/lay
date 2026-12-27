@@ -120,7 +120,7 @@ export class ThreadedScanner implements SystemScanner {
     const limit = this.options.memoryLimitMb;
     // The scan may use as much as the main thread's heap, not more than the ceiling.
     const heapMb = Math.floor(getHeapStatistics().heap_size_limit / MB);
-    const worker = new Worker(this.options.entry, { resourceLimits: { maxOldGenerationSizeMb: limit !== undefined ? Math.min(heapMb, limit) : heapMb } });
+    const worker = new Worker(this.options.entry, { workerData: { limitMb: limit }, resourceLimits: { maxOldGenerationSizeMb: limit !== undefined ? Math.min(heapMb, limit) : heapMb } });
     worker.unref();
     worker.on('message', (reply: ScanReply) => {
       const running = this.running;

@@ -19,6 +19,7 @@ import {
   formatDiff,
   formatIssueLine,
   heapRespawnPlan,
+  respawnEnv,
   isIgnoredWatchPath,
   main,
   runServe,
@@ -764,6 +765,35 @@ describe('serve', () => {
     }
   });
 
+  it.each([
+    ['the project cannot be read', { fails: true }],
+    ['what it is compared with is not there', { diffRef: 'no-such-ref' }],
+    ['the address is not one of this computer', { host: '203.0.113.7' }],
+  ])('watch: an error at the start lets go of the thread that reads the code, or lay would never end: %s', async (_, { fails, ...options }: { fails?: boolean; diffRef?: string; host?: string }) => {
+    const wroot = mkdtempSync(path.join(tmp, 'watch fails '));
+    let disposed = 0;
+    class Incremental {
+      constructor(readonly options: AnalyzeOptions) {}
+      async init(): Promise<Model> {
+        if (fails) throw new Error('too many files');
+        return sampleModel();
+      }
+      isRelevant(): boolean {
+        return false;
+      }
+      async update(): Promise<{ model: Model; changedFiles: string[] }> {
+        return { model: sampleModel(), changedFiles: [] };
+      }
+      dispose(): void {
+        disposed++;
+      }
+    }
+    await expect(
+      runServe({ root: wroot, outDir: defaultOutDir(wroot), uiDir, port: 0, watch: true, log: () => undefined, analyzer: { analyze: async () => sampleModel(), IncrementalAnalyzer: Incremental }, ...options }),
+    ).rejects.toThrow();
+    expect(disposed).toBe(1);
+  });
+
   it('watch with a saved model: the page is told when the background analysis ends, even if nothing changed', async () => {
     const wroot = path.join(tmp, 'watch bg same');
     mkdirSync(wroot, { recursive: true });
@@ -987,6 +1017,13 @@ describe('heap respawn', () => {
   it('respawns with --max-old-space-size, preserving execArgv and argv', () => {
     const plan = heapRespawnPlan({ env: {}, heapLimitBytes: 4 * GB, totalMemBytes: 16 * GB, execArgv: ['--enable-source-maps'], argv });
     expect(plan).toEqual({ maxOldSpaceMB: 9830, args: ['--enable-source-maps', '--max-old-space-size=9830', 'C:/lay/dist/cli.js', 'check', '.', '--since', 'main'] });
+  });
+
+  it('has many files open at once itself, and leaves the program of `lay live run` as it is', () => {
+    const cli = ['node', 'cli.js'];
+    expect(respawnEnv({ KEEP: 'me' }, [...cli, 'serve', '.'])).toEqual({ KEEP: 'me', UV_THREADPOOL_SIZE: '16', LAY_NO_RESPAWN: '1' });
+    expect(respawnEnv({ KEEP: 'me' }, [...cli, 'live', 'run', '--', 'npm', 'start'])).toEqual({ KEEP: 'me', LAY_NO_RESPAWN: '1' });
+    expect(respawnEnv({ UV_THREADPOOL_SIZE: '6' }, [...cli, 'live', 'run', '--', 'npm', 'start']).UV_THREADPOOL_SIZE).toBe('6');
   });
 
   it('does not respawn when disabled, already large enough, or set explicitly', () => {

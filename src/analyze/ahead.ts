@@ -55,18 +55,26 @@ export async function readForNames(name: string, alone = false): Promise<string>
   return facts.isFile() && facts.size <= MOST_BYTES ? fs.readFile(name, 'latin1') : '';
 }
 
-/** Opens files, `most` at the same time, and those they name. The last ones it hears of come first: they are needed first. */
-export function openAll(most: number, read: (name: string) => Promise<string>, named = follow): { add(names: readonly string[]): void; forget(): void; done(): Promise<void> } {
+/** So many names are kept. More of them would fill the helper's memory, which can take all of lay down with it. */
+const MOST_NAMES = 200_000;
+
+/**
+ * Opens files, `most` at the same time, and those they name. The last ones it hears of come first: they are needed first.
+ * With `names` of them it opens only what it is told, until it forgets. Of those that wait it lets go of the first ones.
+ */
+export function openAll(most: number, read: (name: string) => Promise<string>, named = follow, names = MOST_NAMES): { add(names: readonly string[]): void; forget(): void; done(): Promise<void> } {
   const seen = new Set<string>();
   const waiting: string[] = [];
   const idle: Array<() => void> = [];
   let busy = 0;
-  const add = (names: readonly string[]): void => {
-    for (let i = names.length - 1; i >= 0; i--) {
-      if (seen.has(names[i])) continue;
-      seen.add(names[i]);
-      waiting.push(names[i]);
+  const add = (more: readonly string[], told = true): void => {
+    for (let i = more.length - 1; i >= 0; i--) {
+      if (seen.has(more[i])) continue;
+      if (seen.size < names) seen.add(more[i]);
+      else if (!told) continue;
+      waiting.push(more[i]);
     }
+    if (waiting.length > names) waiting.splice(0, waiting.length - Math.ceil(names / 2));
     next();
   };
   const next = (): void => {
@@ -75,7 +83,7 @@ export function openAll(most: number, read: (name: string) => Promise<string>, n
       busy++;
       read(name)
         .then(
-          (text) => add(named(name, text)),
+          (text) => add(named(name, text), false),
           () => undefined,
         )
         .finally(() => {
@@ -89,7 +97,7 @@ export function openAll(most: number, read: (name: string) => Promise<string>, n
     seen.clear();
     waiting.length = 0;
   };
-  return { add, forget, done: () => new Promise((resolve) => (busy ? idle.push(resolve) : resolve())) };
+  return { add: (more) => add(more), forget, done: () => new Promise((resolve) => (busy ? idle.push(resolve) : resolve())) };
 }
 
 export interface Helper {

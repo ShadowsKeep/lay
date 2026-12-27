@@ -2,12 +2,12 @@
  * The System model of a running workbench (`lay serve` / `lay watch`): recomputed after every code
  * model change and after edits to the files only packs read, one scan at a time.
  */
-import { type FSWatcher, realpathSync, watch as fsWatch } from 'node:fs';
+import { type FSWatcher, realpathSync, statSync, watch as fsWatch } from 'node:fs';
 import * as path from 'node:path';
 import type { PartsEvent, SystemState } from '../model/api.js';
 import type { Model } from '../model/types.js';
 import { isCounting } from '../security/installed/index.js';
-import { writes } from '../written.js';
+import { factsOf, writes } from '../written.js';
 import { SYSTEM_FILE, saveSystem } from './persist.js';
 import { type ProjectOptions, loadProject } from './project.js';
 import { CONFIG_FILE } from './runtime/config.js';
@@ -174,6 +174,8 @@ export interface InputWatcherOptions {
   onChange: (files: string[]) => void;
   /** A lockfile, or a file that decides what the security check may send, was written or removed. */
   onInstalled?: () => void;
+  /** How a file was when lay began (src/written.ts). */
+  before?: (file: string) => string | undefined;
 }
 
 export interface InputWatcher {
@@ -206,8 +208,8 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     }, options.debounceMs ?? 250);
   };
   const watchers: FSWatcher[] = [];
-  const start = (dir: string, recursive: boolean, listener: (filename: string, written: () => boolean) => void): void => {
-    const wrote = writes();
+  const start = (dir: string, recursive: boolean, listener: (filename: string, written: () => boolean) => void, before = options.before): void => {
+    const wrote = writes({ before });
     try {
       // Long path only: Node 24 aborts the process on a Windows 8.3 short one. Event names are relative
       // to the watched directory, so the callers keep resolving them against their own spelling of it.
@@ -240,11 +242,18 @@ export function watchPackInputs(options: InputWatcherOptions): InputWatcher {
     const file = path.resolve(options.configPath);
     const rel = path.relative(root, file);
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
-      start(path.dirname(file), false, (filename, written) => {
-        if (filename !== path.basename(file) || !written()) return;
-        add(filename);
-        addInstalled();
-      });
+      const facts = statSync(file, { throwIfNoEntry: false });
+      const before = facts && factsOf(facts);
+      start(
+        path.dirname(file),
+        false,
+        (filename, written) => {
+          if (filename !== path.basename(file) || !written()) return;
+          add(filename);
+          addInstalled();
+        },
+        () => before,
+      );
     }
   }
 

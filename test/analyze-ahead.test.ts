@@ -76,6 +76,34 @@ describe('opening them', () => {
     await expect(readForNames(at('gone.txt'))).rejects.toThrow();
   });
 
+  it('keeps so many names and no more: then it opens what it is told, and follows nothing', async () => {
+    const opened: string[] = [];
+    // each file names two others: there is no end to them
+    const open = openAll(1, async (name) => (opened.push(name), name), (file) => [`${file}a`, `${file}b`], 10);
+    open.add(['/1']);
+    await open.done();
+    expect(opened).toHaveLength(10);
+    open.add(['/2', '/3']);
+    await open.done();
+    expect(opened.slice(10).sort()).toEqual(['/2', '/3']);
+    open.forget();
+    open.add(['/4']);
+    await open.done();
+    expect(opened.slice(12)).toHaveLength(10);
+  });
+
+  it('lets go of the names it heard of first, when it is told more than it can open', async () => {
+    const opened: string[] = [];
+    let go = (): void => undefined;
+    const first = new Promise<void>((done) => (go = done));
+    const open = openAll(1, async (name) => (opened.push(name), await first, ''), () => [], 10);
+    for (let i = 0; i < 100; i++) open.add([`/${i}`]);
+    go();
+    await open.done();
+    expect(opened.slice(0, 4)).toEqual(['/0', '/99', '/98', '/97']);
+    expect(opened.length).toBeLessThanOrEqual(11);
+  });
+
   it('has no more open at the same time than it may', async () => {
     let [now, most] = [0, 0];
     const open = openAll(3, async () => {

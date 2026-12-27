@@ -72,7 +72,7 @@ export interface AnalyzeOptions {
   maxFiles?: number;
   /**
    * How much memory (MB) may be in use before lay stops holding the programs of all apps at once and reads one at a
-   * time. The map is the same; an update takes longer. Default: a quarter of what Node allows the thread. 0 = always.
+   * time. The map is the same; an update takes longer. Default: three tenths of what lay may use. 0 = always.
    */
   holdMb?: number;
 }

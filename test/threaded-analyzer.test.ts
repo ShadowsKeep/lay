@@ -131,6 +131,16 @@ describe('ThreadedAnalyzer', () => {
     }
   });
 
+  it('tells the thread how much it may use, so that it lets go of programs in time', async () => {
+    const entry = standIn(`parentPort.postMessage({ type: 'done', id: req.id, result: { told: workerData.limitMb } });`);
+    const a = new ThreadedAnalyzer(options, local, { entry, memoryLimitMb: 500 });
+    try {
+      expect(await a.init()).toEqual({ told: 500 });
+    } finally {
+      a.dispose();
+    }
+  });
+
   it('does not stop a thread that stays below its limit', async () => {
     const entry = standIn(`busy(150); parentPort.postMessage({ type: 'done', id: req.id, result: { fine: true } });`);
     const a = new ThreadedAnalyzer(options, local, { entry, memoryLimitMb: 500, rssMb: () => 499, pollMs: 20 });

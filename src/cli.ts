@@ -84,6 +84,7 @@ export const {
   main,
   openInBrowser,
   resolveEntity,
+  respawnEnv,
   runServe,
   sameFacts,
   scanStats,
