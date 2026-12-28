@@ -219,17 +219,74 @@ function mentioned(ctx, source, expr) {
 	visit(expr);
 	return out;
 }
+/** The function a name stands for, with the file it is written in; re-exports are followed. */
+function functionNamed(ctx, source, name) {
+	const { ts } = ctx;
+	const from = source.bound.get(name);
+	let file = from ? resolveFile(ctx, source.rel, from.module) : source.rel;
+	const wanted = from && from.name !== "default" ? from.name : name;
+	for (let hop = 0; file && hop < 3; hop++) {
+		const sf = ctx.ast(file);
+		let next;
+		for (const st of sf?.statements ?? []) {
+			let body;
+			if (ts.isFunctionDeclaration(st) && st.name?.text === wanted) body = st.body;
+			else if (ts.isVariableStatement(st)) {
+				const value = st.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === wanted)?.initializer;
+				if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) body = value.body;
+			} else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier)) {
+				const clause = st.exportClause;
+				if (!clause || ts.isNamedExports(clause) && clause.elements.some((e) => e.name.text === wanted)) next ??= resolveFile(ctx, file, st.moduleSpecifier.text);
+			}
+			if (body) return {
+				source: {
+					rel: file,
+					sf,
+					bound: imports(ctx, sf)
+				},
+				body
+			};
+		}
+		file = next;
+	}
+}
+/**
+* Everything made that an expression reaches: named in it, or in a function it calls, such as a
+* createTools() of another file. "at" is the place in the first file.
+*/
+function reached(ctx, index, source, expr, seen = /* @__PURE__ */ new Set(), depth = 0) {
+	return mentioned(ctx, source, expr).flatMap(({ name, node }) => {
+		const found = lookup(ctx, index, source, name);
+		if (found.length) return found.map((made) => ({
+			made,
+			at: node,
+			direct: depth === 0
+		}));
+		const fn = depth < 3 ? functionNamed(ctx, source, name) : void 0;
+		const key = fn && `${fn.source.rel}#${name}`;
+		if (!fn || seen.has(key)) return [];
+		seen.add(key);
+		return reached(ctx, index, fn.source, fn.body, seen, depth + 1).map((r) => ({
+			...r,
+			at: node
+		}));
+	});
+}
 function wire(ctx, emit, source, index, made) {
 	const { ts } = ctx;
 	const given = props(ctx, made.config);
-	const link = (kind, to, at) => {
+	const link = (kind, to, at, direct = true) => {
 		const site = ctx.evidenceAt(source.sf, at);
 		if (to !== made.id) emit.link({
 			kind,
 			from: made.id,
 			to,
-			evidence: [site]
+			evidence: [site],
+			confidence: direct ? "declared" : "inferred"
 		});
+	};
+	const uses = (expr) => {
+		for (const r of reached(ctx, index, source, expr)) link("uses", r.made.id, r.at, r.direct);
 	};
 	if (made.kind === "agent") {
 		for (const property of [
@@ -238,8 +295,7 @@ function wire(ctx, emit, source, index, made) {
 			"workflows"
 		]) {
 			const value = given.get(property);
-			if (!value) continue;
-			for (const { name, node } of mentioned(ctx, source, value)) for (const other of lookup(ctx, index, source, name)) link("uses", other.id, node);
+			if (value) uses(value);
 		}
 		const model = given.get("model");
 		if (model) {
@@ -251,7 +307,7 @@ function wire(ctx, emit, source, index, made) {
 	}
 	if (made.kind === "workflow") for (let at = made.call; ts.isPropertyAccessExpression(at.parent) && ts.isCallExpression(at.parent.parent); at = at.parent.parent) {
 		const call = at.parent.parent;
-		for (const arg of call.arguments) for (const { name, node } of mentioned(ctx, source, arg)) for (const other of lookup(ctx, index, source, name)) link("uses", other.id, node);
+		for (const arg of call.arguments) uses(arg);
 	}
 }
 function apiRoutes(ctx, emit, source) {

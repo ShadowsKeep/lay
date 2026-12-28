@@ -125,12 +125,12 @@ until you allow it.
 | --- | --- |
 | `php` | PHP and Laravel: routes, Inertia and Blade pages, Ziggy `route()` calls, Eloquent reads and writes, jobs, listeners, mail, commands, the schedule, outside services and settings. A PHP project without Laravel gets its apps, services and settings. It does not read inside Blade templates, and it gives no link for a name the code builds at run time. |
 | `expo` | Expo apps: name, scheme, bundle id and build profiles; the push service; web pages the app opens and third-party sign-in; links from the back end into the app (`scheme://` addresses and universal or app link files). Screens come from the built-in `expo-router` pack. It never runs `app.config.ts`, and it links through an address in a variable only when something says that variable is yours. |
-| `supabase` | Supabase: tables, database functions, triggers and pg_cron jobs from the migrations; edge functions and the calls that reach them; storage buckets; what the code reads and writes with `from()` and `rpc()`. It reads the SQL with patterns, so a table made by a `DO` block or a dashboard is shown as not in the migrations. |
+| `supabase` | Supabase: tables, database functions, triggers and pg_cron jobs from the migrations; edge functions and the calls that reach them; storage buckets; what the code reads and writes with `from()` and `rpc()`. It reads the SQL with patterns, so a table made in the dashboard, or by SQL built at run time, is shown as not in the migrations. |
 | `react-router` | React Router apps: pages, layouts and loader or action routes, from `app/routes.ts`, `flatRoutes()` file names, `<Route>` and `createBrowserRouter`; links between them, and a link that no route serves. |
 | `shopify` | Shopify apps: the address the app is served at, webhooks and the routes that answer them, extensions, and what Admin GraphQL queries and mutations read and write. |
 | `hono` | Hono servers: routes, `basePath()` and `route()` mounts, also inside Supabase edge functions. A path built at run time is left out. |
 | `prisma` | Prisma: a table for each model of the schema, and what `prisma.<model>.<call>()` reads and writes. |
-| `mastra` | Mastra: agents, tools, workflows and custom API routes, what each agent uses, and the provider of its model. |
+| `mastra` | Mastra: agents, tools, workflows and custom API routes, what each agent uses (also through a function that puts its tools together; one that is removed again at run time still shows), and the provider of its model. |
 
 A library pack is built from `library-src/<name>/` with `npm run build:library`; the built file in
 `library/` is committed.

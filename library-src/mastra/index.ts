@@ -115,18 +115,62 @@ function mentioned(ctx: PackContext, source: Source, expr: ts.Node): Array<{ nam
   return out;
 }
 
+/** The function a name stands for, with the file it is written in; re-exports are followed. */
+function functionNamed(ctx: PackContext, source: Source, name: string): { source: Source; body: ts.Node } | undefined {
+  const { ts } = ctx;
+  const from = source.bound.get(name);
+  let file = from ? resolveFile(ctx, source.rel, from.module) : source.rel;
+  const wanted = from && from.name !== 'default' ? from.name : name;
+  for (let hop = 0; file && hop < 3; hop++) {
+    const sf = ctx.ast(file);
+    let next: string | undefined;
+    for (const st of sf?.statements ?? []) {
+      let body: ts.Node | undefined;
+      if (ts.isFunctionDeclaration(st) && st.name?.text === wanted) body = st.body;
+      else if (ts.isVariableStatement(st)) {
+        const value = st.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === wanted)?.initializer;
+        if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) body = value.body;
+      } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier)) {
+        const clause = st.exportClause;
+        if (!clause || (ts.isNamedExports(clause) && clause.elements.some((e) => e.name.text === wanted))) next ??= resolveFile(ctx, file, st.moduleSpecifier.text);
+      }
+      if (body) return { source: { rel: file, sf: sf!, bound: imports(ctx, sf!) }, body };
+    }
+    file = next;
+  }
+  return undefined;
+}
+
+/**
+ * Everything made that an expression reaches: named in it, or in a function it calls, such as a
+ * createTools() of another file. "at" is the place in the first file.
+ */
+function reached(ctx: PackContext, index: Index, source: Source, expr: ts.Node, seen = new Set<string>(), depth = 0): Array<{ made: Made; at: ts.Node; direct: boolean }> {
+  return mentioned(ctx, source, expr).flatMap(({ name, node }) => {
+    const found = lookup(ctx, index, source, name);
+    if (found.length) return found.map((made) => ({ made, at: node, direct: depth === 0 }));
+    const fn = depth < 3 ? functionNamed(ctx, source, name) : undefined;
+    const key = fn && `${fn.source.rel}#${name}`;
+    if (!fn || seen.has(key!)) return [];
+    seen.add(key!);
+    return reached(ctx, index, fn.source, fn.body, seen, depth + 1).map((r) => ({ ...r, at: node }));
+  });
+}
+
 function wire(ctx: PackContext, emit: PackEmitter, source: Source, index: Index, made: Made): void {
   const { ts } = ctx;
   const given = props(ctx, made.config);
-  const link = (kind: string, to: string, at: ts.Node) => {
+  const link = (kind: string, to: string, at: ts.Node, direct = true) => {
     const site: Evidence = ctx.evidenceAt(source.sf, at);
-    if (to !== made.id) emit.link({ kind, from: made.id, to, evidence: [site] });
+    if (to !== made.id) emit.link({ kind, from: made.id, to, evidence: [site], confidence: direct ? 'declared' : 'inferred' });
+  };
+  const uses = (expr: ts.Node) => {
+    for (const r of reached(ctx, index, source, expr)) link('uses', r.made.id, r.at, r.direct);
   };
   if (made.kind === 'agent') {
     for (const property of ['tools', 'agents', 'workflows']) {
       const value = given.get(property);
-      if (!value) continue;
-      for (const { name, node } of mentioned(ctx, source, value)) for (const other of lookup(ctx, index, source, name)) link('uses', other.id, node);
+      if (value) uses(value);
     }
     const model = given.get('model');
     if (model) {
@@ -140,7 +184,7 @@ function wire(ctx: PackContext, emit: PackEmitter, source: Source, index: Index,
     // createWorkflow(…).then(step).parallel([a, b]).commit()
     for (let at: ts.Node = made.call; ts.isPropertyAccessExpression(at.parent) && ts.isCallExpression(at.parent.parent); at = at.parent.parent) {
       const call = at.parent.parent;
-      for (const arg of call.arguments) for (const { name, node } of mentioned(ctx, source, arg)) for (const other of lookup(ctx, index, source, name)) link('uses', other.id, node);
+      for (const arg of call.arguments) uses(arg);
     }
   }
 }

@@ -63,7 +63,8 @@ const APP: Record<string, string> = {
   'back/supabase/functions/api/index.ts': [
     "import { Hono } from 'npm:hono@4';",
     "const app = new Hono().basePath('/api');",
-    "app.get('/v1/ping', (c) => c.text('ok'));",
+    "const v1 = app.basePath('/v1');",
+    "v1.get('/ping', (c) => c.text('ok'));",
     'Deno.serve(app.fetch);',
     '',
   ].join('\n'),
@@ -114,13 +115,16 @@ const APP: Record<string, string> = {
     '}',
     '',
   ].join('\n'),
+  'agent/src/more.ts': "import { createTool } from '@mastra/core/tools';\nexport const cancel = createTool({ id: 'cancel-order' });\n",
+  'agent/src/set.ts': "import { cancel } from './more';\nexport const createTools = () => {\n  const all = { cancel };\n  return all;\n};\n",
   'agent/src/db.ts': "import { createClient } from '@supabase/supabase-js';\nexport const supabase = createClient('u', 'k');\n",
   'agent/src/agent.ts': [
     "import { openai } from '@ai-sdk/openai';",
     "import { Agent } from '@mastra/core/agent';",
+    "import { createTools } from './set';",
     "import { makeFindOrder } from './tools';",
     'const findOrder = makeFindOrder();',
-    "export const helper = new Agent({ name: 'helper', model: openai('m'), tools: { findOrder } });",
+    "export const helper = new Agent({ name: 'helper', model: openai('m'), tools: async () => ({ findOrder, ...createTools() }) });",
     '',
   ].join('\n'),
   'agent/src/server.ts': "import { Hono } from 'hono';\nconst app = new Hono();\napp.post('/chat', (c) => c.text('ok'));\nexport default app;\n",
@@ -180,6 +184,8 @@ describe('the web stack packs', () => {
 
   it('links a Mastra agent to its tool and model, and the tool to what it reads', () => {
     expect(links('uses')).toContain('mastra:agent:agent:helper -> mastra:tool:agent:find-order');
+    // through a function of another file that puts the tool set together
+    expect(links('uses')).toContain('mastra:agent:agent:helper -> mastra:tool:agent:cancel-order');
     expect(system.links.some((l) => l.from === 'mastra:agent:agent:helper' && l.to.startsWith('http:external:'))).toBe(true);
     expect(links('reads')).toContain('mastra:tool:agent:find-order -> supabase:object:back:orders');
   });

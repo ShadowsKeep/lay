@@ -9,6 +9,8 @@ function hasEntity(ctx, id) {
 	if (!set) entities.set(ctx.model, set = new Set(ctx.model.entities.map((e) => e.id)));
 	return set.has(id);
 }
+/** The entity of a folder, so that every file in it belongs to the node. */
+const folderEntity = (ctx, dir) => [`chunk:${dir}`, `package:${dir}`].find((id) => hasEntity(ctx, id));
 const symbolEntity = (ctx, rel, name) => hasEntity(ctx, `sym:${rel}#${name}`) ? `sym:${rel}#${name}` : void 0;
 /** A string written in the code: a literal or a template without substitutions. */
 function literal(ctx, expr) {
@@ -182,6 +184,21 @@ var Reader = class {
 				const router = this.router(`${rel}#${node.name.text}`, rel);
 				local.set(node.name.text, router);
 				anonymous.set(startOf(node.initializer), router);
+			} else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isCallExpression(node.initializer)) {
+				const call = node.initializer;
+				if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== "basePath" || !ts.isIdentifier(call.expression.expression)) return;
+				const by = local.get(call.expression.expression.text);
+				const base = literal(ctx, call.arguments[0]);
+				if (!by || base === void 0) return;
+				const key = `${rel}#${node.name.text}`;
+				const router = this.router(key, rel);
+				router.base = joinPath(base);
+				local.set(node.name.text, router);
+				this.mounts.push({
+					by,
+					path: "",
+					child: key
+				});
 			} else if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.type && ts.isTypeReferenceNode(node.type) && isClass(node.type.typeName)) local.set(node.name.text, this.router(`${rel}#${node.name.text}`, rel));
 		});
 		for (const st of sf.statements) {
@@ -220,7 +237,7 @@ var Reader = class {
 			};
 			const path = literal(ctx, first);
 			if (method === "basePath") {
-				if (path !== void 0) router.base = joinPath(router.base, path);
+				if (path !== void 0 && isNew(startOf(node.expression.expression))) router.base = joinPath(router.base, path);
 			} else if (method === "route") {
 				if (path === void 0 || !second || !ts.isIdentifier(second)) return;
 				const from = bound.get(second.text);
@@ -271,6 +288,14 @@ function emitRoutes(ctx, emit, reader) {
 			const path = plain(joinPath(prefix, route.path));
 			const edge = edgeFunctionOf(route.file);
 			const dir = edge ? edge.dir : ctx.packageFor(route.file)?.dir ?? "";
+			if (edge) emit.node({
+				id: edgeFunctionId(edge.root, edge.name),
+				kind: "function",
+				name: edge.name,
+				file: route.file,
+				line: 1,
+				entity: folderEntity(ctx, edge.dir)
+			});
 			const system = emit.node({
 				id: `hono:system:${dir || "."}`,
 				kind: "system",

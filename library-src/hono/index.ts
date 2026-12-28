@@ -5,7 +5,7 @@
  */
 import type ts from 'typescript';
 import type { LayPack, PackContext, PackEmitter } from '../../src/system/types.js';
-import { type Binding, filesWith, imports, join, literal, resolveFile, symbolEntity, topName } from '../shared/ast.js';
+import { type Binding, filesWith, folderEntity, imports, join, literal, resolveFile, symbolEntity, topName } from '../shared/ast.js';
 import { SUPABASE_URL_ENV, edgeFunctionId, edgeFunctionOf } from '../shared/supabase.js';
 
 const MODULE = /^(hono(\/.*)?|@hono\/zod-openapi|npm:(hono|@hono\/zod-openapi)(@[^/]*)?(\/.*)?|jsr:@hono\/hono(@[^/]*)?(\/.*)?|https:\/\/(deno\.land\/x|esm\.sh)\/hono.*)$/;
@@ -81,6 +81,18 @@ class Reader {
         const router = this.router(`${rel}#${node.name.text}`, rel);
         local.set(node.name.text, router);
         anonymous.set(startOf(node.initializer), router);
+      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isCallExpression(node.initializer)) {
+        // "const api = app.basePath('/v1')" is another instance, served under the one it comes from
+        const call = node.initializer;
+        if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'basePath' || !ts.isIdentifier(call.expression.expression)) return;
+        const by = local.get(call.expression.expression.text);
+        const base = literal(ctx, call.arguments[0]);
+        if (!by || base === undefined) return;
+        const key = `${rel}#${node.name.text}`;
+        const router = this.router(key, rel);
+        router.base = joinPath(base);
+        local.set(node.name.text, router);
+        this.mounts.push({ by, path: '', child: key });
       } else if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.type && ts.isTypeReferenceNode(node.type) && isClass(node.type.typeName)) {
         local.set(node.name.text, this.router(`${rel}#${node.name.text}`, rel));
       }
@@ -116,7 +128,8 @@ class Reader {
       };
       const path = literal(ctx, first);
       if (method === 'basePath') {
-        if (path !== undefined) router.base = joinPath(router.base, path);
+        // only in the chain that makes the router: on one that exists, the result is a new one
+        if (path !== undefined && isNew(startOf(node.expression.expression))) router.base = joinPath(router.base, path);
       } else if (method === 'route') {
         if (path === undefined || !second || !ts.isIdentifier(second)) return;
         const from = bound.get(second.text);
@@ -165,6 +178,8 @@ function emitRoutes(ctx: PackContext, emit: PackEmitter, reader: Reader): void {
         const path = plain(joinPath(prefix, route.path));
         const edge = edgeFunctionOf(route.file);
         const dir = edge ? edge.dir : (ctx.packageFor(route.file)?.dir ?? '');
+        // the function itself, also when the supabase pack is not there to make it
+        if (edge) emit.node({ id: edgeFunctionId(edge.root, edge.name), kind: 'function', name: edge.name, file: route.file, line: 1, entity: folderEntity(ctx, edge.dir) });
         const system = emit.node({
           id: `hono:system:${dir || '.'}`,
           kind: 'system',

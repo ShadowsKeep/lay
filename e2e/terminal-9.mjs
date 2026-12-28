@@ -217,8 +217,10 @@ export default function ({ group, check }) {
       assert.match(all, /^screen \/orders$/m);
     });
     check('shopify finds the webhooks of an app', async (_, t) => {
-      const all = await shows(t, 'shopify', { 'package.json': { name: 'app' }, 'shopify.app.toml': 'name = "Tide"\napplication_url = "https://tide.example"\n' });
+      const all = await shows(t, 'shopify', { 'package.json': { name: 'app', dependencies: { 'react-router': '^7' }, devDependencies: { '@react-router/dev': '^7', '@react-router/fs-routes': '^7' } }, 'shopify.app.toml': 'name = "Tide"\napplication_url = "https://tide.example"\n[[webhooks.subscriptions]]\ntopics = ["orders/create"]\nuri = "/webhooks/orders"\n', 'app/routes.ts': "import { flatRoutes } from '@react-router/fs-routes';\nexport default flatRoutes();\n", 'app/routes/webhooks.orders.tsx': 'export const action = async () => new Response();\n' });
       assert.match(all, /^system Shopify app Tide$/m);
+      assert.match(all, /^endpoint POST \/webhooks\/orders$/m);
+      assert.match(all, /^external .*[Ss]hopify/m);
     });
     check('hono finds the routes of a server', async (_, t) => {
       const all = await shows(t, 'hono', { 'package.json': { name: 'app', dependencies: { hono: '^4' } }, 'server.ts': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/health', (c) => c.text('ok'));\nexport default app;\n" });
@@ -229,7 +231,8 @@ export default function ({ group, check }) {
       assert.match(all, /^object Order$/m);
     });
     check('mastra finds the tools and agents of a project', async (_, t) => {
-      const all = await shows(t, 'mastra', { 'package.json': { name: 'app', dependencies: { '@mastra/core': '^1' } }, 'agent.ts': "import { Agent } from '@mastra/core/agent';\nexport const helper = new Agent({ name: 'helper' });\n" });
+      const all = await shows(t, 'mastra', { 'package.json': { name: 'app', dependencies: { '@mastra/core': '^1' } }, 'agent.ts': "import { Agent } from '@mastra/core/agent';\nimport { createTool } from '@mastra/core/tools';\nexport const find = createTool({ id: 'find-order' });\nexport const helper = new Agent({ name: 'helper', tools: { find } });\n" });
+      assert.match(all, /^tool find-order$/m);
       assert.match(all, /^agent helper$/m);
     });
   });
