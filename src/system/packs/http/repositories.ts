@@ -90,11 +90,12 @@ export class Repositories {
   }
 
   /**
-   * What may stand behind the address in `env`. One variable is one server: another repository is it only where
-   * it serves more of what the caller's asks through the variable than it misses. Where one path is all there is
-   * to go by, and the caller's repository serves it as well as another does, it is neither.
+   * What may stand behind the address in `env` for a call of `path`. One variable is one server: another
+   * repository is it only where it serves more of what the caller's asks through the variable than it misses.
+   * Where one written path is all there is to go by, and the caller's repository serves it as well as another
+   * does, a call of that path is drawn into neither.
    */
-  behind(endpoints: readonly Endpoint[], caller: string, env: string): readonly Endpoint[] {
+  behind(endpoints: readonly Endpoint[], caller: string, env: string, path: string): readonly Endpoint[] {
     const own = this.ctx.repositoryFor(caller);
     const key = `${own}\u0000${env}`;
     const asked = this.asked.get(key) ?? [];
@@ -112,7 +113,7 @@ export class Repositories {
       return may;
     });
     const telling = written.length ? written : asked;
-    if (!telling.length || telling.some((request) => request.path !== telling[0].path)) return kept;
+    if (!telling.length || telling.some((request) => request.path !== path)) return kept;
     const either = (mine: boolean) => this.serves(kept.filter((e) => (this.of(e) === own) === mine), caller, telling[0]);
     return either(true) && either(false) ? [] : kept;
   }

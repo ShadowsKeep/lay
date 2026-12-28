@@ -367,10 +367,10 @@ for the page: no test contacts a server.
   call, or a route that would take a word of the path for a value (`/api/orders/latest` for `/api/orders/[id]`).
   A variable is one address. A call through it reaches another repository only when that one serves more than
   half of what the caller's repository asks through the variable; a path that ends in a value known only at run
-  time counts for a repository that serves it and against none. When only one path is asked through it and the
-  caller's repository serves that path as well as another does, it is drawn into neither. A variable that
-  `packOptions.http.apiEnv` names is held to none of this. So one address in front of several repositories,
-  none of which serves most of the paths, needs to be named there.
+  time counts for a repository that serves it and against none. When only one path without such an end is asked
+  through it and the caller's repository serves that path as well as another does, the calls for that path are
+  drawn into neither. A variable that `packOptions.http.apiEnv` names is held to none of this. So one address in
+  front of several repositories, none of which serves most of the paths, needs to be named there.
 - A variable is not linked to a declaration in another repository, except to one at the top of the folder.
 - With `include` in `lay.config.json`, each listed folder is its own project, with its own tsconfig,
   references and workspaces. Nothing outside becomes part of the model.

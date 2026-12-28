@@ -193,6 +193,15 @@ describe('an address that only a variable names', () => {
     expect(await linked({ shop: { ...shop, routes: ['GET /api/health'] }, stock: { routes: ['GET /api/health'] } })).toEqual(['shop:1 -> $SITE_URL']);
   });
 
+  it('leaves only the call for that one path open, not one that ends in a value', async () => {
+    const calls = [through('SITE_URL', '/api/health'), through('SITE_URL', '/api/carts/${id}')];
+    const health = 'GET /api/health';
+    const cart = 'GET /api/carts/[id]';
+    expect(await linked({ shop: { calls, routes: [health, cart] }, stock: { routes: [health] } })).toEqual(['shop:1 -> $SITE_URL', 'shop:2 -> shop GET /api/carts/[id]']);
+    expect(await linked({ shop: { calls, routes: [health] }, stock: { routes: [health, cart] } })).toEqual(['shop:1 -> $SITE_URL', 'shop:2 -> stock GET /api/carts/[id]']);
+    expect(await linked({ shop: { calls, routes: own }, stock: { routes: [health] } })).toEqual(['shop:1 -> $SITE_URL', 'shop:2 -> shop * /api/[...slug]']);
+  });
+
   it("is another repository when that serves several paths the caller's catch-all would also take", async () => {
     expect(
       await linked({
