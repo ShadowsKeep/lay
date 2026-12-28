@@ -291,7 +291,7 @@ class Resolver {
     let reachable: readonly Endpoint[] = open;
     if (!named) {
       // a route that declares the variable as its base has named it too
-      const behind = declared ? open : this.repositories.behind(open, draft.site.file, env);
+      const behind = declared ? open : this.repositories.behind(open, draft.site.file, env, callPath);
       reachable = this.repositories.guessable(behind, draft.site.file, callPath);
     }
     const info = this.ctx.packageFor(draft.site.file);
