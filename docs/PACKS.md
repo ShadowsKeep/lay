@@ -451,6 +451,10 @@ Two packs take an `apiEnv` list, the variables that hold this codebase's own add
 Without `http.apiEnv` any variable may be yours. `expo` links a page through a variable only when the
 variable is listed or another part of the project binds it.
 
+In a folder with several repositories, a call through a variable is drawn into another repository only when
+that one serves more than half of what is asked through the variable. When a line is missing for that reason,
+name the variable in `http.apiEnv`. The list then has to hold every variable that is yours.
+
 `include`, `packInclude` and `exclude` are relative to the scan root, even when the file lives
 elsewhere (`loadConfig(root, configPath)`). In a pattern `*` and `?` stay within one name, `**` is any
 number of folders, and `{a,b}` is a choice, also with a `/` in it: `{**/legacy,apps/*/old}`. `[abc]` is one

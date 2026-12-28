@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: in a folder with several repositories, a call could be drawn to the wrong app, because only its path was
+  compared. Now a call through a variable reaches another repository only when that one serves more than half of
+  what is asked through the variable, and a route of another repository no longer takes a word of the path for a
+  value (`/api/orders/latest` is not `/api/orders/[id]`). Where a line that was right is gone, name the variable in
+  `packOptions.http.apiEnv`.
+
 ## 0.9.0 (2026-12-28)
 
 - **Six more packs in the library**: `supabase`, `react-router`, `shopify`, `hono`, `prisma` and `mastra`. Add one like
