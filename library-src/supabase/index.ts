@@ -310,7 +310,7 @@ const pack: LayPack = {
     emit.nodeStyle('object', { label: 'table', glyph: 'tbl', color: '#3ecf8e' });
     const sql = migrations(ctx);
     const entries = functionEntries(ctx);
-    ctx.readSoon(sql);
+    ctx.readSoon?.(sql); // lay 0.7 has none
     const roots = [...new Set([...sql.map(rootOfMigration), ...entries.map((f) => edgeFunctionOf(f)!.root)])].sort();
     const projects = roots.map((root) =>
       emitProject(

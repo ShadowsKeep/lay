@@ -566,7 +566,7 @@ const pack = {
 		});
 		const sql = migrations(ctx);
 		const entries = functionEntries(ctx);
-		ctx.readSoon(sql);
+		ctx.readSoon?.(sql);
 		const projects = [.../* @__PURE__ */ new Set([...sql.map(rootOfMigration), ...entries.map((f) => edgeFunctionOf(f).root)])].sort().map((root) => emitProject(ctx, emit, root, sql.filter((f) => rootOfMigration(f) === root).sort(), entries.filter((f) => edgeFunctionOf(f).root === root)));
 		bindAddresses(ctx, emit, projects);
 		const code = new Code(ctx, emit, projects);
