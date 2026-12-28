@@ -363,9 +363,15 @@ for the page: no test contacts a server.
   repository does not answer for the same name in another. In such a folder these Programs read Node's types,
   the repository's own copy or, when it is not installed, the one of another.
 - A pack asks `ctx.repositoryFor(file)` for the same border. A call whose server nobody names is not linked to
-  a catch-all route (`/api/[...slug]`) of another repository, which would fit any call; a route written out is,
-  and so is a catch-all when `packOptions.http.apiEnv` names the variable with the address. A variable is not
-  linked to a declaration in another repository, except to one at the top of the folder.
+  a route of another repository that only fits it by chance: a catch-all (`/api/[...slug]`), which would fit any
+  call, or a route that would take a word of the path for a value (`/api/orders/latest` for `/api/orders/[id]`).
+  A variable is one address. A call through it reaches another repository only when that one serves more than
+  half of what the caller's repository asks through the variable; a path that ends in a value known only at run
+  time counts for a repository that serves it and against none. When only one path is asked through it and the
+  caller's repository serves that path as well as another does, it is drawn into neither. A variable that
+  `packOptions.http.apiEnv` names is held to none of this. So one address in front of several repositories,
+  none of which serves most of the paths, needs to be named there.
+- A variable is not linked to a declaration in another repository, except to one at the top of the folder.
 - With `include` in `lay.config.json`, each listed folder is its own project, with its own tsconfig,
   references and workspaces. Nothing outside becomes part of the model.
 - Always forced: `noEmit`, `ignoreDeprecations: "6.0"`, `skipLibCheck` and `allowJs`.

@@ -121,6 +121,117 @@ describe('calls between repositories', () => {
   });
 });
 
+/** A folder of repositories: each with a package.json, one file of calls, and the routes the stub serves for it. */
+async function linked(repositories: Record<string, { calls?: string[]; routes?: string[] }>): Promise<string[]> {
+  const files: Record<string, string> = {};
+  const routes: Record<string, string[]> = {};
+  for (const [name, repository] of Object.entries(repositories)) {
+    Object.assign(files, git(name), { [`${name}/package.json`]: pkg(name) });
+    if (repository.calls) files[`${name}/src/calls.ts`] = repository.calls.map((call, i) => `export const c${i} = (id: string) => ${call};\n`).join('');
+    if (!repository.routes) continue;
+    files[`${name}/src/server.ts`] = 'export const server = 1;\n';
+    routes[`${name}/src/server.ts`] = repository.routes;
+  }
+  const system = await runPackOnFixture(folder(files), [http, serves(routes)], { dependencies: false });
+  // "shop:1 -> stock GET /api/x" for a route, else the name of the outside node
+  return calls(system).map((line) => line.replace('/src/calls.ts', '').replace('/src/server.ts', ''));
+}
+
+describe('an address that only a variable names', () => {
+  const through = (variable: string, at: string, method = 'GET') => `fetch(\`\${process.env.${variable}}${at}\`, { method: '${method}' })`;
+  const own = ['* /api/[...slug]'];
+
+  it('is not another repository that serves no more than half of what is asked through it', async () => {
+    expect(
+      await linked({
+        sync: { calls: [through('CATALOG_URL', '/api/v1/books'), through('CATALOG_URL', '/api/v1/shelves')] },
+        stock: { routes: ['GET /api/v1/books'] },
+      }),
+    ).toEqual(['sync:1 -> $CATALOG_URL', 'sync:2 -> $CATALOG_URL']);
+  });
+
+  it('is the repository that serves most of it', async () => {
+    expect(
+      await linked({
+        sync: { calls: [through('CATALOG_URL', '/api/v1/books'), through('CATALOG_URL', '/api/v1/shelves'), through('CATALOG_URL', '/api/v1/gone')] },
+        stock: { routes: ['GET /api/v1/books', 'GET /api/v1/shelves'] },
+      }),
+    ).toEqual(['sync:1 -> stock GET /api/v1/books', 'sync:2 -> stock GET /api/v1/shelves', 'sync:3 -> $CATALOG_URL']);
+  });
+
+  it('is not outvoted by a call whose path is not known', async () => {
+    expect(
+      await linked({
+        sync: { calls: [through('CATALOG_URL', '/api/v1/books'), through('CATALOG_URL', '/api/${id}')] },
+        stock: { routes: ['GET /api/v1/books'] },
+      }),
+    ).toEqual(['sync:1 -> stock GET /api/v1/books', 'sync:2 -> $CATALOG_URL']);
+  });
+
+  it('is judged for each repository that uses the name', async () => {
+    expect(
+      await linked({
+        till: { calls: [through('API_URL', '/api/orders')] },
+        sync: { calls: [through('API_URL', '/api/orders'), through('API_URL', '/api/tables'), through('API_URL', '/api/chairs')] },
+        stock: { routes: ['GET /api/orders'] },
+      }),
+    ).toEqual(['sync:1 -> $API_URL', 'sync:2 -> $API_URL', 'sync:3 -> $API_URL', 'till:1 -> stock GET /api/orders']);
+  });
+
+  it("is the caller's own app when most of what is asked is only its own", async () => {
+    expect(
+      await linked({
+        shop: { calls: [through('SITE_URL', '/api/carts', 'POST'), through('SITE_URL', '/api/carts/mine'), through('SITE_URL', '/api/wines')], routes: own },
+        stock: { routes: ['POST /api/carts'] },
+      }),
+    ).toEqual(['shop:1 -> shop * /api/[...slug]', 'shop:2 -> shop * /api/[...slug]', 'shop:3 -> shop * /api/[...slug]']);
+  });
+
+  it("is neither when the one path asked through it is the caller's own and another's as well", async () => {
+    const shop = { calls: [through('SITE_URL', '/api/health')] };
+    expect(await linked({ shop: { ...shop, routes: own }, stock: { routes: ['GET /api/health'] } })).toEqual(['shop:1 -> $SITE_URL']);
+    expect(await linked({ shop: { ...shop, routes: ['GET /api/health'] }, stock: { routes: ['GET /api/health'] } })).toEqual(['shop:1 -> $SITE_URL']);
+  });
+
+  it("is another repository when that serves several paths the caller's catch-all would also take", async () => {
+    expect(
+      await linked({
+        shop: { calls: [through('STOCK_URL', '/api/v1/books'), through('STOCK_URL', '/api/v1/shelves')], routes: own },
+        stock: { routes: ['GET /api/v1/books', 'GET /api/v1/shelves'] },
+      }),
+    ).toEqual(['shop:1 -> stock GET /api/v1/books', 'shop:2 -> stock GET /api/v1/shelves']);
+  });
+});
+
+describe('a parameter of a route in another repository', () => {
+  const routes = ['GET /api/orders/[id]', 'GET /api/carts/[id]/items'];
+
+  it('does not take a word of a call that names no server', async () => {
+    expect(
+      await linked({
+        kiosk: {
+          calls: [
+            "fetch(`${process.env.ORDERS_URL || 'https://orders.example.net'}/api/orders/latest`)",
+            "fetch('/api/orders/latest')",
+            // the word with something unknown glued to it, usually a query string
+            'fetch(`/api/orders/latest${location.search}`)',
+          ],
+        },
+        stock: { routes },
+      }),
+    ).toEqual(['kiosk:1 -> orders.example.net']);
+  });
+
+  it('still takes a value: one known only at run time, or a number', async () => {
+    expect(
+      await linked({
+        kiosk: { calls: ['fetch(`${process.env.STOCK_URL}/api/carts/${id}/items`)', "fetch('/api/orders/42')", 'fetch(`/api/orders/item-${location.hash}`)'] },
+        stock: { routes },
+      }),
+    ).toEqual(['kiosk:1 -> stock GET /api/carts/[id]/items', 'kiosk:2 -> stock GET /api/orders/[id]', 'kiosk:3 -> stock GET /api/orders/[id]']);
+  });
+});
+
 describe('an address the settings name', () => {
   it('reaches the catch-all of another repository', async () => {
     const root = folder({ ...FILES, ...git('site'), ...git('office'), ...git('shop') });
