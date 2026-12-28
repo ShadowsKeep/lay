@@ -200,6 +200,41 @@ export default function ({ group, check }) {
       assert.ok(pack.applied && pack.nodes > 0, JSON.stringify(pack));
       assert.match(JSON.stringify(nodes.find((n) => n.kind === 'system')), /production/);
     });
+    /** Adds and allows a pack, scans a small project with it and gives "kind name" of everything it shows. */
+    const shows = async (t, pack, files) => {
+      await add(t, pack, pack);
+      t.small(pack, files);
+      const { nodes } = ends(await t.lay(['system', pack, '--json']), 0).json();
+      return nodes.map((n) => `${n.kind} ${n.name}`).join('\n');
+    };
+    check('supabase finds the tables and edge functions of a project', async (_, t) => {
+      const all = await shows(t, 'supabase', { 'package.json': { name: 'app', dependencies: { '@supabase/supabase-js': '^2' } }, 'supabase/migrations/001.sql': 'create table public.orders (id int);\n', 'supabase/functions/receipt/index.ts': "Deno.serve(() => new Response('ok'));\n" });
+      assert.match(all, /^object orders$/m);
+      assert.match(all, /^function receipt$/m);
+    });
+    check('react-router finds the pages of an app', async (_, t) => {
+      const all = await shows(t, 'react-router', { 'package.json': { name: 'app', dependencies: { 'react-router-dom': '^7' } }, 'src/App.tsx': "import { Route, Routes } from 'react-router-dom';\nexport default function App() { return <Routes><Route path=\"/orders\" element={<p />} /></Routes>; }\n" });
+      assert.match(all, /^screen \/orders$/m);
+    });
+    check('shopify finds the webhooks of an app', async (_, t) => {
+      const all = await shows(t, 'shopify', { 'package.json': { name: 'app', dependencies: { 'react-router': '^7' }, devDependencies: { '@react-router/dev': '^7', '@react-router/fs-routes': '^7' } }, 'shopify.app.toml': 'name = "Tide"\napplication_url = "https://tide.example"\n[[webhooks.subscriptions]]\ntopics = ["orders/create"]\nuri = "/webhooks/orders"\n', 'app/routes.ts': "import { flatRoutes } from '@react-router/fs-routes';\nexport default flatRoutes();\n", 'app/routes/webhooks.orders.tsx': 'export const action = async () => new Response();\n' });
+      assert.match(all, /^system Shopify app Tide$/m);
+      assert.match(all, /^endpoint POST \/webhooks\/orders$/m);
+      assert.match(all, /^external .*[Ss]hopify/m);
+    });
+    check('hono finds the routes of a server', async (_, t) => {
+      const all = await shows(t, 'hono', { 'package.json': { name: 'app', dependencies: { hono: '^4' } }, 'server.ts': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/health', (c) => c.text('ok'));\nexport default app;\n" });
+      assert.match(all, /^endpoint GET \/health$/m);
+    });
+    check('prisma finds the models of a schema', async (_, t) => {
+      const all = await shows(t, 'prisma', { 'package.json': { name: 'app' }, 'prisma/schema.prisma': 'model Order {\n  id Int @id\n}\n' });
+      assert.match(all, /^object Order$/m);
+    });
+    check('mastra finds the tools and agents of a project', async (_, t) => {
+      const all = await shows(t, 'mastra', { 'package.json': { name: 'app', dependencies: { '@mastra/core': '^1' } }, 'agent.ts': "import { Agent } from '@mastra/core/agent';\nimport { createTool } from '@mastra/core/tools';\nexport const find = createTool({ id: 'find-order' });\nexport const helper = new Agent({ name: 'helper', tools: { find } });\n" });
+      assert.match(all, /^tool find-order$/m);
+      assert.match(all, /^agent helper$/m);
+    });
   });
 
   group('The settings of the documents', () => {

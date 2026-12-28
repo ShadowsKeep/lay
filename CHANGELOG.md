@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Six more packs in the library**: `supabase`, `react-router`, `shopify`, `hono`, `prisma` and `mastra`. Add one like
+  `php` or `expo`; its code is off until you allow it. Together they show the tables, server routes, pages and agents of
+  a web project, and follow calls from one app into another.
+
 ## 0.8.0 (2026-12-27)
 
 - **A folder with very many apps opens.** lay held the TypeScript programs of all of them in memory at the same time, and

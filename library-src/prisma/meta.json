@@ -1,0 +1,5 @@
+{
+  "name": "prisma",
+  "version": "1.0.0",
+  "description": "Prisma: the models of the schema and what the code reads and writes"
+}

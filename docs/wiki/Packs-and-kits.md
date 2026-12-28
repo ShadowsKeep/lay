@@ -21,6 +21,14 @@ settings.
 `expo` adds what the built-in router pack leaves out of an Expo app: its settings and build profiles,
 push, the web pages it opens, sign-in and the links from your back end into it. Add it the same way.
 
+For a web stack there are six more, added the same way:
+
+- `supabase`: tables, database and edge functions, buckets, and what the code reads and writes
+- `react-router`: pages, layouts, loader and action routes, and the links between them
+- `shopify`: app addresses, webhooks, extensions and Admin GraphQL
+- `hono` and `mastra`: server routes; agents and their tools
+- `prisma`: the models of the schema and what the code reads and writes
+
 ## Share
 
 ```sh
