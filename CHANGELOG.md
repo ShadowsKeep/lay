@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 (2026-12-28)
 
 - Fixed: in a folder with several repositories, a call could be drawn to the wrong app, because only its path was
   compared. Now a call through a variable reaches another repository only when that one serves more than half of
