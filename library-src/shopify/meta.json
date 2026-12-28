@@ -1,0 +1,5 @@
+{
+  "name": "shopify",
+  "version": "1.0.0",
+  "description": "Shopify apps: public addresses, webhooks, extensions and Admin GraphQL reads and writes"
+}

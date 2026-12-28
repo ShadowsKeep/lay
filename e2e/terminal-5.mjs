@@ -28,7 +28,7 @@ export default function ({ group, check }) {
     });
     check('library lists the packs lay ships, and add installs one that is switched off', async (_, t) => {
       const kit = kits(t);
-      assert.match(ends(await kit('library'), 0).out, /^expo {2}.*\n {2}not added\n\nphp {2}.*\n {2}not added/m);
+      assert.match(ends(await kit('library'), 0).out, /^expo {2}.*\n {2}not added\n\n(.*\n.*\n\n)*php {2}.*\n {2}not added/m);
       const { out } = ends(await kit('add', 'php'), 0);
       assert.match(out, /^imported php \(php\)\nswitched off until you allow it: php\/php\nread the code first: lay kit show php/);
       assert.doesNotMatch((await kit('library')).out, /^php {2}.*\n {2}not added/m);
@@ -154,7 +154,7 @@ export default function ({ group, check }) {
       const ok = async (...args) => { const r = ends(await kit(...args, '--json'), 0).json(); assert.equal(r.ok, true, args[0]); return r; };
       await ok('add', 'php');
       assert.deepEqual((await ok('list')).kits.map((k) => k.name), ['php']);
-      assert.deepEqual((await ok('library')).kits.map((k) => k.name), ['expo', 'php']);
+      assert.deepEqual((await ok('library')).kits.map((k) => k.name), ['expo', 'hono', 'mastra', 'php', 'prisma', 'react-router', 'shopify', 'supabase']);
       const { sha256 } = (await ok('show', 'php')).kit.packs[0];
       await ok('trust', 'php/php', '--sha256', sha256);
       await ok('untrust', 'php/php');

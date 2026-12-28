@@ -2,7 +2,7 @@
  * Bundles each library-src/<name>/ into library/<name>.mjs: one unminified file, so a person can read a
  * pack before allowing it. The built files are committed; a test rebuilds them and compares.
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
@@ -27,7 +27,7 @@ export async function buildPack(name) {
 
 export const packNames = () =>
   readdirSync(join(ROOT, 'library-src'), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && existsSync(join(ROOT, 'library-src', entry.name, 'meta.json')))
     .map((entry) => entry.name)
     .sort();
 

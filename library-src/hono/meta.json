@@ -1,0 +1,5 @@
+{
+  "name": "hono",
+  "version": "1.0.0",
+  "description": "Hono servers: their routes, also mounted ones and those inside Supabase edge functions"
+}

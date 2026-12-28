@@ -1,6 +1,6 @@
 # Everything that is tried before a release
 
-1815 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
+1821 lines, each done as a person does it: in a real browser with a real mouse and real keys, or in a terminal. Written by `npm run test:page -- --write`:
 do not change it by hand. How it works is in [README.md](README.md).
 
 ## The files and the details of the code
@@ -2198,7 +2198,7 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 ## The command line: your own map and packs
 
-`terminal-9.mjs`, 29 lines
+`terminal-9.mjs`, 35 lines
 
 
 ### lay.ts
@@ -2232,6 +2232,12 @@ do not change it by hand. How it works is in [README.md](README.md).
 
 - php finds the routes, tables and services of a Laravel project
 - expo finds the settings and the build profiles of an Expo app
+- supabase finds the tables and edge functions of a project
+- react-router finds the pages of an app
+- shopify finds the webhooks of an app
+- hono finds the routes of a server
+- prisma finds the models of a schema
+- mastra finds the tools and agents of a project
 
 ### The settings of the documents
 

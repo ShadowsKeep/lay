@@ -176,8 +176,8 @@ setting it up by hand: [docs/AI.md](docs/AI.md).
 A pack teaches lay a framework or library. A kit is a file of packs you can export and share. Code in an
 imported kit stays switched off until you trust it by its hash. See [docs/PACKS.md](docs/PACKS.md).
 
-Some packs come with lay, ready to add: **PHP and Laravel** (`php`) and **Expo** (`expo`). Each is added
-the same way:
+Some packs come with lay, ready to add: **PHP and Laravel** (`php`), **Expo** (`expo`), **Supabase**,
+**React Router**, **Shopify**, **Hono**, **Prisma** and **Mastra**. Each is added the same way:
 
 ```sh
 lay kit add php
