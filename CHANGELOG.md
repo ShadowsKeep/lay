@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-28)
 
 - **Six more packs in the library**: `supabase`, `react-router`, `shopify`, `hono`, `prisma` and `mastra`. Add one like
   `php` or `expo`; its code is off until you allow it. Together they show the tables, server routes, pages and agents of
