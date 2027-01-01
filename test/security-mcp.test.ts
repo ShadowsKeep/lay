@@ -55,6 +55,9 @@ function example(title = 'Something'): SavedCheck {
   return checkOf([...packages, pkg('npm/@acme/a@1.0.0', { notSent: { reason: 'never-send' } })], { osv: { ...osv, 'npm/p05@1.0.0': [] }, records, exploited: ['CVE-2026-1111'] });
 }
 
+/** The check as if it was made then. The day that `example` carries is fixed, so in time that check is an old one. */
+const dated = (check: SavedCheck, at: string): SavedCheck => ({ ...check, at, answers: Object.fromEntries(Object.entries(check.answers).map(([id, a]) => [id, { ...a, at }])) });
+
 const OLD = new Date('2026-12-01T00:00:00Z');
 const write = (file: string, text: string, at = OLD): void => {
   mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
@@ -75,12 +78,11 @@ describe('the security tool', () => {
     const key = projectKey(project);
     const now = new Date();
     const at = (days: number): string => new Date(now.getTime() - days * 86_400_000).toISOString();
-    const dated = (check: SavedCheck, days: number): SavedCheck => ({ ...check, at: at(days), answers: Object.fromEntries(Object.entries(check.answers).map(([id, a]) => [id, { ...a, at: at(days) }])) });
     const before = example();
     // p01 was not known yet
     before.answers.osv!.asked.find(([, name]) => name === 'p01')![3] = [];
-    await saveCheck(out, key, dated(before, 3), now);
-    await saveCheck(out, key, dated(example(), 1), now);
+    await saveCheck(out, key, dated(before, at(3)), now);
+    await saveCheck(out, key, dated(example(), at(1)), now);
     await changeHistory(out, key, now, (h) => addSnooze(h, matchInstalled(readCheck(out) as SavedCheck).rows.find((r) => r.name === 'p02')!, { until: dayOf(new Date(now.getTime() + 9 * 86_400_000)), reason: 'later', at: at(0) }));
     install(names.filter((n) => n !== 'p00'), new Date(now.getTime() - 2 * 86_400_000));
     write('web/package-lock.json', '{');
@@ -123,7 +125,8 @@ describe('the security tool', () => {
   it('writes down which names have to stay here, as everything does that reads the project, and says so when it cannot', async () => {
     const [out, key] = [defaultOutDir(project), projectKey(project)];
     const online = { at: '2026-12-24T10:00:00.000Z', services: ['osv' as const, 'kev' as const], neverSend: [], kept: [] };
-    await writeCheck(out, example());
+    // a check of today: an old one gets a hint of its own
+    await writeCheck(out, dated(example(), new Date().toISOString()));
     await writeSettings(out, key, { online });
     expect((await ask()).data).not.toHaveProperty('hint');
     expect(readSettings(out, key)).toEqual({ online: { ...online, neverSend: ['@acme/*'], kept: ['npm/@acme/a'] } });

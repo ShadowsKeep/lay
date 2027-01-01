@@ -1301,6 +1301,16 @@ export function collectRelations(sf: ts.SourceFile, pass: SymbolPass, env: Extra
     hasUnresolved = true;
     if (ambientModuleFor(specNode)) return;
     if (candidates.some((c) => somethingAnswersTo(c))) return;
+    // A `paths` entry that points at nothing (output not generated yet) does not hide the workspace
+    // package of that name: TypeScript, too, goes on to the installed package.
+    const own = bare ? env.workspace.resolve(file) : undefined;
+    if (own?.kind === 'declared') return;
+    const ownRel = own?.kind === 'file' ? env.relOf(own.abs) : undefined;
+    if (ownRel !== undefined) {
+      if (ownRel !== rel) imports.add(ownRel);
+      addRel('imports', fileId, `file:${ownRel}`, pos, o);
+      return;
+    }
     addIssue(pos, { kind: 'unresolved-import', severity: 'error', message: `Cannot find module '${spec}'`, scope, target: spec });
   };
 
