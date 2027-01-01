@@ -634,8 +634,10 @@ lay is made to work on monorepos of more than ten thousand files, also when depe
   `model.json` is still read when there is no `model.ndjson`.
 - **Workspace packages without `node_modules`**: an import of a workspace package resolves to its source.
   lay follows the `exports`, `main` or `types` of its `package.json`, maps build output paths (such as
-  `dist/`) back to `src/`, and falls back to `src/<subpath>` and `src/index`. The result is a file-to-file
-  `imports` relation across packages, not an external.
+  `dist/`) back to `src/`, and falls back to `src/<subpath>` and `src/index`. Where no source file answers,
+  the same places are searched for a declaration file (`.d.ts`). A tsconfig `paths` entry that points at
+  nothing does not hide the package: it is looked up the same way. The result is a file-to-file `imports`
+  relation across packages, not an external.
 - **Several projects** in one folder are listed with `include` (see "What gets analyzed").
 - **Memory**: the CLI starts itself again with `--max-old-space-size` set to 60% of the memory, at most
   16 GB. It does not when you set that flag yourself or set `LAY_NO_RESPAWN=1`. All Programs of a scan share

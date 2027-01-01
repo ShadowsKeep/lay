@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: in a project whose packages are not installed yet, many imports between its own packages were reported as
+  "Cannot find module" although the file was there. An import of a declaration file (`.d.ts`) in another package is
+  found now, and a `tsconfig.json` `paths` entry that points at nothing no longer hides the package of that name.
+
 ## 0.9.1 (2026-12-28)
 
 - Fixed: in a folder with several repositories, a call could be drawn to the wrong app, because only its path was

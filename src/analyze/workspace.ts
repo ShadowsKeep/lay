@@ -29,6 +29,13 @@ function isFile(abs: string): boolean {
   }
 }
 
+/** The declaration files a target path can name ("Calendar" -> Calendar.d.ts, Calendar/index.d.ts). */
+function declarationCandidates(target: string): string[] {
+  const t = target.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, '');
+  if (!t || t.startsWith('../') || t.startsWith('/')) return [];
+  return /\.d\.ts$/i.test(t) ? [t] : [`${t}.d.ts`, `${t}/index.d.ts`];
+}
+
 /** Every string target inside an exports condition object, `types`/`source` conditions first. */
 function conditionTargets(v: unknown, out: string[]): void {
   if (typeof v === 'string') {
@@ -87,18 +94,25 @@ export class WorkspaceIndex {
     if (dir === undefined) return undefined;
     const hit = this.cache.get(spec);
     if (hit !== undefined) return hit ?? undefined;
-    const r = this.resolveIn(dir, spec.slice(pkgName.length));
+    const subpath = spec.slice(pkgName.length);
+    let r = this.resolveIn(dir, subpath, (t) => this.sourceCandidates(t));
+    // No source file answers: a types package holds declarations only. A pass of its own, so that a
+    // declaration (often build output) never wins over source that another entry leads to.
+    if (r.kind === 'missing') {
+      const declaration = this.resolveIn(dir, subpath, declarationCandidates);
+      if (declaration.kind === 'file') r = declaration;
+    }
     this.cache.set(spec, r);
     return r;
   }
 
-  private resolveIn(dir: string, subpath: string): WorkspaceResolution {
+  private resolveIn(dir: string, subpath: string, candidates: (target: string) => string[]): WorkspaceResolution {
     const pkgAbs = dir ? `${this.rootAbs}/${dir}` : this.rootAbs;
     const json = this.pkgs.at(dir)?.json ?? {};
     const sub = subpath === '' ? '.' : `.${subpath}`;
     const tried = new Set<string>();
     const probe = (rel: string): string | undefined => {
-      for (const c of this.sourceCandidates(rel)) {
+      for (const c of candidates(rel)) {
         if (tried.has(c)) continue;
         tried.add(c);
         const abs = path.posix.join(pkgAbs, c);

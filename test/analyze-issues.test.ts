@@ -568,3 +568,106 @@ describe("IncrementalAnalyzer without typecheck ('off'): syntax issues stay equa
     expect(model.issues.map((i) => [i.kind, i.file, i.target])).toEqual([['missing-export', 'src/c.ts', 'foo']]);
   });
 });
+
+// -------------------------------------------------------------------------------------------------
+// Workspace packages without node_modules: declaration files, and `paths` entries that point at nothing.
+// -------------------------------------------------------------------------------------------------
+
+describe('workspace imports without installed packages', () => {
+  const pkg = (json: object) => JSON.stringify(json, null, 2);
+  const APP = 'packages/app/src/index.ts';
+  let root: string;
+  let inc: IncrementalAnalyzer;
+  let model: Model;
+  const linked = (m: Model = model) => m.relations.filter((r) => r.kind === 'imports' && r.from === `file:${APP}`).map((r) => r.to);
+  const reported = (spec: string) => model.issues.filter((i) => i.target === spec).map((i) => i.message);
+
+  beforeAll(async () => {
+    root = tempProject('lay-ws-imports-', {
+      'package.json': pkg({ name: 'ws-root', private: true, workspaces: ['packages/*'] }),
+      'packages/types/package.json': pkg({ name: '@demo/types', private: true }),
+      'packages/types/Calendar.d.ts': 'export interface Calendar {\n  id: string;\n}\n',
+      'packages/types/folder/index.d.ts': 'export interface Folder {\n  id: string;\n}\n',
+      'packages/types/Both.ts': 'export const both = 1;\n',
+      'packages/types/Both.d.ts': 'export declare const both: number;\n',
+      // Build output lies beside the source, which only `main` leads to.
+      'packages/built/package.json': pkg({ name: '@demo/built', private: true, types: './dist/index.d.ts', main: './dist/main.js' }),
+      'packages/built/dist/index.d.ts': 'export declare const built: number;\n',
+      'packages/built/src/main.ts': 'export const built = 1;\n',
+      'packages/db/package.json': pkg({ name: '@demo/db', private: true, exports: { './client': './client.ts', './chosen': './chosen.ts', './enums': './built/enums.ts' } }),
+      'packages/db/client.ts': 'export const client = 1;\n',
+      'packages/db/chosen.ts': 'export const chosen = 1;\n',
+      'packages/db/other.ts': 'export const chosen = 2;\n',
+      'packages/app/package.json': pkg({ name: '@demo/app', private: true, dependencies: { '@demo/types': '*', '@demo/built': '*', '@demo/db': '*' } }),
+      'packages/app/tsconfig.json': pkg({
+        compilerOptions: {
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          strict: true,
+          types: [],
+          baseUrl: '.',
+          paths: {
+            '@demo/db/client': ['../db/generated/client'],
+            '@demo/db/gone': ['../db/generated/gone'],
+            '@demo/db/enums': ['../db/generated/enums'],
+            '@demo/db/chosen': ['../db/other'],
+          },
+        },
+        include: ['src'],
+      }),
+      [APP]: [
+        "import type { Calendar } from '@demo/types/Calendar';",
+        "import type { Folder } from '@demo/types/folder';",
+        "import { both } from '@demo/types/Both';",
+        "import { built } from '@demo/built';",
+        "import { client } from '@demo/db/client';",
+        "import { gone } from '@demo/db/gone';",
+        "import { Kind } from '@demo/db/enums';",
+        "import { chosen } from '@demo/db/chosen';",
+        '',
+        'export const use = (c: Calendar, f: Folder) => [c, f, both, built, client, gone, Kind, chosen];',
+        '',
+      ].join('\n'),
+    });
+    inc = new IncrementalAnalyzer({ root, typecheck: 'off' });
+    model = await inc.init();
+  });
+
+  afterAll(() => inc?.dispose());
+
+  it('links a declaration file, which is all that a types package has', () => {
+    expect(reported('@demo/types/Calendar')).toEqual([]);
+    expect(reported('@demo/types/folder')).toEqual([]);
+    expect(linked()).toContain('file:packages/types/Calendar.d.ts');
+    expect(linked()).toContain('file:packages/types/folder/index.d.ts');
+  });
+
+  it('looks in the workspace when a paths entry points at nothing', () => {
+    expect(reported('@demo/db/client')).toEqual([]);
+    expect(linked()).toContain('file:packages/db/client.ts');
+  });
+
+  it('says nothing about a paths entry whose subpath the package declares but has not built', () => {
+    expect(reported('@demo/db/enums')).toEqual([]);
+  });
+
+  it('still reports a paths entry that the package cannot answer either', () => {
+    expect(reported('@demo/db/gone')).toEqual(["Cannot find module '@demo/db/gone'"]);
+  });
+
+  it('keeps the source before a declaration, and a paths target that is there before the package', () => {
+    expect(linked()).toContain('file:packages/types/Both.ts');
+    expect(linked()).not.toContain('file:packages/types/Both.d.ts');
+    expect(linked()).toContain('file:packages/built/src/main.ts');
+    expect(linked()).toContain('file:packages/db/other.ts');
+    expect(linked()).not.toContain('file:packages/db/chosen.ts');
+  });
+
+  it('moves the link to the paths target once that file is made, as a fresh read does', async () => {
+    writeTree(root, { 'packages/db/generated/client.ts': 'export const client = 3;\n' });
+    const { model: updated } = await inc.update([path.join(root, 'packages', 'db', 'generated', 'client.ts')]);
+    expect(comparable(updated)).toBe(comparable(await analyze({ root, typecheck: 'off' })));
+    expect(linked(updated)).toContain('file:packages/db/generated/client.ts');
+    expect(linked(updated)).not.toContain('file:packages/db/client.ts');
+  });
+});
